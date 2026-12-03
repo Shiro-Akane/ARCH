@@ -11,6 +11,8 @@ import {localCpuProfile} from './localBuildProfile.ts';
 import {checkedPath,fingerprint} from './files.ts';
 import {existingBuildProfile} from './existingBuildProfile.ts';
 import {openProject} from './project.ts';
+import type {ProjectOptions} from './project.ts';
+import type {SiteBuildTools} from './buildProfile.ts';
 import {sameCMakePath} from './cmakeEvidence.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
 
@@ -31,9 +33,10 @@ async function discoverRoot(start:string){
  * An absent executable keeps every Core operation behind its existing validation.
  * Existing executable registration remains authoritative and is never fabricated.
  */
-export async function openDesktopProject(launch:DesktopProjectLaunch,context:{windowsTools?:WindowsHostTools}={}){
+export async function openDesktopProject(launch:DesktopProjectLaunch,context:{windowsTools?:WindowsHostTools;registryOnly?:boolean;registeredRoot?:boolean;runHooks?:ProjectOptions["runHooks"];siteBuildTools?:SiteBuildTools}={}){
  if(process.platform==='win32'&&!context.windowsTools)throw new Error('Trusted Windows desktop tools are required.');
  const root=await discoverRoot(launch.project??launch.source??launch.cwd);
+ if((context.registryOnly||context.registeredRoot)&&root!==launch.project)throw new Error('The registered directory is not an ARCH project root.');
  function relative(input:string){
   const rel=path.relative(root,path.resolve(launch.cwd,input));
   if(rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel))throw new Error('Selected file is outside the managed project.');
@@ -41,7 +44,7 @@ export async function openDesktopProject(launch:DesktopProjectLaunch,context:{wi
  }
  const binary=launch.binary?relative(launch.binary):undefined;
  const local=localCpuProfile(root,context.windowsTools);
- const existing=launch.buildDir?await existingBuildProfile(root,relative(launch.buildDir),binary,context.windowsTools):undefined;
+ const existing=launch.buildDir?await existingBuildProfile(root,relative(launch.buildDir),binary,context.windowsTools,context.siteBuildTools):undefined;
  const profile=existing?.build??(!binary||binary===local.build.outputBinaryRelative?local.build:undefined);
  if(!profile)throw new Error('Select the existing build directory for this project and executable using --build-dir.');
  const config=launch.config?relative(launch.config):'simulation/Sod/Sod.par';
@@ -52,7 +55,7 @@ export async function openDesktopProject(launch:DesktopProjectLaunch,context:{wi
  }
  const chosen=selectedSource?{...profile,sourceRelativePath:selectedSource,caseId:undefined,
   trackedInputs:[...new Set([...profile.trackedInputs,selectedSource])]}:profile;
- const reader=await openProject({project:root,config,buildProfile:chosen.id,
+ const reader=await openProject({project:root,config,buildProfile:chosen.id,runHooks:context.runHooks,
   ...((existing||selectedSource||process.platform==='win32')?{trustedBuildProfile:chosen,configureProfile:existing?.configure??(chosen.id===local.build.id?local.configure:undefined)}:{}),
   ...(selectedSource?{selectedSource,requestedCaseId:launch.caseId}:{})});
  let caseId=launch.caseId??'Sod',registrationPending=false;
@@ -67,6 +70,8 @@ export async function openDesktopProject(launch:DesktopProjectLaunch,context:{wi
     caseId=registeredSourceCase(registry.cases,root,selectedSource,launch.caseId);
     registrationPending=matches[0].inspection.compiledSourceSha256!==(await fingerprint(root,selectedSource,'case-source')).sha256;
    }else registrationPending=true;
+  }else if(context.registryOnly || (context.registeredRoot && !launch.caseId && !registry.cases.some(c=>c.caseId===caseId))){
+   caseId=registry.cases[0]?.caseId??'';
   }else if(!registry.cases.some(c=>c.caseId===caseId))throw new Error('Selected case is not registered by this binary.');
  }else registrationPending=true;
  return {root,reader,caseId,config,selectedSource,registrationPending};

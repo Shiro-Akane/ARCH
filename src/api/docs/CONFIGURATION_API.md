@@ -17,7 +17,7 @@ Core 发布配置扩展版本 3，外层 `schemaVersion="1.0"`。Host/Studio 使
 调用 build-cpu/bin/ARCH --config-schema 查询目录。
 调用 build-cpu/bin/ARCH --inspect-config Sod --config-stdin --request-id editor-001
 并通过 stdin 提供原始参数文件。可用输入见
-[Sod 配置示例](../examples/configuration-v3-candidate/sod-valid.par)。
+[Sod 配置示例](../../../simulation/Sod/Sod.par)。
 
 stdin 限制 1 MiB、stdout JSON 含换行限制 8 MiB。退出码 0 表示本层声明检查
 完成，2 为请求错误，3 为无效／不完整／条件未定，7 为响应超限。
@@ -99,7 +99,7 @@ null，Host 将其作为缺少可用摘要处理。具体覆盖见本文末尾�
 草稿保存与运行资格独立；保存、inspection 都不能自动插入缺项或删除退役键。
 未知／错误输入保持可定位，显式删除可 Undo。
 
-配置检查由 `configuration_v3_contract`、`configuration_input`、`input_resolution`、`case_configuration`、`config_input_records` 和 `configuration_entry_contract` 覆盖。测试检查真实入口的缺项、无效值、来源和失败行为。响应样本见[配置 v3 示例](../examples/configuration-v3/README.md)。
+配置检查由 `configuration_v3_contract`、`configuration_input`、`input_resolution`、`case_configuration`、`config_input_records` 和 `configuration_entry_contract` 覆盖。测试检查真实入口的缺项、无效值、来源和失败行为。Studio 同时校验[已捕获的成功与失败响应](../../../tests/api/fixtures/configuration)。
 
 ## 受控运行边界
 

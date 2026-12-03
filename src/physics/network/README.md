@@ -14,5 +14,5 @@ Both CPU and CUDA environments instantiate the exact same built-in or generated 
 
 See the [Reference](../../../docs/Reference.md),
 [Timmes network guide](../../../docs/physics/TimmesNetworks.md),
-[network validation](../../../validation/network/README.md) and
+[network validation](../../../validation/README.md#burning-and-networks) and
 [third-party notices](../../../THIRD_PARTY_NOTICES.md).

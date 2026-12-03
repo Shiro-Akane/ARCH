@@ -7,6 +7,7 @@
  */
 
 #include "physics/eos/eosdispatch.h"
+#include "driver/dispatch/PolicyDescriptor.h"
 #include "physics/eos/sources/TabularSource.h"
 #include "physics/eos/sources/TabularLoaderUtils.h"
 #include "physics/eos/sources/TabularBaryonSource.h"
@@ -146,6 +147,15 @@ TabularSourceInfo inspect_tabular_source(const std::string& path)
 int inspect_eos_table_rank(const std::string& path)
 {
     return inspect_tabular_source(path).rank;
+}
+
+std::optional<arch::dispatch::EosId> EOSDispatcher::configured_eos(const SimConfig& config)
+{
+    const auto eos = arch::dispatch::resolve_eos_policy(config.physics.eos_type, [&] {
+        return inspect_eos_table_rank(table_path(config, "Tabular"));
+    });
+    if (!eos.ok) return std::nullopt;
+    return eos.value;
 }
 
 void EOSDispatcher::validate_coupling(const SimConfig& config,

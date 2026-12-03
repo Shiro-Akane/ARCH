@@ -289,6 +289,23 @@ class PrivateFixtureRecipeTests(unittest.TestCase):
             " -o arch_gravity_stage_contract libarch_driver_runtime.a libarch_diffusion_math.a " \
             "libarch_gravity_cpu.a -lm -fopenmp && :"
 
+    def test_fixture_archives_follow_only_declared_configured_owners(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory).resolve()
+            target = "arch_run_identity"
+            query = f"{target}:\n  input: phony\n    lib/run-id.a\n  outputs:\n"
+            with mock.patch.object(fixture_build, "_metadata_command") as inspect:
+                inspect.return_value.stdout = query
+                self.assertEqual(fixture_build.selected_archives(build, ()), [])
+                inspect.assert_not_called()
+                self.assertEqual(fixture_build.selected_archives(build, (target,)), ["lib/run-id.a"])
+                inspect.assert_called_once_with(["ninja", "-t", "query", target], build)
+                with self.assertRaisesRegex(RuntimeError, "unapproved fixture archive"):
+                    fixture_build.selected_archives(build, ("arch_solver_dispatch",))
+                inspect.return_value.stdout = query.replace("lib/run-id.a", "../run-id.a")
+                with self.assertRaisesRegex(RuntimeError, "outside the selected build"):
+                    fixture_build.selected_archives(build, (target,))
+
     def test_all_original_test_objects_become_one_and_production_flags_libraries_keep_order(self):
         tokens = fixture_build.fixture_link_recipe(self.link_line(), self.originals,
             Path("/private/0.o"), Path("/private/rz-runtime-boundary"))

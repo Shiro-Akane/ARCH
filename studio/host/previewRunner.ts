@@ -5,7 +5,7 @@
  * request generation. Cancellation and stale responses cannot replace current data.
  */
 import { spawn, execFile } from 'node:child_process';
-import {captureOwned,terminateOwned} from './hostProcess.ts';
+import {linuxCoreEnvironment,captureOwned,terminateOwned} from './hostProcess.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
 import { PreviewSession, sessionCapability } from './previewSession.ts';
 import type { SessionResult, SessionRequest, SessionCapability, SessionProgress } from './previewSession.ts';
@@ -32,12 +32,33 @@ interface PendingPreview {
     profile: PreviewProfile;
     queuedAt: number;
 }
+function requestedSampling(r: RealPreviewRequest, chosen: PreviewProfile): number | number[] {
+    let count: number | number[];
+    if (chosen.dimension > 1) {
+        count = r.requestedShape ?? chosen.defaultShape!;
+        if (r.requestedSampleCount !== undefined || !Array.isArray(count) || count.length !== chosen.dimension || count.some(n => !Number.isInteger(n) || n < 2 || n > (chosen.maxPerAxis ?? 256)) || count.reduce((a, b) => a * b, 1) > chosen.maxSampleCount)
+            throw new BuildError('Invalid bounded multidimensional Preview sampling shape.');
+    }
+    else {
+        count = r.requestedSampleCount ?? chosen.defaultSampleCount;
+        if (r.requestedShape !== undefined || !Number.isInteger(count) || count < 2 || count > chosen.maxSampleCount)
+            throw new BuildError(`Preview samples must be 2..${chosen.maxSampleCount}.`);
+    }
+    return count;
+}
+
+function sameBuild(left: PreviewStatus['build'], right: PreviewStatus['build']): boolean {
+    return left?.buildId === right?.buildId &&
+        left?.outputBinary.fingerprint.sha256 === right?.outputBinary.fingerprint.sha256;
+}
+
 export class PreviewRunner {
     assertCase?: (caseId: string) => Promise<void>;
     externalBusy?: () => boolean;
     readonly build: BuildRunner;
     profile: PreviewProfile;
     private profiles: PreviewProfile[];
+    private readonly bootstrapProfiles: PreviewProfile[];
     private capabilityKey?: string;
     private capabilityPromise?: Promise<unknown>;
     private closed = false;
@@ -55,7 +76,8 @@ export class PreviewRunner {
     private hooks: PreviewHooks;
     private killTimer?: ReturnType<typeof setTimeout>;
     constructor(build: BuildRunner, profile: PreviewProfile, hooks: PreviewHooks = {}, profiles: PreviewProfile[] = [profile]) {
-        this.profiles = structuredClone(profiles);
+        this.bootstrapProfiles = structuredClone(profiles);
+        this.profiles = this.bootstrapProfiles;
         this.build = build;
         this.profile = structuredClone(profile);
         this.hooks = {...hooks,...(hooks.windowsTools?{windowsTools:structuredClone(hooks.windowsTools)}:{})};
@@ -88,7 +110,7 @@ export class PreviewRunner {
                     return value;
                 }).finally(()=>{this.capabilityQueries.delete(controller);finish();}) :
                 new Promise<unknown>((resolve, reject) => {
-                const query = execFile(binary, ['--preview-capabilities'], { cwd: this.build.root, timeout: 3000, killSignal: 'SIGKILL', signal: controller.signal, maxBuffer: 65536, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', OMP_NUM_THREADS: '1', CUDA_VISIBLE_DEVICES: '' } }, (error, stdout) => {
+                const query = execFile(binary, ['--preview-capabilities'], { cwd: this.build.root, timeout: 3000, killSignal: 'SIGKILL', signal: controller.signal, maxBuffer: 65536, encoding: 'utf8', env: linuxCoreEnvironment() }, (error, stdout) => {
                     if (error) {
                         reject(new Error('Preview capability process could not start or query failed.'));
                         return;
@@ -112,38 +134,42 @@ export class PreviewRunner {
         return this.capabilityPromise;
     }
     async readiness() {
+        const requestedBuild = this.build.snapshot().lastSuccessfulBuild;
         this.current.ready = false;
-        this.current.build = this.build.snapshot().lastSuccessfulBuild;
+        this.current.build = requestedBuild;
         try {
             if (this.closed)
                 throw new Error('Preview Host is closed.');
             const m = await this.build.requireBuildEvidence(this.profile.buildProfileId);
-            this.current.build = m;
+            if (!sameBuild(this.current.build, requestedBuild)) return this.snapshot();
             const capabilities = await this.capabilities(m.buildId, m.outputBinary.fingerprint.sha256);
+            if (!sameBuild(this.current.build, requestedBuild)) return this.snapshot();
             const root = capabilities as {
                 modelCapabilities?: unknown;
             };
-            if (root.modelCapabilities !== undefined) {
-                const models = validateModelCapabilities(root.modelCapabilities);
-                this.profiles = profilesFromModels(models, this.build.profile.id);
-                this.current.modelCapabilities = models;
-                this.current.profiles = this.profiles;
-                const selected = this.profiles.find(p => p.id === this.profile.id);
-                if (selected) {
-                    this.profile = selected;
-                    this.current.profile = selected;
-                }
-            }
+            const models = root.modelCapabilities === undefined ? undefined : validateModelCapabilities(root.modelCapabilities);
+            const profiles = models ? profilesFromModels(models, this.build.profile.id)
+                : this.bootstrapProfiles.filter(p => p.caseId === 'Sod' && p.dimension === 1);
+            const selected = profiles.find(p => p.id === this.profile.id) ?? profiles[0];
+            if (!selected) throw new Error('Build advertises no supported Preview profile.');
             if (this.closed)
                 throw new Error('Preview Host is closed.');
             const latestBuild = this.build.snapshot();
-            if (this.build.isActive() || latestBuild.lastSuccessfulBuild?.buildId !== m.buildId ||
+            if (this.build.isActive() || !sameBuild(latestBuild.lastSuccessfulBuild, m) ||
                 (this.build.profile.observedInputScope && latestBuild.observedInputs?.state !== 'current'))
                 throw new Error('Build changed during Preview capability negotiation.');
+            this.current.build = m;
+            this.profiles = profiles;
+            this.current.modelCapabilities = models;
+            this.current.profiles = profiles;
+            this.profile = selected;
+            this.current.profile = selected;
             this.current.ready = true;
             this.current.reason = 'Preview uses the last successful tracked build. Full dependency freshness is not independently verified.';
         }
         catch (e) {
+            if (!sameBuild(this.current.build, requestedBuild)) return this.snapshot();
+            this.current.ready = false;
             this.current.reason = e instanceof Error ? e.message : 'Preview readiness unknown';
         }
         if (!this.current.ready && this.session)
@@ -167,17 +193,6 @@ export class PreviewRunner {
             throw new BuildError('Unknown Host-owned Preview profile.');
         const chosen = profile;
         await this.assertCase?.(chosen.caseId);
-        let count: number | number[];
-        if (chosen.dimension > 1) {
-            count = r.requestedShape ?? chosen.defaultShape!;
-            if (r.requestedSampleCount !== undefined || !Array.isArray(count) || count.length !== chosen.dimension || count.some(n => !Number.isInteger(n) || n < 2 || n > (chosen.maxPerAxis ?? 256)) || count.reduce((a, b) => a * b, 1) > chosen.maxSampleCount)
-                throw new BuildError('Invalid bounded multidimensional Preview sampling shape.');
-        }
-        else {
-            count = r.requestedSampleCount ?? chosen.defaultSampleCount;
-            if (r.requestedShape !== undefined || !Number.isInteger(count) || count < 2 || count > chosen.maxSampleCount)
-                throw new BuildError('Preview samples must be 2..4096.');
-        }
         if (this.isActive()) {
             if (!this.session || this.cancelled)
                 throw new BuildError('Preview is already generating; cancel or wait.', 409);
@@ -185,6 +200,7 @@ export class PreviewRunner {
             if (!this.current.ready || !m)
                 throw new BuildError('Current successful Build required.', 409);
             const identity: PreviewIdentity = { requestId: randomUUID(), projectId: r.projectId, profileId: r.profileId, caseId: chosen.caseId, configRevision: r.configRevision, buildId: m.buildId, binarySha256: m.outputBinary.fingerprint.sha256 };
+            const count = requestedSampling(r, chosen);
             if (this.pending)
                 this.replacedPending++;
             this.pending = { text: r.configText, count: structuredClone(count), identity, profile: chosen, queuedAt: performance.now() };
@@ -201,10 +217,15 @@ export class PreviewRunner {
         const requestId = randomUUID();
         this.current.requestId = requestId;
         this.current.queue = { activeRequestId: requestId, replacedPending: this.replacedPending };
+        let count: number | number[];
         try {
             await this.readiness();
             if (!this.current.ready)
                 throw new BuildError(this.current.reason, 409);
+            const negotiated = this.profiles.find(p => p.id === r.profileId);
+            if (!negotiated)
+                throw new BuildError('Unknown Host-owned Preview profile.');
+            count = requestedSampling(r, negotiated);
         }
         catch (e) {
             this.current.state = this.cancelled ? 'cancelled' : 'failed';
@@ -365,7 +386,7 @@ export class PreviewRunner {
                     bytes: Buffer;
                     code: number | null;
                 }>((resolve, reject) => {
-                    const child = (this.hooks.spawn ?? spawn)(binary, ['--preview', identity.caseId, '--config-stdin', ...samplingArgs, '--request-id', identity.requestId], { cwd: this.build.root, shell: false, detached: true, env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME ?? '/home/arch', LANG: 'C.UTF-8', OMP_NUM_THREADS: '1', CUDA_VISIBLE_DEVICES: '' }, stdio: ['pipe', 'pipe', 'pipe'] });
+                    const child = (this.hooks.spawn ?? spawn)(binary, ['--preview', identity.caseId, '--config-stdin', ...samplingArgs, '--request-id', identity.requestId], { cwd: this.build.root, shell: false, detached: true, env: linuxCoreEnvironment(), stdio: ['pipe', 'pipe', 'pipe'] });
                     this.child = child;
                     let size = 0, stderr = 0, failure = '';
                     const chunks: Buffer[] = [];

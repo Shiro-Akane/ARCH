@@ -25,6 +25,7 @@
 #include "amr/AMRControl.h"
 #include "driver/schedule/DriverControl.h"
 #include "driver/stages/DriverStages.h"
+#include "numerics/diffusion/DiffDispatch.h"
 #include "numerics/flux/FluxHLLC.h"
 #include "numerics/integrator/HydroSolverImpl.h"
 #include "numerics/integrator/TimeIntegratorEuler.h"
@@ -615,13 +616,13 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
     plan.reconstruction=(cost||reconstruction==1)?dispatch::ReconstructionId::Muscl:dispatch::ReconstructionId::Pcm;
     plan.limiter=dispatch::LimiterId::Mc;
     if(diffusion)plan.diffusion_integrator=diffusion==1?dispatch::DiffusionIntegratorId::Rkl1:dispatch::DiffusionIntegratorId::Rkl2;
+    const auto diffusion_method = Numerics::Diffusion::resolve_rkl_method(
+        config.physics.diffusion.use_diffusion, plan.diffusion_integrator);
     if(device) {
 #if ARCH_CUDA_BUILD_ENABLED
         require(gravity_kind==0,"Device conservation fixture qualifies gravity-off only");
         runtime.ensure_fluid_ghosts();
-        const auto topology=runtime.prepare_backend_bindings();
-        std::vector<cuda::CudaBlockBinding> bindings;
-        for(const auto& b:topology)bindings.push_back({b.block,b.handle,b.storage,b.physical_boundary,b.hydro_boundary});
+        const auto bindings = runtime.prepare_backend_bindings();
         runtime.install_backend(cuda::make_cuda_backend(bindings,0,
             cuda::make_cuda_launch_config(plan,config),species,eos));
         runtime.upload_initial_state();
@@ -731,7 +732,7 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
         context.step_start_time=time;context.step_dt=dt;context.boundary_start_time=time;context.boundary_step_dt=dt;
         scheduler::ScopedStageBinding binding(context,runtime.handles());
         try {
-            if(diffusion)driver::advance_diffusion(runtime,workspace,context,eos,&plan,step,dt,dt_fe);
+            if(diffusion)driver::advance_diffusion(runtime,workspace,context,eos,diffusion_method,step,dt,dt_fe);
             else {
                 // Match CYL-0 cpu_stage_timings.hydro: input/timestep preparation
                 // is outside, while RK output ghosts and reflux remain inside.

@@ -2,11 +2,7 @@
 
 [中文](README.zh-CN.md) · [Verify your checkout](../tests/README.md)
 
-These tools are included with the source. The top-level Python entry points
-share a small set of execution, comparison and identity helpers; they remain
-together because they import those same helpers. Network generation is grouped
-under [network/](network/README.md). Scientific reference methods and inputs
-belong to [Validation](../validation/README.md), not a second runner here.
+Use these tools to check the source tree, compare CPU and CUDA results, or inspect a restart. The first three commands below run without a GPU or a compiled solver. For reaction-network generation, see the [network tools](network/README.md). The [validation guide](../validation/README.md) lists the physical reference cases and inputs.
 
 ## Start without a GPU
 

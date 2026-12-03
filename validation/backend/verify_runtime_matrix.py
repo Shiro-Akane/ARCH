@@ -64,7 +64,7 @@ def main():
 
     common = ['--arch', identity_args['arch'], '--checkpoint-validator', identity_args['checkpoint_validator'],
               '--source-root', source, '--build-dir', build]
-    timing = [sys.executable, source / 'validation/backend/results/maintenance-freeze-20260908/run_sedov_amr_timing.py',
+    timing = [sys.executable, source / 'validation/backend/run_sedov_amr_timing.py',
               '--arch', identity_args['arch'], '--checkpoint-validator', identity_args['checkpoint_validator'],
               '--blocks', '4', '8', '--levels', '2', '--time', '0.02', '--threads', str(args.threads),
               '--backend', 'cpu', 'cuda', '--warmups', '1', '--repeats', '5', '--timeout', '1200']
@@ -121,7 +121,7 @@ def main():
             execute('amr-matrix', [sys.executable, source / 'tools/validate_backend_results.py', *common,
                     '--manifest', source / 'validation/amr' / manifest_name, '--output-root', output / 'matrix'], timeout=21600)
         elif args.phase == 'lifecycle':
-            execute('dynamic-3d', [sys.executable, '-B', source / 'validation/amr/results/dynamic-3d-final-20260907/replay.py',
+            execute('dynamic-3d', [sys.executable, '-B', source / 'validation/amr/replay_dynamic_3d.py',
                     '--build-dir', build, '--output-dir', output / 'dynamic-3d-results'], timeout=21600)
             inventory = {case['id']: case for case in json.loads((source / 'validation/amr/gpu_cases.json').read_text())['cases']}
             cases = []

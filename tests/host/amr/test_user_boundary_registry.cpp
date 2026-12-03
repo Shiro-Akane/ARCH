@@ -467,7 +467,7 @@ void test_user_boundary_registry()
 
             SimConfig inner_config;
             SpeciesManager inner_species;
-            {
+            const auto error = require_rejected([&] {
                 ScopedUserBoundarySelection inner(
                     registry.Resolve("GravityOnlyCase",
                                      "simulation/GravityOnlyCase/GravityOnlyCase.cpp", false, true),
@@ -476,9 +476,11 @@ void test_user_boundary_registry()
                         "nested scope publishes its own selection");
                 require(CurrentUserBoundaries()->config == &inner_config,
                         "nested scope binds its own config");
-            }
+                throw std::runtime_error("startup rejected");
+            }, "nested startup failure must propagate");
+            require(error == "startup rejected", "original startup failure survives unwinding");
             require(CurrentUserBoundaries() == &outer.selection(),
-                    "destruction restores the previous selection");
+                    "failed startup restores the previous selection");
         }
         require(CurrentUserBoundaries() == nullptr,
                 "destruction restores the empty previous selection");

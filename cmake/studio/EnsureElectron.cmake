@@ -1,3 +1,6 @@
+# npm ci replaces node_modules, including the Electron files used below.
+file(MAKE_DIRECTORY "${STUDIO_ROOT}/.local")
+file(LOCK "${STUDIO_ROOT}/.local/npm-install.lock" GUARD PROCESS TIMEOUT 120)
 if(NOT EXISTS "${STUDIO_ROOT}/node_modules/electron/package.json")
     message(FATAL_ERROR "Studio dependencies are missing; build arch-studio-assets first")
 endif()

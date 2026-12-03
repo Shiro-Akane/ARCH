@@ -65,3 +65,56 @@ test('known changed compiler/build inputs disable Preview even when fixed inputs
   assert.equal((await f.preview.readiness()).ready,true);
  }finally{await f.preview.shutdown();await f.cleanup();}
 });
+
+test('first request validates the existing profile ID against the selected binary budget', async () => {
+ const f = await previewFixture('ok', 0, true);
+ try {
+  const binary = f.root + '/build/bin/ARCH';
+  const caps = JSON.parse(await readFile(new URL('../../tests/api/fixtures/grid/capabilities.json', import.meta.url), 'utf8'));
+  const cellular = caps.modelCapabilities.find((model: {caseId: string}) => model.caseId === 'CellularDet');
+  cellular.sampling.maxPerAxis = 128;
+  cellular.sampling.maxTotalSamples = 16384;
+  await writeFile(binary, '#!' + process.execPath + '\nconsole.log(' + JSON.stringify(JSON.stringify(caps)) + ');\n');
+  const manifest = await makeManifest(f.p, 'p', 'bounded', new Date().toISOString(), await inputs(f.p), undefined, {});
+  await saveManifest(f.p, manifest);
+  await f.build.initialize();
+  await assert.rejects(f.preview.start({...f.request, requestedShape:[129, 2]}), /sampling shape/);
+  assert.equal(f.preview.snapshot().profile.id, 'cellular-initial-cpu');
+  assert.equal(f.preview.snapshot().profile.maxSampleCount, 16384);
+ } finally { await f.preview.shutdown(); await f.cleanup(); }
+});
+
+test('late capability responses from a replaced build preserve the current profiles', async (t) => {
+ for (const oldFails of [false, true]) {
+  await t.test(oldFails ? 'old query fails' : 'old query succeeds', async (t) => {
+   const f = await previewFixture();
+   try {
+    const snapshot = f.build.snapshot.bind(f.build);
+    const oldBuild = snapshot().lastSuccessfulBuild!;
+    let currentBuild = oldBuild;
+    t.mock.method(f.build, 'snapshot', () => ({...snapshot(), lastSuccessfulBuild:currentBuild}));
+    t.mock.method(f.build, 'requireBuildEvidence', async () => currentBuild);
+    const originalCaps = JSON.parse(await readFile(new URL('../../tests/api/fixtures/grid/capabilities.json', import.meta.url), 'utf8'));
+    const oldStarted = Promise.withResolvers<void>();
+    const releaseOld = Promise.withResolvers<void>();
+    const queries = f.preview as unknown as {capabilities(id:string):Promise<unknown>};
+    t.mock.method(queries, 'capabilities', async (id:string) => {
+     if (id !== oldBuild.buildId) return {...originalCaps, modelCapabilities:undefined};
+     oldStarted.resolve();
+     await releaseOld.promise;
+     if (oldFails) throw new Error('Old build capability failure');
+     return originalCaps;
+    });
+    const oldQuery = f.preview.readiness();
+    await oldStarted.promise;
+    currentBuild = {...oldBuild, buildId:'replacement'};
+    const latest = await f.preview.readiness();
+    assert.equal(latest.ready,true);
+    assert.deepEqual(latest.profiles?.map(p=>p.caseId),['Sod']);
+    releaseOld.resolve();
+    assert.deepEqual(await oldQuery, latest);
+    assert.deepEqual(f.preview.snapshot(), latest);
+   } finally { await f.preview.shutdown(); await f.cleanup(); }
+  });
+ }
+});

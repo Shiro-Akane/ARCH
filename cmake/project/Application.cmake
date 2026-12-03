@@ -110,6 +110,9 @@ list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
 # ==============================================================================
 # Target Definition & Properties
 # ==============================================================================
+# Provider discovery runs after the consumers are declared. Targets that read
+# SparseWrap.h consume the selected KLU package's own usage requirements.
+add_library(arch_klu INTERFACE)
 add_library(arch_build_contract INTERFACE)
 target_compile_features(arch_build_contract INTERFACE cxx_std_20)
 target_include_directories(arch_build_contract INTERFACE
@@ -171,7 +174,6 @@ target_compile_features(arch_run_identity PRIVATE cxx_std_20)
 if(WIN32)
     target_link_libraries(arch_run_identity PRIVATE bcrypt)
 endif()
-target_link_libraries(arch_build_contract INTERFACE arch_run_identity)
 
 # Every ARCH target declared below consumes headers whose policy layout depends
 # on this generated registry and the build-feature macros populated later.
@@ -203,7 +205,7 @@ target_link_libraries(arch_driver_runtime
 add_library(arch_solver_dispatch STATIC ${ARCH_DISPATCH_SOURCES})
 target_link_libraries(arch_solver_dispatch
     PUBLIC arch_build_contract
-    PRIVATE arch_driver_runtime arch_diffusion_math arch_gravity_cpu)
+    PRIVATE arch_driver_runtime arch_diffusion_math arch_gravity_cpu arch_run_identity arch_klu)
 
 # The Windows Host process entry point is never part of the numerical CLI.
 list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
@@ -260,7 +262,7 @@ if(ARCH_EMIT_LINK_DEPENDENCIES)
     target_link_options(ARCH PRIVATE "LINKER:--dependency-file=ARCH.link.d")
 endif()
 
-target_link_libraries(ARCH PRIVATE arch_solver_dispatch)
+target_link_libraries(ARCH PRIVATE arch_solver_dispatch arch_run_identity arch_klu)
 target_link_libraries(ARCH PRIVATE Threads::Threads)
 if(CMAKE_DL_LIBS)
     target_link_libraries(arch_driver_runtime PRIVATE ${CMAKE_DL_LIBS})

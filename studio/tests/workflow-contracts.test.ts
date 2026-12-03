@@ -6,7 +6,7 @@ import {amrAt,meshDomain,visibleCellCoordinates} from '../src/data/amrGeometry.t
 import {matchingAmrField} from '../src/data/amrIdentity.ts';
 import type {WorkflowResult} from '../src/host/workflowContracts.ts';
 import type {RealPreviewResult} from '../src/host/previewContracts.ts';
-const example=(name:string)=>JSON.parse(readFileSync(new URL('../../src/api/examples/local-workflow/'+name,import.meta.url),'utf8'));
+const example=(name:string)=>JSON.parse(readFileSync(new URL('../../tests/api/fixtures/workflow/'+name,import.meta.url),'utf8'));
 test('binary registry distinguishes registration, probe and field/AMR support',()=>{
  const cases=validateRegistry(example('registered-cases.json'));
  assert.equal(cases.length,11);

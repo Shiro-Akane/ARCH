@@ -2,40 +2,7 @@
 
 [中文](Build.zh-CN.md) · [Quick start](../../README.md#build) · [Studio](Studio.md)
 
-ARCH uses one CMake project for Linux, WSL2 and native Windows 11 x64. **Linux is recommended for scientific work.** Windows provides the same CPU, CUDA and Studio features within the documented [feature scope](../Features.md), with newer platform support that may still have instability or bugs.
-
-## From source to CUDA and Studio
-
-With the [platform tools](#tools-and-dependencies) installed, run these four commands from the repository root.
-
-Linux / WSL2:
-
-```bash
-cmake -DARCH_PROFILE=linux-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
-cmake --preset linux-desktop-with-cuda
-cmake --build --preset linux-desktop-with-cuda
-build/linux-desktop-with-cuda/bin/arch-studio
-```
-
-Windows, in an **MSVC 14.44 x64 Developer Command Prompt** with native Node 24+ and GNU objdump available:
-
-```bat
-cmake -DARCH_PROFILE=windows-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
-cmake --preset windows-desktop-with-cuda
-cmake --build --preset windows-desktop-with-cuda
-build\windows-desktop-with-cuda\bin\arch-studio.cmd
-```
-
-Studio opens an empty project-selection page. Select your project, its build and executable, then a registered model and `.par`; see the [illustrated guide](Studio.md). Both builds provide CPU and CUDA execution. The parameter file's `compute_backend = cpu`, `cuda` or `auto` chooses the backend at runtime.
-
-| Step | What it does | When to repeat it |
-| --- | --- | --- |
-| Prepare | Selects native tools, validates an existing HDF5 C++/HL installation or builds matching HDF5, and records local choices | First setup or when changing tools/dependency locations |
-| Configure | Reads the selected profile, supplies HighFive/KLU through the existing dependency setup and generates build instructions | After changing CMake options |
-| Build | Compiles Core and, for a desktop profile, Studio and its native helpers | After source changes |
-| Launch | Opens Studio; Core can also run directly from `bin/ARCH` or `bin/ARCH.exe` | Each session |
-
-The initial preparation/configuration downloads dependencies when needed. Repeated builds reuse them. Build directories and compiler ABIs stay separate; source-checkout Studio dependencies also belong to their host OS.
+Choose what you want to build: the command-line program, GPU support, or the Studio desktop. The table below gives the name to use for each combination. For a first CPU build, the [quick start](../../README.md#build) takes you from installing the tools to running Sod. Linux is recommended for scientific work. The [platform guide](../releases/PlatformSupport.md) lists the tested Windows configurations.
 
 <a id="cpu-build"></a>
 <a id="cuda-build"></a>
@@ -94,7 +61,7 @@ pacman -Syu
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
 ```
 
-Reopen UCRT64 if the update requests it. Install native Git, then use **PowerShell** for the ARCH commands. Add the UCRT64 tools to that terminal before preparation, configuration and compilation:
+If the update closes the terminal, reopen UCRT64 and repeat the update before installing the packages. With Git for Windows installed, use Command Prompt as in the [quick start](../../README.md#build). If you prefer **PowerShell**, select the UCRT64 tools in that window before running the same CMake commands:
 
 ```powershell
 $env:Path = 'C:/msys64/ucrt64/bin;' + $env:Path
@@ -117,6 +84,78 @@ Make CMake, Ninja, Git and NVCC available in that terminal, then run the Windows
 MSVC 14.38 fails an existing NaN contract check. NVIDIA's [CUDA 12.9 compiler table](https://docs.nvidia.com/cuda/archive/12.9.1/cuda-installation-guide-microsoft-windows/index.html) lists the 193x family; the 14.44 configuration above is ARCH's separately tested combination. Select another toolkit/toolset only after checking compatibility, without `--allow-unsupported-compiler`.
 
 ARCH uses `/openmp:llvm /openmp:experimental` on MSVC. CMake locates `libomp140.x86_64.dll` during configuration under the selected toolset's `Microsoft.VC143.OpenMP.LLVM` directory. This [Microsoft runtime](https://learn.microsoft.com/en-us/cpp/build/reference/openmp-enable-openmp-2-0-support?view=msvc-170) is nonredistributable and remains in the installed toolchain.
+
+<a id="studio-deployment"></a>
+## Where to build Studio and Core
+
+| What you want to do | On the client | On the cluster |
+| --- | --- | --- |
+| Use the desktop only for SSH | Install a native x64 desktop package and system OpenSSH. Copy an existing package or [make one](#package-the-desktop). | A Linux Studio Host and a registered Core build. |
+| Edit and compute locally | Build CPU Core and Studio together with `linux-desktop` or `windows-desktop`. For a local GPU, choose the corresponding `*-desktop-with-cuda` profile. The same desktop can also connect over SSH. | Required only when using SSH. |
+| Provide a cluster installation | Package the Host on a workstation. | Provide the project’s Ninja build, scientific runtime libraries and Linux Node 24+. You can register a suitable existing Core. |
+
+**Full local installation.** Install the [tools for your platform](#tools-and-dependencies), then start from the repository root. For a Linux or WSL2 CPU build, run the following commands.
+
+```bash
+cmake -DARCH_PROFILE=linux-desktop -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-desktop
+cmake --build --preset linux-desktop --target arch-studio --parallel 1
+build/linux-desktop/bin/arch-studio
+```
+
+On Windows, use PowerShell with UCRT64, Node and GNU objdump available.
+
+```powershell
+cmake -DARCH_PROFILE=windows-desktop -P cmake/dependencies/Prepare.cmake
+cmake --preset windows-desktop
+cmake --build --preset windows-desktop --target arch-studio --parallel 1
+& .\build\windows-desktop\bin\arch-studio.cmd
+```
+
+If you already have a local Core build, you can [enable Studio in that build tree](#build-and-launch-the-desktop). For local GPU computing, follow the [full CUDA desktop commands for both platforms](#from-source-to-cuda-and-studio).
+
+**Remote installation.** If the site already has a suitable ARCH executable and its original Ninja tree, keep their paths and register the build with the Host. For a first build, use `linux-core` or `linux-core-with-cuda` in the site-approved build environment. These commands build CPU Core.
+
+```bash
+cmake -DARCH_PROFILE=linux-core -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-core
+cmake --build --preset linux-core --target ARCH --parallel 1
+```
+
+On the workstation, run `npm ci` in `studio/`, followed by `npm run ssh:package-host -- --workbench`. Deploy the complete contents of `.local/ssh-workbench/` to an approved site directory and configure the fixed SSH entry and registered project and build names. The remote Host uses Linux Node 24+ and needs no npm or Electron installation. For read-only queries, use `npm run ssh:package-host` instead. [Site deployment example](../../studio/desktop/README.md#inspect-an-existing-build-over-ssh) · [Connect and verify the target](Studio.md#run-on-a-cluster)
+
+## From source to CUDA and Studio
+
+With the [platform tools](#tools-and-dependencies) installed, run these four commands from the repository root.
+
+Linux / WSL2:
+
+```bash
+cmake -DARCH_PROFILE=linux-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-desktop-with-cuda
+cmake --build --preset linux-desktop-with-cuda
+build/linux-desktop-with-cuda/bin/arch-studio
+```
+
+Windows, in an **MSVC 14.44 x64 Developer Command Prompt** with native Node 24+ and GNU objdump available:
+
+```bat
+cmake -DARCH_PROFILE=windows-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
+cmake --preset windows-desktop-with-cuda
+cmake --build --preset windows-desktop-with-cuda
+build\windows-desktop-with-cuda\bin\arch-studio.cmd
+```
+
+Studio opens an empty project-selection page. Select your project, its build and executable, then a registered model and `.par`; see the [illustrated guide](Studio.md). Both builds provide CPU and CUDA execution. The parameter file's `compute_backend = cpu`, `cuda` or `auto` chooses the backend at runtime.
+
+| Step | What it does | When to repeat it |
+| --- | --- | --- |
+| Prepare | Selects native tools, validates an existing HDF5 C++/HL installation or builds matching HDF5, and records local choices | First setup or when changing tools/dependency locations |
+| Configure | Reads the selected profile, supplies HighFive/KLU through the existing dependency setup and generates build instructions | After changing CMake options |
+| Build | Compiles Core and, for a desktop profile, Studio and its native helpers | After source changes |
+| Launch | Opens Studio; Core can also run directly from `bin/ARCH` or `bin/ARCH.exe` | Each session |
+
+The initial preparation/configuration downloads dependencies when needed. Repeated builds reuse them. Build directories and compiler ABIs stay separate; source-checkout Studio dependencies also belong to their host OS.
 
 ## Run and select paths
 
@@ -188,7 +227,17 @@ For a custom setup or portable package, set `ARCH_STUDIO_WINDOWS_TOOLS_FILE` to 
 
 ### Package the desktop
 
-Build a portable directory on its target OS, using the configured desktop tree:
+If you already have an x64 package for the client’s OS, copy the entire platform directory in the table below and start its launcher. To make one, use the official Node 24+ distribution with its license on a packaging machine of the same OS and architecture. Run these commands from the repository root.
+
+```text
+cd studio
+npm ci
+npm run desktop:package
+```
+
+On Windows PowerShell, you can use `npm.cmd` for the two npm commands. This route builds only the GUI. The client running the package needs a graphical session, Electron system libraries and system OpenSSH. It can skip compiling the native Core entirely. [Desktop packaging and requirements](../../studio/desktop/README.md#package-layout)
+
+If you built the full Studio with CMake, you can also produce a desktop package from that build tree.
 
 ```text
 cmake --build build/linux-desktop-with-cuda --target arch-studio-package --parallel 1
@@ -201,7 +250,7 @@ On Windows, use `build/windows-desktop-with-cuda` from the matching compiler env
 | Linux | `arch-studio-bin-linux-x64` | `arch-studio` |
 | Windows | `arch-studio-bin-win32-x64` | `arch-studio-bin.exe` |
 
-Keep the directory intact. It includes Electron, standalone Host Node, h5wasm and licenses. Core, compiler/runtime dependencies and the independent Run terminal remain external. For Windows, select the local tool configuration described above. Source launchers under a build's `bin/` instead use their checkout.
+Keep the directory intact. It includes Electron, standalone Host Node, h5wasm and licenses. To build or run Core locally, supply the corresponding toolchain, runtime libraries and Run terminal. For local projects on Windows, select the tool configuration described above. Source launchers under a build's `bin/` instead use their checkout.
 
 The packager reads Electron's exact version from `package.json` and checks the lockfile and installed package. `electron_config_cache` can select official checksum-matching cached archives. Preserve Node, Electron/Chromium and h5wasm/HDF5 licenses. Signing, installers and automatic updates are not configured.
 
@@ -242,7 +291,7 @@ cuDSS **0.8** is optional and is discovered when `ARCH_ENABLE_CUDSS=ON`. Select 
 | Sparse burning with explicit CUDA execution or explicit `cudss` solver | Rejected during Run preparation |
 | Sparse burning with `compute_backend = auto` and automatic solver selection | Can select CPU KLU when its compiled route is available |
 
-Core and Studio use the same Run checks and report the actual backend and selection reason. Keep KLU enabled for CPU sparse burning, and compile the needed network/EOS route; see [generated networks](../../validation/network/README.md). Linux loads vendor libraries only when a selected route needs them; unrelated Preview does not preload them.
+Core and Studio use the same Run checks and report the actual backend and selection reason. Keep KLU enabled for CPU sparse burning, and compile the needed network/EOS route; see [generated networks](../../validation/README.md#burning-and-networks). Linux loads vendor libraries only when a selected route needs them; unrelated Preview does not preload them.
 
 For a distribution that promises cuDSS support, require it and run its four GPU checks with their existing numerical thresholds:
 
@@ -355,20 +404,30 @@ Start with `ARCH_CUDA_HEAVY_COMPILE_JOBS=1` and `--parallel 1`. Ninja enforces t
 On Linux / WSL2, the memory guard can stop the owned build before sustained memory pressure:
 
 ```bash
-python3 tools/run_memory_guarded.py --min-available-mib 1536 \
-  --max-swap-growth-mib 256 --pressure-guard -- \
+/usr/bin/python3 tools/run_memory_guarded.py --min-available-mib 2048 \
+  --max-swap-growth-mib 0 --pressure-guard -- \
   cmake --build build/linux-core-with-cuda --target ARCH --parallel 1
 ```
 
-It checks available RAM, swap growth and Linux PSI full-stall counters. Defaults stop at less than 1.5 GiB available RAM, more than 256 MiB additional swap, or 20% memory / 50% I/O full-stall sustained for 10 seconds. It needs `/proc`, PSI, Python `os.pidfd_open`/`signal.pidfd_send_signal` and Linux child-subreaper support. `--log <new-file>` before `--` saves measurements. `Ctrl+C` stops the build's owned descendants.
+Use the available column of `free -h` inside WSL to size the build. Measure a single job through the final LTO link. Increase the job count only when the measured headroom above the floor can cover another heavy job under the same configuration.
+
+The guard checks available RAM, swap growth and Linux PSI full-stall counters. The example stops at less than 2 GiB available RAM, any increase in swap use, or 20% memory / 50% I/O full-stall sustained for 10 seconds. It needs `/proc`, PSI, Python `os.pidfd_open`/`signal.pidfd_send_signal` and Linux child-subreaper support. `--log <new-file>` before `--` saves measurements. `Ctrl+C` stops the build's owned descendants.
 
 On native Windows, use the conservative job limits and monitor available RAM in Task Manager; the Linux guard does not run there. Increase parallelism only after measuring headroom. Under WSL, `free -h` shows the memory available to Linux, which can be smaller than installed system RAM.
 
 ## Optimization, compilers and target GPUs
 
-Release builds use the selected compiler's optimization and supported LTO/IPO. GNU builds use `-O3 -march=native`; MSVC uses its Release optimization with `/fp:strict`. The shared floating-point settings preserve finite checks and explicit operation order, disable fast-math and implicit contraction, and keep CUDA subnormal handling. Build parallelism can be adjusted without changing these settings.
+Release uses the toolchain's optimization defaults and enables LTO/IPO when supported. To select a host instruction set and optimization level for GCC and NVCC, pass the options for each language at configure time. Each value replaces that language's Release flags, so include `-DNDEBUG` to retain the usual Release assertion setting.
 
-`CMAKE_CUDA_ARCHITECTURES=native` targets the GPU visible during configuration. For another machine, provide a supported image list such as `-DCMAKE_CUDA_ARCHITECTURES="80;86;90"`. ARCH uses the same list for startup checks. More images take longer to compile. GNU CPU code also targets the build machine through `-march=native`, so rebuild when moving to a different CPU architecture.
+```sh
+cmake --preset cuda-release \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O2 -march=x86-64-v2 -DNDEBUG" \
+  -DCMAKE_CUDA_FLAGS_RELEASE="-O1 -Xcompiler=-march=x86-64-v2 -DNDEBUG"
+```
+
+The shared floating-point settings preserve finite checks, explicit operation order and CUDA subnormals. They disable fast-math and implicit contraction. MSVC uses `/fp:strict`.
+
+`CMAKE_CUDA_ARCHITECTURES=native` targets the GPU visible during configuration. For another machine, provide a supported image list such as `-DCMAKE_CUDA_ARCHITECTURES="80;86;90"`. ARCH uses the same list for startup checks. More images take longer to compile.
 
 CMake uses `ccache` when available. A warm cache can shorten repeated builds; edits to widely included headers still affect many translation units.
 

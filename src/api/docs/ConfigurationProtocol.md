@@ -120,11 +120,9 @@ remain visible with errors until an explicit Undo-able remove.
 
 ## Protocol fixtures and regression
 
-[Protocol fixtures](../examples/configuration-v3-candidate/README.md) contain
-hand-authored transport expectations shared by Core and Host tests. The syntax
-fixture preserves explicit zero/false alongside malformed and duplicate inputs
-to exercise partial editor responses. [Captured responses](../examples/configuration-v3/README.md)
-record actual binary and input identities.
+Core and Studio use the same [configuration fixtures](../../../tests/api/fixtures/configuration).
+The syntax input preserves explicit zero and false alongside malformed lines and duplicate keys.
+Captured responses exercise complete and partial editor states.
 
 Actual-response tests cover declared cases, empty input, missing switches and
 required inputs, documented defaults, case-defined/derived values, inactive

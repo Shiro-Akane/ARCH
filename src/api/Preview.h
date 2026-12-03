@@ -27,7 +27,6 @@ inline constexpr std::size_t max_response_bytes = 8 * 1024 * 1024;
 inline constexpr int default_samples_2d = 128;
 inline constexpr int max_samples_per_axis_2d = 256;
 inline constexpr std::size_t max_total_samples_2d = 65536;
-inline constexpr std::size_t max_preview_fields = 7;
 
 struct PreviewRequest {
     std::string case_id;

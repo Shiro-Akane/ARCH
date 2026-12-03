@@ -100,21 +100,8 @@ jobs:
           ARCH_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           mkdir -p build-ci/reports
-          python3 tools/check_ci_results.py --scope native \
-            --base "$ARCH_CI_BASE_SHA" --head HEAD > build-ci/reports/scope.json
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          scope = json.loads(Path("build-ci/reports/scope.json").read_text())
-          assert type(scope["required"]) is bool
-          print(json.dumps(scope, indent=2))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write("required=" + str(scope["required"]).lower() + "\n")
-          if not scope["required"]:
-              print("CPU: NOT_APPLICABLE to this nonnative diff; no test pass is claimed.")
-          PY
+          python3 tools/check_ci_results.py --scope native --base "$ARCH_CI_BASE_SHA" \
+            --head HEAD --github-output "$GITHUB_OUTPUT" | tee build-ci/reports/scope.json
 
       - name: Prepare the verified Helmholtz table
         if: steps.native-scope.outputs.required == 'true'
@@ -139,8 +126,7 @@ jobs:
         if: steps.native-scope.outputs.required == 'true'
         id: compiler
         run: |
-          # Release uses -march=native. Never share its cached objects across
-          # machines with different resolved target flags or compiler binaries.
+          # This CPU job selects -march=native. Include the resolved ISA in its cache key.
           identity=$(gcc-12 -march=native -Q --help=target | sha256sum | cut -d ' ' -f 1)
           echo "target=$identity" >> "$GITHUB_OUTPUT"
 
@@ -158,6 +144,7 @@ jobs:
         if: steps.native-scope.outputs.required == 'true'
         run: |
           cmake --preset cpu-release -B build-ci/cpu \
+            -DCMAKE_CXX_FLAGS=-march=native \
             -DBUILD_TESTING=ON -DARCH_ENABLE_KLU=ON -DARCH_FETCH_SUITESPARSE=ON \
             -DARCH_RUNTIME_OUTPUT_DIRECTORY="$PWD/build-ci/cpu/bin" \
             2>&1 | tee build-ci/reports/configure.log
@@ -251,24 +238,9 @@ jobs:
         env:
           ARCH_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          set -euo pipefail
           mkdir -p build-ci/studio
-          python3 tools/check_ci_results.py \
-            --scope studio --base "$ARCH_CI_BASE_SHA" --head HEAD \
-            > build-ci/studio/scope.json
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          scope = json.loads(Path("build-ci/studio/scope.json").read_text())
-          assert type(scope["required"]) is bool
-          print(json.dumps(scope, indent=2))
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write("required=" + str(scope["required"]).lower() + "\n")
-          if not scope["required"]:
-              print("Studio: NOT_APPLICABLE to this diff; no test pass is claimed.")
-          PY
+          python3 tools/check_ci_results.py --scope studio --base "$ARCH_CI_BASE_SHA" \
+            --head HEAD --github-output "$GITHUB_OUTPUT" | tee build-ci/studio/scope.json
 
       - name: Prepare the verified Studio reader fixture
         if: steps.scope.outputs.required == 'true'

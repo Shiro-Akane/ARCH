@@ -116,9 +116,7 @@ void launch_run(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                 const BurnerHandle<EosPolicy> &burn,
                 const arch::config::RuntimeConfiguration &runtime,
                 const RunState &run_state,
-                const arch::dispatch::ResolvedExecutionPlan& resolved_plan,
-                const arch::dispatch::ExecutionRequirements& requirements,
-                const arch::dispatch::BackendResolution& backend,
+                const arch::dispatch::ExecutionPreflight& preflight,
                 arch::dispatch::StartupOrder& startup_order,
                 const io::CheckpointProvenance& checkpoint_provenance)
 {
@@ -131,9 +129,7 @@ void launch_run(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
     run_simulation<EosPolicy>(amr_ctrl, eos, gravity, burn, &hydro_solver,
                               &TimeIntegrator::template solve<BCHandler>,
                               integrator_name, runtime, run_state,
-                              checkpoint_provenance,
-                              &resolved_plan, &requirements, &backend,
-                              &startup_order);
+                              checkpoint_provenance, preflight, startup_order);
 }
 
 template <typename TimeIntegrator, typename EosPolicy>
@@ -143,18 +139,15 @@ void launch_resolved_run(
     const BurnerHandle<EosPolicy>& burn, const arch::config::RuntimeConfiguration& runtime,
     const RunState& run_state,
     const io::CheckpointProvenance& checkpoint_provenance,
-    const arch::dispatch::ResolvedExecutionPlan& plan,
-    const arch::dispatch::ExecutionRequirements& requirements,
-    const arch::dispatch::BackendResolution& backend,
+    const arch::dispatch::ExecutionPreflight& preflight,
     arch::dispatch::StartupOrder& startup_order)
 {
     const bool launched = visit_hydro_cpu_route(
-        plan, [&]<typename Flux, typename Reconstruction>() {
+        preflight.plan, [&]<typename Flux, typename Reconstruction>() {
             (void)sizeof(Reconstruction);
             launch_run<TimeIntegrator, Flux>(
                 amr_ctrl, eos, gravity, burn, runtime, run_state,
-                plan, requirements, backend, startup_order,
-                checkpoint_provenance);
+                preflight, startup_order, checkpoint_provenance);
         });
     if (!launched)
         throw std::logic_error("resolved Hydro route has no CPU binding");

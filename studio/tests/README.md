@@ -11,6 +11,11 @@ npm test
 
 `npm run build` includes TypeScript checking. `npm run typecheck` checks types without producing assets. The complete test suite includes `host-*.test.ts`; `npm run test:host` selects a diagnostic subset.
 
+The desktop dependency fixture runs both Ninja and Unix Makefiles on Linux,
+and Ninja on Windows. It checks shared installs and bundles across build
+trees, a changed lockfile, missing output and failure recovery. The build
+adapter group covers configuration responses, build responses and event order.
+
 ## Platform prerequisites
 
 Linux Host fixtures perform real small builds using `/usr/bin/cmake`, `/usr/bin/ninja`, `/usr/bin/c++` and `ld.mold`. Install these tools before running the full suite. Windows native tests use the shared helpers and a private tool context:

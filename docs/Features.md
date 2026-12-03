@@ -1,8 +1,8 @@
 # ARCH feature list
 
-[中文](Features.zh-CN.md) · [Case guide](guides/SimulationCase.md) · [Parameter and API reference](Reference.md) · [Validation scope](../validation/README.md)
+[中文](Features.zh-CN.md) · [Case guide](guides/SimulationCase.md)
 
-Use this page to choose the capabilities needed for a simulation. The reference defines configuration and combination rules; validation records identify the tested scientific scope. Inputs, outputs and physical constants use CGS units.
+Use the table to choose a physical model, grid or solver for your case. For settings that work together, see the [parameter reference](Reference.md). For accuracy measurements and the cases tested, see [validation](../validation/README.md). Inputs, outputs and physical constants use centimetre–gram–second (CGS) units.
 
 Linux is recommended. Native Windows 11 x64 provides the CPU/CUDA and Studio functionality listed below, with possible platform-specific instability or bugs. See [Platform support](releases/PlatformSupport.md) for toolchains and limitations, and [Build](guides/Build.md) for installation.
 
@@ -38,6 +38,6 @@ Small curved cells near the origin or poles can substantially restrict timesteps
 | Cylindrical/spherical 3D | Full-azimuth isolated domains; CPU/CUDA | Cylindrical `(r,z,phi)` or spherical `(r,theta,phi)`; corresponding reflecting joins at axes/poles |
 | Supported 1D–3D scopes of all three geometries | Prescribed potential/outward normal gradient/linear Robin and user boundaries | Nonperiodic domains, annuli or sectors; periodic directions match AMR topology and pure Neumann requires Gauss compatibility. Backend scope follows the geometry rows above |
 
-External mass sources are outside self gravity. Representative CPU/CUDA runs combine fluid dynamics, thermal diffusion, burning, self gravity and AMR; see [combining methods and physics](Reference.md#combining-methods-and-physics) for model and method conditions. See [user boundaries](guides/UserBoundaries.md) for interfaces and [gravity validation](../validation/gravity/README.md) for tested configurations, error budgets and processed evidence.
+External mass sources are outside self gravity. Representative CPU/CUDA runs combine fluid dynamics, thermal diffusion, burning, self gravity and AMR; see [combining methods and physics](Reference.md#combining-methods-and-physics) for model and method conditions. See [user boundaries](guides/UserBoundaries.md) for interfaces and [gravity validation](../validation/README.md#gravity) for tested configurations, error budgets and processed evidence.
 
 The Jeans field and refinement indicator `JENS` support tested CPU evolution/restart of uniform periodic constant-specific-heat IdealGas backgrounds. CUDA accepted-state/parent transactions are tested for Cartesian and native cylindrical 2D; full GPU scientific evolution/restart validation remains separate; applicability to general EOS and nonuniform gravity coupling remains under validation. See [AMR and plot variable vocabulary](Reference.md#amr-and-plot-variable-vocabulary) for configuration conditions and `jeans_cells`.

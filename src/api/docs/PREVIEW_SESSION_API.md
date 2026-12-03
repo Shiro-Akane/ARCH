@@ -143,4 +143,9 @@ EOS 文件变化发生在一次请求中时，原接口返回 EOS_SOURCE_CHANGED
 - `InitialSampleCache.h`：仅在当前场采样中复用逐位相同输入的转换结果；数值转换仍使用原 Core 实现。
 - `Progress.h`：既有模型检查、场图与 AMR 阶段发布。
 
-验收覆盖冷/热请求与独立进程数值一致、连续修改几何和温度、错误恢复、表文件同长度同 mtime 修改、组分顺序变化、3D/4D 表切换、缓存预算、CPU 预算恢复、非法协议输入、取消重启与请求上限。接入脚本与响应样本见[会话示例](../examples/preview-session/README.md)。
+验收覆盖冷/热请求与独立进程数值一致、连续修改几何和温度、错误恢复、表文件同长度同 mtime 修改、组分顺序变化、3D/4D 表切换、缓存预算、CPU 预算恢复、非法协议输入、取消重启与请求上限。可在项目根目录读取正式 Sod 输入，通过[标准库客户端](../examples/preview-session/client.py)观察当前程序的就绪与结果事件。
+
+```sh
+python3 -c 'import json, pathlib; print(json.dumps(dict(command="--preview", caseId="Sod", requestId="sod", samples=4, configText=pathlib.Path("simulation/Sod/Sod.par").read_text())))' \
+  | python3 src/api/examples/preview-session/client.py build-cpu/bin/ARCH
+```

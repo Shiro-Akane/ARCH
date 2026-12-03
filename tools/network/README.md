@@ -4,7 +4,7 @@
 a recipe, generates a pynucastro network, writes its manifest and registers the
 package. Start with the [recipe example](../../examples/network/README.md), then
 follow the [custom-network contract](../../src/physics/network/custom/README.md)
-and tested [environment setup](../../validation/network/README.md#reproduce-the-records).
+and tested [environment setup](../../validation/README.md#burning-and-networks).
 
 Choose the network in your recipe; the generator writes package metadata for
 CMake to check automatically. CUDA registration checks the generated device-math

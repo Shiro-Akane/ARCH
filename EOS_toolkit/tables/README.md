@@ -10,4 +10,4 @@ The [EOS table guide](../README.md) owns layout, parameter-path and new-dataset
 requirements. [Third-party notices](../../THIRD_PARTY_NOTICES.md) retain table
 provenance, integrity requirements and redistribution information.
 
-You should keep only canonical runtime data in this location. In contrast, table generators, exploratory conversions, and scientific comparison records belong strictly to their respective owning tools or to [EOS validation](../../validation/eos/README.md)—do not create a secondary runtime-data tree for them here.
+You should keep only canonical runtime data in this location. In contrast, table generators, exploratory conversions, and scientific comparison records belong strictly to their respective owning tools or to [EOS validation](../../validation/README.md#equation-of-state)—do not create a secondary runtime-data tree for them here.

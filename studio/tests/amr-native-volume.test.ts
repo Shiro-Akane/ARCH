@@ -4,7 +4,7 @@ import {amrPlaneAxes,amrPlaneLeaves,amrAt,amrAxisUnit} from '../src/data/amrGeom
 import {matchingAmrField} from '../src/data/amrIdentity.ts';
 import type {AmrMesh,WorkflowResult} from '../src/host/workflowContracts.ts';
 import type {RealPreviewResult} from '../src/host/previewContracts.ts';
-const example=()=>JSON.parse(readFileSync(new URL('../../src/api/examples/local-workflow/sod-mesh.json',import.meta.url),'utf8'));
+const example=()=>JSON.parse(readFileSync(new URL('../../tests/api/fixtures/workflow/sod-mesh.json',import.meta.url),'utf8'));
 function mesh3(){
  const m=example().data;
  m.dimension=3;m.geometry='spherical';m.unit=null;

@@ -4,7 +4,7 @@ These CGS inputs run the existing `SNIaCoupled` and `GravityBox` cases.
 Spherical 2D uses the polar `(r,phi)` chart; 3D cylindrical/spherical inputs
 exercise the origin, axis and poles with reflecting singular faces.
 Native axisymmetric cylindrical 2D is covered separately in the
-[gravity guide](../../README.md#native-cylindrical-meridian).
+[gravity guide](../../../README.md#gravity).
 
 | Input | Case | Purpose |
 | --- | --- | --- |
@@ -18,7 +18,7 @@ For example:
 ./build-cpu/bin/ARCH SNIaCoupled validation/gravity/curved/inputs/p12_spherical_2d_origin.par
 ```
 
-The [curved-coordinate CPU results](../../results/p11-p12-20260923/README.md) distinguishes
+The [curved-coordinate CPU results](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/gravity/results/p11-p12-20260923/README.md) distinguishes
 manufactured field accuracy, short coupled runs, long evolution, restart and
-regridding checks. The [curved-coordinate CUDA record](../../results/p13-20260924/README.md) adds device parity and performance. These
+regridding checks. The [curved-coordinate CUDA record](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/gravity/results/p13-20260924/README.md) adds device parity and performance. These
 inputs do not model a complete white dwarf.

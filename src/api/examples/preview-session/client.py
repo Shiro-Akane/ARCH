@@ -1,7 +1,6 @@
 """Small local NDJSON session client; use as a Host integration reference.
 
-Run from the project working directory:
-  python3 src/api/examples/preview-session/client.py build/bin/ARCH < requests.ndjson
+Read one request per line on stdin. See the example in src/api/docs/PREVIEW_SESSION_API.md.
 Prints all Core events to stdout. stderr stays separate. No parameter file writes.
 """
 import json

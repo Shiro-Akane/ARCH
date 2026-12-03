@@ -238,7 +238,7 @@ void run_multiblock_exchange()
     require(storage[0] != storage[1],
             "multi-block fixture reused a storage generation");
     const auto boundary = make_boundary_plan();
-    std::array<arch::cuda::CudaBlockBinding, 2> bindings{};
+    std::array<arch::backend::BackendTopologyBinding, 2> bindings{};
     for (std::size_t index = 0; index < bindings.size(); ++index) {
         bindings[index] = {
             &blocks[index], handles[index], storage[index], &boundary};
@@ -363,7 +363,7 @@ void run_2d_corner_exchange()
         arch::backend::StorageGeneration{213},
         arch::backend::StorageGeneration{214}};
     const auto boundary = make_boundary_plan_2d();
-    std::array<arch::cuda::CudaBlockBinding, 4> bindings{};
+    std::array<arch::backend::BackendTopologyBinding, 4> bindings{};
     for (std::size_t index = 0; index < bindings.size(); ++index)
         bindings[index] = {
             &blocks[index], handles[index], storage[index], &boundary};
@@ -567,7 +567,7 @@ void run_hydro_batch_contract()
         const std::array<backend::BackendStateAccess, 2> accesses{{
             {{{701}, {19}}, {801}, StateSlot::Current},
             {{{702}, {19}}, {802}, StateSlot::Current}}};
-        std::array<cuda::CudaBlockBinding, 2> bindings;
+        std::array<arch::backend::BackendTopologyBinding, 2> bindings;
         for (std::size_t i = 0; i < blocks.size(); ++i)
             bindings[i] = {&blocks[i], accesses[i].block, accesses[i].storage, &boundary};
         SpeciesManager species;

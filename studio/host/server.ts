@@ -47,8 +47,12 @@ export interface ProjectReader {
 }
 export function createHostServer(reader: ProjectReader, origin: string, desktop?: {
     token: string;
+    readOnly?: boolean;
+    stdio?: boolean;
+    runUnavailable?: string;
+    allowBuild?: boolean;
 }): Server {
-    const configureSnapshot = () => ({ protocolVersion: PROTOCOL_VERSION, projectId: reader.snapshot().session.projectId, ...(reader.configure?.snapshot() ?? { active: false, available: false }) });
+    const configureSnapshot = () => ({ protocolVersion: PROTOCOL_VERSION, projectId: reader.snapshot().session.projectId, ...(desktop?.allowBuild !== false && reader.configure ? reader.configure.snapshot() : { active: false, available: false }) });
     const allowed = new URL(origin);
     if (allowed.protocol !== 'http:' || allowed.hostname !== '127.0.0.1' || allowed.origin !== origin)
         throw new Error('UI origin must be an exact http://127.0.0.1:PORT origin');
@@ -58,19 +62,37 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
             send(403, { error: 'Desktop ownership rejected' });
             return;
         }
-        const address = req.socket.localPort;
-        if (req.headers.host !== `127.0.0.1:${address}` || req.headers.origin !== origin) {
+        const ownedAuthority = desktop?.stdio
+            ? req.headers[':authority'] === 'studio-ssh' && !req.headers.host
+            : req.headers.host === `127.0.0.1:${req.socket.localPort}`;
+        if (!ownedAuthority || req.headers.origin !== origin) {
             send(403, { error: 'Host or Origin rejected' });
             return;
         }
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
+        if (desktop?.readOnly && (req.method !== 'GET' || !['/api/health', '/api/project', '/api/build/profile', '/api/cases'].includes(req.url ?? ''))) {
+            req.resume();
+            send(403, { error: 'This SSH session permits read-only project, build and case queries.' });
+            return;
+        }
+        if (desktop?.allowBuild === false && req.method === 'POST' &&
+            (req.url === '/api/build' || req.url === '/api/configure' || req.url?.startsWith('/api/configure/'))) {
+            req.resume();
+            send(403, {error:'This site has not enabled remote compilation.'});
+            return;
+        }
         const previewCancel = /^\/api\/preview\/([a-f0-9-]{36})\/cancel$/.exec(req.url ?? '');
         const plotfileAudit = req.url === '/api/plotfile/audit-metadata' || req.url === '/api/plotfile/audit-slice' || req.url === '/api/plotfile/audit-overview' || req.url === '/api/plotfile/audit-point';
         const previewStart = req.url === '/api/preview';
         const workflowStart = req.url === '/api/workflow';
         const workflowCancel = /^\/api\/workflow\/([a-f0-9-]{36})\/cancel$/.exec(req.url ?? '');
         const runStart = req.url === '/api/run';
+        if (runStart && req.method === 'POST' && desktop?.runUnavailable) {
+            req.resume();
+            send(409,{error:desktop.runUnavailable});
+            return;
+        }
         const runOperation = /^\/api\/run\/([a-f0-9-]{36})(\/stop)?$/.exec(req.url ?? '');
         const prepareRun = req.url === '/api/run/prepare';
         const inspectConfig = req.url === '/api/configuration/inspect';
@@ -121,7 +143,7 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
             if (runOperation) {
                 if (!reader.runs)
                     throw new BuildError('Run controller unavailable.', 404);
-                send(200, { protocolVersion: PROTOCOL_VERSION, projectId: reader.snapshot().session.projectId, ...await (runOperation[2] ? reader.runs.stop(runOperation[1]) : reader.runs.status(runOperation[1])) });
+                send(200, { protocolVersion: PROTOCOL_VERSION, projectId: reader.snapshot().session.projectId, ...await (runOperation[2] ? reader.runs.stop(runOperation[1]) : reader.runs.observe(runOperation[1])) });
                 return;
             }
             if (configureOperation) {
@@ -140,7 +162,7 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
             if (req.url === '/api/cases') {
                 if (!reader.workflow && !reader.configuration)
                     throw new BuildError('Case discovery unavailable', 404);
-                send(200, await (reader.workflow && (!reader.configuration || (await reader.preview?.readiness())?.ready) ? reader.workflow.discovery() : reader.configuration!.discovery()));
+                send(200, await (reader.workflow && !desktop?.readOnly && (!reader.configuration || (await reader.preview?.readiness())?.ready) ? reader.workflow.discovery() : reader.configuration!.discovery()));
                 return;
             }
             if (req.url === '/api/workflow/status') {
@@ -351,9 +373,14 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
                 send(200, await reader.readConfig());
                 return;
             }
-            const result = refresh ? await reader.refresh() : reader.snapshot();
+            const project = refresh ? await reader.refresh() : reader.snapshot();
+            const result = desktop?.allowBuild === false
+                ? { ...project, host: { ...project.host, capabilities: { ...project.host.capabilities, build: false } } }
+                : project;
             if (req.url === '/api/health')
-                send(200, { protocolVersion: result.host.protocolVersion, status: 'ready', ...(desktop ? { desktopToken: desktop.token } : {}) });
+                send(200, { protocolVersion: result.host.protocolVersion, status: 'ready', ...(desktop ? { projectId: result.session.projectId } : {}), ...(desktop && req.headers['x-arch-public-health'] !== '1' ? { desktopToken: desktop.token } : {}) });
+            else if (desktop?.readOnly && req.url === '/api/project')
+                send(200, { ...result, host: { ...result.host, capabilities: { readProject: true, writeConfig: false, build: false, preview: false, watchFiles: false } } });
             else if (req.url === '/api/host')
                 send(200, result.host);
             else if (req.url === '/api/project/files')
@@ -375,4 +402,13 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
 }
 export async function listenLocal(server: Server, port: number): Promise<void> {
     await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(); }); });
+}
+
+/** Close the transport immediately. Owned compilation drains and confirmed runs
+ * keep their independent worker when either a desktop or SSH session ends. */
+export async function closeDesktopHost(server: Server, reader: ProjectReader) {
+    server.close();
+    server.closeAllConnections();
+    await Promise.all([reader.configure?.shutdown(), reader.preview?.shutdown()]);
+    while (reader.build?.isActive()) await new Promise(resolve => setTimeout(resolve, 100));
 }

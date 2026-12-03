@@ -13,6 +13,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <span>
 #include <streambuf>
 
 #include "api/Preview.h"
@@ -34,26 +35,61 @@
 #include "core/problem/InitialStateConversion.h"
 #include "core/problem/ProblemHelper.h"
 #include "core/problem/ProblemRegistry.h"
+#include "driver/dispatch/PolicyDescriptor.h"
 #include "grid/Grid.h"
 #include "numerics/curvilinear/GridMetrics.h"
 #include "physics/eos/eosdispatch.h"
 
 namespace arch::api {
-// Domains follow each built-in initializer and its documented dimensional scope.
-// Unknown registrations remain inspectable without inventing preview support.
-InitialPreviewDomain PreviewDomain(std::string_view name) {
-    if (name == "Gaussian" || name == "GravityBox"
-        || name == "UserBoundary" || name == "UserGravity") return {14, true, false};
-    if (name == "SNIaCoupled") return {12, true, false};
-    if (name == "Sedov") return {14, false, false};
-    if (name == "RT") return {12, false, false};
-    if (name == "CellularDet" || name == "CooperativeHotspots") return {4, false, false};
-    if (name == "BurnOneZone") return {2, false, true};
-    if (name == "Sod" || name == "JeansWave" || name == "BurnGradient"
-        || name == "SmoothAdvection" || name == "ExternalGravity"
-        || name == "DiffusionMode") return {2, false, false};
-    return {};
+namespace {
+// Ordered for clients that display profiles in the advertised order.
+struct PreviewModel {
+    const char *name;
+    InitialPreviewDomain domain;
+    bool legacy_sampling = false;
+    std::span<const int> shock_directions{};
+};
+constexpr unsigned line = 1u << 1, plane = 1u << 2, volume = 1u << 3;
+constexpr unsigned all_dimensions = line | plane | volume;
+constexpr int planar_shock_directions[] = {0, 1};
+constexpr PreviewModel preview_models[] = {
+    {"Sod", {line}, true},
+    {"CellularDet", {plane}, true, planar_shock_directions},
+    {"BurnGradient", {line}},
+    {"BurnOneZone", {line, false, true}},
+    {"CooperativeHotspots", {plane}},
+    {"DiffusionMode", {line}},
+    {"ExternalGravity", {line}},
+    {"Gaussian", {all_dimensions, true}},
+    {"GravityBox", {all_dimensions, true}},
+    {"JeansWave", {line}},
+    {"RT", {plane | volume}},
+    {"SNIaCoupled", {plane | volume, true}},
+    {"Sedov", {all_dimensions}},
+    {"SmoothAdvection", {line}},
+    {"UserBoundary", {all_dimensions, true}},
+    {"UserGravity", {all_dimensions, true}},
+};
+
+const PreviewModel *find_preview_model(std::string_view name) {
+    for (const auto &model : preview_models)
+        if (name == model.name) return &model;
+    return nullptr;
 }
+
+constexpr const char *field_keys[] = {"DENS", "PRES", "TEMP", "VELX", "ENER", "EINT", "VELY", "VELZ"};
+
+// A meridional cylindrical plane retains the azimuthal velocity component.
+constexpr int preview_field_count(int dimension, bool cylindrical) {
+    return dimension == 2 && cylindrical ? 8 : 5 + dimension;
+}
+} // namespace
+
+InitialPreviewDomain PreviewDomain(std::string_view name) {
+    const auto *model = find_preview_model(name);
+    return model ? model->domain : InitialPreviewDomain{};
+}
+
 namespace {
 using detail::Json;
 
@@ -130,8 +166,8 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         PublishStateSnapshot(state, config);
         ReportStage(request, result, "support");
         exit_code = 4; error_code = "UNSUPPORTED_PREVIEW";
-        const auto domain = PreviewDomain(request.case_id);
-        if (!domain.accepts(config.grid.dim, config.grid.geometry))
+        const auto *model = find_preview_model(request.case_id);
+        if (!model || !model->domain.accepts(config.grid.dim, config.grid.geometry))
             throw std::invalid_argument("Case dimension/geometry is outside its documented initial preview domain");
         if (config.io.restart)
             throw std::invalid_argument("Initial-state preview does not load restart checkpoints");
@@ -147,11 +183,11 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         } else {
             sampling = {0, 0, 0, config.grid.dim == 2, 0};
         }
-        if (request.case_id == "CellularDet") {
+        if (!model->shock_directions.empty()) {
             ReportStage(request, result, "support");
             exit_code = 4; error_code = "UNSUPPORTED_PREVIEW";
             const int direction = config.Get<int>("shock_dir", 0);
-            if (direction != 0 && direction != 1)
+            if (std::ranges::find(model->shock_directions, direction) == model->shock_directions.end())
                 throw std::invalid_argument("CellularDet 2D supports shock_dir=0 or 1 only");
         }
         ReportStage(request, result, "setup");
@@ -187,16 +223,9 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         ReportStage(request, result, "eos");
         error_code = "EOS_FAILED";
         state["eos"]["status"] = "error";
-        dispatch::EosId eos_id{};
-        if (dispatch::registration_matches<dispatch::Tabular3DPolicy>(config.physics.eos_type)) {
-            const int rank = inspect_eos_table_rank(EOSDispatcher::table_path(config, "Tabular"));
-            if (rank != 3 && rank != 4) throw std::invalid_argument("EOS table rank must be 3 or 4");
-            eos_id = rank == 3 ? dispatch::EosId::Tabular3D : dispatch::EosId::Tabular4D;
-        } else {
-            const auto parsed = dispatch::parse_registered_policy<dispatch::EosPolicies>(config.physics.eos_type);
-            if (!parsed.ok) throw std::invalid_argument("Unknown EOS type: " + config.physics.eos_type);
-            eos_id = parsed.value;
-        }
+        const auto selected_eos = EOSDispatcher::configured_eos(config);
+        if (!selected_eos) throw std::invalid_argument("Unknown EOS type: " + config.physics.eos_type);
+        const auto eos_id = *selected_eos;
         // Pure-fluid models legitimately register no species. IdealGas owns
         // that closure (configured gamma and documented Cv); do not add a fake gas.
         if (specs.count() == 0 && eos_id != dispatch::EosId::Ideal)
@@ -206,7 +235,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         std::vector<double> x_coordinates, y_coordinates, z_coordinates;
         // A three-axis mesh carries three physical velocity components; a
         // two-axis mesh carries two and a single-axis mesh carries one.
-        const std::size_t field_count = config.grid.dim==3 || (config.grid.dim==2 && config.grid.geometry=="cylindrical") ? 8 : config.grid.dim==2 ? 7 : 6;
+        const std::size_t field_count = preview_field_count(config.grid.dim, config.grid.geometry == "cylindrical");
         std::vector<std::vector<double>> values(field_count);
         for (auto &field_values : values) field_values.reserve(sampling.count);
         EOSDispatcher::dispatch_eos(eos_id, config, specs, [&](auto &&eos, std::string_view fingerprint) {
@@ -305,7 +334,6 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
             shape = Json::array({sampling.nz, sampling.ny, sampling.nx});
         }
         auto fields = Json::array();
-        const char *keys[] = {"DENS", "PRES", "TEMP", "VELX", "ENER", "EINT", "VELY", "VELZ"};
         const char *names[] = {"Density", "Pressure", "Temperature", "X velocity", "Total energy density", "Specific internal energy", "Y velocity", "Z velocity"};
         for (std::size_t j = 0; j < values.size(); ++j) {
             std::string display_name = names[j];
@@ -314,7 +342,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
                 display_name = "Native " + (config.grid.geometry == "cylindrical" && axis == 2
                     ? std::string("phi_cy") : axis_names.at(axis)) + " velocity";
             }
-            fields.push(field(keys[j], display_name.c_str(), values[j], UnitSystem(config)));
+            fields.push(field(field_keys[j], display_name.c_str(), values[j], UnitSystem(config)));
         }
         auto sampling_json = Json::object({{"kind", "uniform"}, {"valueLocation", "init-sample"},
             {"position", "bin-center"}, {"count", std::int64_t(sampling.count)},
@@ -329,7 +357,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
             {"velocityBasis", "native-orthonormal"}, {"geometry", config.grid.geometry},
             {"metadata", CoordinateMetadata(config.grid, UnitSystem(config))},
             {"pointExpansion", "Grid::PhysicalCoordsFromNative"},
-            {"representation", domain.uniform_state ? "uniform-state" : "spatial-samples"}});
+            {"representation", model->domain.uniform_state ? "uniform-state" : "spatial-samples"}});
         // Inactive physical coordinates are expanded by Grid, not inferred from
         // the logical x3 label (which is azimuth in spherical 3D).
         if (config.grid.dim < 3 && config.grid.geometry != "cartesian") {
@@ -364,57 +392,63 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
 }
 
 std::string PreviewCapabilities() {
-    auto models = Json::array({
-        Json::object({{"caseId", "Sod"}, {"dimensions", Json::array({1})},
-            {"geometries", Json::array({"cartesian"})}, {"previewBackend", "cpu"},
-            {"sampling", Json::object({{"defaultShape", Json::array({default_sample_count})},
-                {"minPerAxis", 2}, {"maxPerAxis", max_sample_count}, {"maxTotalSamples", max_sample_count}})},
-            {"fields", Json::array({"DENS", "PRES", "TEMP", "VELX", "ENER", "EINT"})},
-            {"maxFields", 6}, {"maxResponseBytes", std::int64_t(max_response_bytes)}}),
-        Json::object({{"caseId", "CellularDet"}, {"dimensions", Json::array({2})},
-            {"geometries", Json::array({"cartesian"})}, {"previewBackend", "cpu"},
-            {"supportedShockDirections", Json::array({0, 1})},
-            {"sampling", Json::object({{"defaultShape", Json::array({default_samples_2d, default_samples_2d})},
-                {"minPerAxis", 2}, {"maxPerAxis", max_samples_per_axis_2d},
-                {"maxTotalSamples", std::int64_t(max_total_samples_2d)}})},
-            {"fields", Json::array({"DENS", "PRES", "TEMP", "VELX", "ENER", "EINT", "VELY"})},
-            {"maxFields", std::int64_t(max_preview_fields)}, {"maxResponseBytes", std::int64_t(max_response_bytes)}})
-    });
-    // Add audited domains from the runtime registry; registry membership alone
-    // never enables a new user-defined model. Existing two model rows retain
-    // their legacy fields and sampling view.
+    auto models = Json::array();
     auto amr_cases = Json::array();
-    for (const auto& name : ProblemRegistry::Get().Names()) {
-        const auto domain = PreviewDomain(name);
-        if (!domain.dimensions) continue;
-        amr_cases.push(name);
-        if (name == "Sod" || name == "CellularDet") continue;
+    const auto &registry = ProblemRegistry::Get();
+    for (const auto &name : registry.Names())
+        if (find_preview_model(name)) amr_cases.push(name);
+
+    for (const auto &model : preview_models) {
+        if (!registry.Registration(model.name)) continue;
+        const auto &domain = model.domain;
+        auto row = Json::object({{"caseId", model.name}, {"previewBackend", "cpu"},
+            {"geometries", domain.curved ? Json::array({"cartesian", "cylindrical", "spherical"}) : Json::array({"cartesian"})},
+            {"maxResponseBytes", std::int64_t(max_response_bytes)}});
         auto dimensions = Json::array();
         auto budgets = Json::array();
-        int largest_dimension = 1;
+        int largest_dimension = 0;
         for (int dim = 1; dim <= 3; ++dim) {
             if (!(domain.dimensions & (1u << dim))) continue;
-            dimensions.push(dim); largest_dimension = dim;
+            dimensions.push(dim);
+            largest_dimension = dim;
+            const auto limits = SamplingLimitsForDimension(dim);
             auto shape = Json::array();
-            const int count = dim == 1 ? default_sample_count : dim == 2 ? default_samples_2d : default_samples_3d;
-            for (int axis = 0; axis < dim; ++axis) shape.push(count);
-            budgets.push(Json::object({{"dimension", dim}, {"defaultShape", shape},
-                {"minPerAxis", 2}, {"maxPerAxis", dim == 1 ? max_sample_count : dim == 2 ? max_samples_per_axis_2d : max_samples_per_axis_3d},
-                {"maxTotalSamples", std::int64_t(dim == 1 ? max_sample_count : dim == 2 ? max_total_samples_2d : max_total_samples_3d)}}));
+            for (int axis = 0; axis < dim; ++axis) shape.push(limits.default_axis);
+            auto budget = Json::object({{"defaultShape", shape}, {"minPerAxis", 2},
+                {"maxPerAxis", limits.max_axis}, {"maxTotalSamples", std::int64_t(limits.max_total)}});
+            if (model.legacy_sampling) {
+                row["sampling"] = budget;
+            } else {
+                budget["dimension"] = dim;
+                budgets.push(budget);
+            }
         }
-        auto fields = Json::array({"DENS", "PRES", "TEMP", "VELX", "ENER", "EINT"});
-        if (largest_dimension >= 2) fields.push("VELY");
-        if (largest_dimension == 3) fields.push("VELZ");
-        models.push(Json::object({{"caseId", name}, {"dimensions", dimensions},
-            {"geometries", domain.curved ? Json::array({"cartesian", "cylindrical", "spherical"}) : Json::array({"cartesian"})},
-            {"previewBackend", "cpu"}, {"samplingByDimension", budgets},
-            {"fields", fields}, {"maxFields", largest_dimension + 5},
-            {"maxResponseBytes", std::int64_t(max_response_bytes)},
-            {"representation", domain.uniform_state ? "uniform-state" : "spatial-samples"},
-            {"supportScope", "initializer only; SetupChecked validates configuration; no gravity solve or evolution certification"}}));
+        row["dimensions"] = dimensions;
+        if (!model.legacy_sampling) {
+            row["samplingByDimension"] = budgets;
+            row["representation"] = domain.uniform_state ? "uniform-state" : "spatial-samples";
+            row["supportScope"] = "initializer only; SetupChecked validates configuration; no gravity solve or evolution certification";
+        }
+        if (!model.shock_directions.empty()) {
+            auto directions = Json::array();
+            for (int value : model.shock_directions) directions.push(value);
+            row["supportedShockDirections"] = directions;
+        }
+        const int field_count = preview_field_count(largest_dimension, domain.curved);
+        row["maxFields"] = field_count;
+        auto fields = Json::array();
+        for (int i = 0; i < field_count; ++i) fields.push(field_keys[i]);
+        row["fields"] = fields;
+        models.push(row);
     }
     // Preserve the flat Sod capability view for existing 1D clients. New
     // clients use modelCapabilities to negotiate each case independently.
+    const auto field_counts = [](bool cylindrical) {
+        auto counts = Json::array();
+        for (int dim = 1; dim <= 3; ++dim) counts.push(preview_field_count(dim, cylindrical));
+        return counts;
+    };
+    const auto standard_field_counts = field_counts(false);
     auto extensions = ParameterExtensionCapabilities();
     extensions["initialSampling"] = Json::object({{"version", "1"},
         {"dimensionSource", "parsed configuration"}, {"shapeOrder", "last-active-axis-first"},
@@ -422,7 +456,9 @@ std::string PreviewCapabilities() {
         {"velocityBasis", "native-orthonormal"}, {"threeDimensionalKind", "volume"},
         {"cliAxisOptions", Json::array({"--samples-x1", "--samples-x2", "--samples-x3"})},
         {"sessionAxisMembers", Json::array({"samplesX1", "samplesX2", "samplesX3"})},
-        {"fieldCountByDimension", Json::array({6, 7, 8})},
+        {"fieldCountByDimension", standard_field_counts},
+        {"fieldCountByGeometry", Json::object({{"cartesian", standard_field_counts},
+            {"cylindrical", field_counts(true)}, {"spherical", standard_field_counts}})},
         {"scope", "initialization only; no simulation timestep or scientific output"}});
     extensions["session"] = PreviewSessionCapability();
     extensions["configuration"] = ConfigurationExtensions();

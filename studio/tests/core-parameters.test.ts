@@ -4,7 +4,7 @@ import {validateCorePreview} from '../src/host/previewValidation.ts';
 import {loadPar,editPar,revertPar} from '../src/state/parState.ts';
 import {serializePar} from '../src/data/ParDocument.ts';
 import {EditHistory} from '../src/state/editHistory.ts';
-function example(name:string){return JSON.parse(readFileSync(new URL('../../src/api/examples/core-a/'+name+'.json',import.meta.url),'utf8'));}
+function example(name:string){return JSON.parse(readFileSync(new URL('../../tests/api/fixtures/parameters/'+name+'.json',import.meta.url),'utf8'));}
 test('current Core fixtures retain explicit/default reads and reject invalid values without fallback',()=>{
  for(const name of ['explicit','default','invalid-number','outside','nonfinite']){
   const v=example(name), result=validateCorePreview(v,v.identity);

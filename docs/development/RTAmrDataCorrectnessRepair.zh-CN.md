@@ -1,6 +1,6 @@
 # AMR 状态接受与连续重构
 
-[RT 复现输入](../../validation/amr/inputs/rt/README.md) · [AMR 验证](../../validation/amr/README.md)
+[RT 复现输入](../../validation/amr/inputs/rt/README.md) · [AMR 验证](../../validation/README.md#adaptive-mesh-refinement)
 
 CPU 和 CUDA 共用状态接受、PPM 重构与面通量约束。后端分别负责遍历、存储和归约，数学定义与误差预算保持一致。
 

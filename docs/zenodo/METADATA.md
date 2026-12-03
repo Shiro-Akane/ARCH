@@ -42,6 +42,6 @@ AI-assisted tools were used for bug tracking and fixes, review of tolerance sett
 ## 引用与验收依据
 
 - [v1.3.0 发布说明](../releases/V1.3.0.md)与[中文说明](../releases/V1.3.0.zh-CN.md)。
-- [v1.3.0 验证记录](../../validation/backend/results/release-readiness/REL6CandidateAcceptance-20261020.json)：各检查的输入、构建身份与结果。
+- [v1.3.0 验证记录](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/REL6CandidateAcceptance-20261020.json)：各检查的输入、构建身份与结果。
 - [构建指南](../guides/Build.md)、[Studio 指南](../guides/Studio.md)、[法律索引](../legal/README.md)。
 - [AI 使用说明](AI_USAGE.md)。

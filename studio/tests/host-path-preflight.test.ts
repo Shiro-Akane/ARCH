@@ -4,7 +4,7 @@ import {mkdtemp,writeFile,mkdir,chmod,rm,stat,readFile,symlink} from 'node:fs/pr
 import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {pathPreflight} from '../host/pathPreflight.ts';
 const schema=JSON.parse(await readFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),'utf8'));
-const fixture=JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/sod-valid.json',import.meta.url),'utf8'));
+const fixture=JSON.parse(await readFile(new URL('../../tests/api/fixtures/configuration/sod-valid.json',import.meta.url),'utf8'));
 test('Host paths use process cwd, schema-only authority and never create output targets',async()=>{
  const root=await mkdtemp(join(tmpdir(),'arch-path-'));
  try{

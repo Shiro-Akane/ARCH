@@ -119,7 +119,7 @@ amr::AmrPlanScope CudaBackend::StoreTransaction::scope() const
 
 CudaBackend::StoreTransaction CudaBackend::begin_store_transaction(
     amr::AmrPlanScope scope,
-    std::span<const CudaBlockBinding> bindings)
+    std::span<const backend::BackendTopologyBinding> bindings)
 {
     if (bindings.empty())
         throw std::invalid_argument("CUDA staged block set is empty");
@@ -355,15 +355,8 @@ CudaBackend::begin_topology_store_transaction(
     const amr::AmrPlanScope& scope,
     std::span<const backend::BackendTopologyBinding> bindings)
 {
-    std::vector<CudaBlockBinding> cuda_bindings;
-    cuda_bindings.reserve(bindings.size());
-    for (const auto& binding : bindings) {
-        cuda_bindings.push_back({
-            binding.block, binding.handle, binding.storage,
-            binding.physical_boundary, binding.hydro_boundary});
-    }
     return std::make_unique<CudaTopologyStoreTransaction>(
-        begin_store_transaction(scope, cuda_bindings));
+        begin_store_transaction(scope, bindings));
 }
 
 CudaBackend::StoreTransaction::Impl& CudaBackend::require_staged_boundary_transaction(

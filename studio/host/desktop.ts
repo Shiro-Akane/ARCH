@@ -1,5 +1,5 @@
 /** Packaged desktop entrypoint. Only Electron main supplies this launch envelope. */
-import {createHostServer,listenLocal} from './server.ts';
+import {createHostServer,listenLocal,closeDesktopHost} from './server.ts';
 import {openDesktopProject} from './desktopProject.ts';
 import {parseWindowsTools} from './windows-tools.mjs';
 import type {NativeWindowsTools} from './windows-tools.mjs';
@@ -14,17 +14,8 @@ const server=createHostServer(reader,launch.origin,{token:launch.token});
 await listenLocal(server,0);
 const port=(server.address() as {port:number}).port;
 console.log(JSON.stringify({kind:'desktop-ready',port,pid:process.pid,project:root,caseId,config,selectedSource,token:launch.token}));
-let closing=false;
-async function close(){
- if(closing)return;closing=true;
- server.close();server.closeAllConnections();
- await Promise.all([reader.configure?.shutdown(),reader.preview?.shutdown()]);
- // Keep this owned supervisor alive until compiler completion; never abandon a Build.
- while(reader.build?.isActive())await new Promise(r=>setTimeout(r,100));
- // Let bounded configuration/discovery children and single-shot reaping drain.
- // A forced exit here could orphan an inspection that was already in flight.
- process.exitCode=0;
-}
+let closing: Promise<void>|undefined;
+const close = () => closing ??= closeDesktopHost(server, reader);
 process.stdin.resume();process.stdin.on('end',()=>void close());
 process.stdin.on('data',()=>void close());
 for(const signal of ['SIGINT','SIGTERM'] as const)process.on(signal,()=>void close());

@@ -11,11 +11,13 @@ grid and AMR hierarchy.
   cylindrical metric gradients, face traction, geometry and work with their row bounds.
 - [DiffFunction.h](DiffFunction.h) and [DiffFunction.cpp](DiffFunction.cpp) own
   RKL stage selection and recurrence coefficients.
-- [DiffusionAMRStages.h](DiffusionAMRStages.h) owns common stage updates;
-  [RKL1TimeIntegrator.h](RKL1TimeIntegrator.h) and
-  [RKL2TimeIntegrator.h](RKL2TimeIntegrator.h) bind the host integration paths.
-- [DiffusionTypes.h](DiffusionTypes.h) provides the shared records;
-  [DiffDispatch.h](DiffDispatch.h) binds the resolved diffusion-policy ID to execution.
+- [DiffDispatch.h](DiffDispatch.h) binds the registered diffusion policy to the
+  shared scheduler method at startup. The driver uses this selection for its
+  timestep bound and each diffusion half-step.
+- [DiffusionAMRStages.h](DiffusionAMRStages.h) advances a single host block or
+  the AMR hierarchy using that method. The composite path synchronizes ghosts
+  and refluxes coarse-fine interfaces at every stage.
+- [DiffusionTypes.h](DiffusionTypes.h) provides the shared records.
 
 CUDA readers and kernels manage state access, launches and storage while
 consuming these same operators and stage descriptors. Transport material models
@@ -25,8 +27,8 @@ Runtime owns completed-state EOS acceptance; this operator defines neither a
 second EOS gate authority nor an alternative constitutive law.
 
 See the [Reference](../../../docs/Reference.md),
-[diffusion validation](../../../validation/diffusion/README.md) and
-[AMR validation](../../../validation/amr/README.md).
+[diffusion validation](../../../validation/README.md#diffusion) and
+[AMR validation](../../../validation/README.md#adaptive-mesh-refinement).
 
 An operator being enabled does not establish a nonzero material coefficient.
 The current Helmholtz stellar closure supplies thermal conduction, with zero

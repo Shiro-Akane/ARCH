@@ -12,4 +12,4 @@
 The shared [AMR module](../../amr/README.md) owns topology and transfer formulas.
 [Runtime/amr](../runtime/amr/README.md) binds plans, manages migration transactions
 and verifies completion. Device traversal is separate from host mesh decisions;
-[AMR validation](../../../validation/amr/README.md) covers their interaction.
+[AMR validation](../../../validation/README.md#adaptive-mesh-refinement) covers their interaction.

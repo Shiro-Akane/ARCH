@@ -6,9 +6,24 @@ import type {ChildProcess} from 'node:child_process';
 import {copyFile,mkdtemp,readFile,rm,writeFile,access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {spawnOwned,terminateOwned,windowsProcessIdentity,requireWindowsProcess} from '../host/hostProcess.ts';
+import {linuxCoreEnvironment,spawnOwned,terminateOwned,windowsProcessIdentity,requireWindowsProcess} from '../host/hostProcess.ts';
 import type {WindowsHostTools} from '../host/hostProcess.ts';
 import {ConfigureRunner} from '../host/configureRunner.ts';
+
+test('Core queries inherit the runtime library path and preserve allocated device visibility only for execution',t=>{
+ const oldLibraries=process.env.LD_LIBRARY_PATH,oldDevices=process.env.CUDA_VISIBLE_DEVICES;
+ t.after(()=>{
+  if(oldLibraries===undefined)delete process.env.LD_LIBRARY_PATH;else process.env.LD_LIBRARY_PATH=oldLibraries;
+  if(oldDevices===undefined)delete process.env.CUDA_VISIBLE_DEVICES;else process.env.CUDA_VISIBLE_DEVICES=oldDevices;
+ });
+ process.env.LD_LIBRARY_PATH='/opt/site/runtime';
+ process.env.CUDA_VISIBLE_DEVICES='2,4';
+ assert.equal(linuxCoreEnvironment().LD_LIBRARY_PATH,'/opt/site/runtime');
+ assert.equal(linuxCoreEnvironment().CUDA_VISIBLE_DEVICES,'');
+ assert.equal(linuxCoreEnvironment(true).CUDA_VISIBLE_DEVICES,'2,4');
+ delete process.env.CUDA_VISIBLE_DEVICES;
+ assert.equal(Object.hasOwn(linuxCoreEnvironment(true),'CUDA_VISIBLE_DEVICES'),false);
+});
 
 const windows=process.platform==='win32';
 const tools:WindowsHostTools={cmake:process.env.ARCH_TEST_CMAKE??'',supervisor:process.env.ARCH_TEST_SUPERVISOR??'',path:process.env.PATH??''};

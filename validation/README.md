@@ -1,141 +1,49 @@
-# ARCH Verification and Validation
+# ARCH verification and validation
 
-Chinese translation: [README.zh-CN.md](README.zh-CN.md).
+[中文](README.zh-CN.md) · [Build and select tests](../docs/guides/Build.md) · [Supported platforms](../docs/releases/PlatformSupport.md)
 
-This directory describes numerical tests for hydrodynamics, diffusion, gravity,
-burning, AMR, EOS, restart and generated networks. Each module guide explains
-its reference solution, error budget, results and reproduction inputs. Start
-with the [feature list](../docs/Features.md) for capabilities, the
-[reference](../docs/Reference.md) for parameter combinations, and
-[platform support](../docs/releases/PlatformSupport.md) for tested Linux and
-Windows configurations.
+To check a result, find the section for the physics you ran. Each section points to an input, a reference and the error or physical quantity used for comparison. The quoted measurements apply to the recorded source, build, backend and input. The v1.4.1 tag preserves the previous run records, including failed checks. [Versioned validation records](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation)
 
-## Test coverage
+## Running a check
 
-Convergence checks measure how errors change with mesh or timestep refinement.
-Conservation checks account for physical sources and boundary transport.
-Independent analytic or manufactured references test numerical accuracy;
-CPU/CUDA comparisons test agreement between execution backends. The linked
-records identify the source, binary, input and data used for each measurement.
-
-<a id="completed-results-on-the-release-candidate"></a>
-
-| Area | Recorded checks | Record |
-| --- | --- | --- |
-| Native cylindrical 2D | Real walls, three momenta, RK/RKL, AMR transactions, prescribed Poisson, seven CPU/GPU pairs, restart from a new process, memcheck and synccheck; bounded scope, original angular-momentum budget | [Device results](backend/results/release-readiness/Cyl5NativeDevice-20261019.json) |
-| Native cylindrical scientific cases | 15 original-time axial cases, 306 legal method/EOS pairs, strong/weak source admission, required coupled endpoints and multiphysics restart from a new process; documented table domains and error budgets | [Scientific results](backend/results/release-readiness/Cyl6ComprehensiveAdmission-20261019.json) |
-| Smooth hydro | PCM/MUSCL/PPM spatial convergence at 64/128/256 cells; independent Euler/RK2/RK3 time accuracy; 1,016-step periodic advection | [hydro](hydro/README.md) |
-| Riemann and strong shocks | Sod and planar Sedov analytic profiles, three-resolution convergence and shock positions | [hydro](hydro/README.md#sod-shock-tube) |
-| Species diffusion | RKL1/RKL2 applications at three resolutions; second-order RKL2 spatial convergence | [diffusion](diffusion/README.md) |
-| External gravity | RK2/RK3 analytic source balance, including AMR and RKL2 species-diffusion coupling | [gravity](gravity/README.md) |
-| Built-in burning | Six aprox13 application runs, twelve Host network/ODE temporal controls and separate CUDA policy checks | [burn](burn/README.md) |
-| Dynamic AMR | Ten Cartesian and 24 curved cases; conservative transfer and thermal/viscous/species coupling, plus complete runtime refine/coarsen cycles in Cartesian 3-D and cylindrical/spherical 2-D | [AMR](amr/README.md) |
-| Three-dimensional AMR instrumentation | Memcheck and racecheck each pass seven CUDA executions covering complete eight-child refine/coarsen/refine transitions; clean reports with original field and conservation checks | [AMR device checks](amr/README.md) |
-| Coupled curved AMR instrumentation | Memcheck and racecheck each pass two spherical three-dimensional thermal/viscous/species CUDA runs on mixed-level meshes; clean reports with original five-stage RKL2, field and physical-volume conservation checks | [AMR device checks](amr/README.md) |
-| EOS | Twelve normalized-table application cases and 24 physical endpoints, plus independent Helmholtz and manufactured thermodynamic controls | [EOS](eos/README.md) |
-| HDF5/restart | Four backend directions from intermediate and terminal checkpoints; native composition, controller and output continuity | [restart](restart/README.md) |
-| Burn/AMR restart instrumentation | Memcheck and racecheck each pass six actual CUDA runs and all nine strict comparisons; complete clean reports with native fields, controller and output-phase checks | [restart safety records](restart/README.md#completed-checks-on-the-release-candidate) |
-| Generated networks and sparse burn | Six actual generated/weak application routes, three-ODE KLU/cuDSS trajectories and independent weak references | [network](network/README.md) |
-| Built-in NSE | Sixteen application cases and 32 physical endpoints, with independent equilibrium and source-energy checks | [burn](burn/README.md) |
-| Geometry | Twelve high-precision metric references; thermal/species/viscous spatial convergence and radial-origin stability | [AMR](amr/README.md#independent-geometry-and-diffusion-checks) |
-| Sustained execution | 500 hydro and 100 diffusion AMR steps; twelve cycles per restart chain; 72 exact native burn-state replays and seven fixed-time burn comparisons | [AMR](amr/README.md#sustained-regridding-and-continuation), [restart](restart/README.md#sustained-native-restoration) |
-
-Native cylindrical 2D uses the axisymmetric `cylindrical-rz-pwc` chart, with
-three physical momentum components. The linked native-chart records include
-axial cases and coordinate-wall checks. Older cylindrical polar-plane records
-use a different chart and remain attached to their measured source.
-
-The [CPU/CUDA integration results](backend/results/release-readiness/REL4CudaDeviceAndIntegration-20261019.json)
-include 17 resource/batch contracts, nine legal coordinate-wall combinations,
-public application endpoints, regridding and input rejection. In the recorded
-24-step Cellular run, the ENUC comparison passes the `5e-9` relative plus
-`5e-12` absolute budget at all 25 checkpoints, with byte-identical values.
-Three rotating-AMR pairs pass their `1e-12` budget; both backends also pass
-continuation from a new process. The [burn guide](burn/README.md) explains
-which energy diagnostic ENUC represents.
-
-## Run the tests
-
-Follow [Build](../docs/guides/Build.md#build-tests-only-when-you-need-them) to
-configure a test build. Inspect the tests registered for that build and run
-the complete selected suite:
+Configure a test-enabled build using the build guide. List the registered cases with `ctest --test-dir build-cpu -N`. Run a named case with `ctest --test-dir build-cpu -R '^shared_stage_scheduler$' --output-on-failure`. Substitute the path to the configuration under test. For a CPU/CUDA application comparison, use the CUDA-enabled ARCH and checkpoint comparator from the same build. Select a new local output directory for each run. Python scientific checks use NumPy and h5py. [Application matrix and CLI](backend/README.md) · [Qualification criteria](../docs/development/CudaReleaseStandard.md)
 
 ```sh
-ctest --test-dir build -N
-ctest --test-dir build --output-on-failure
+python3 tools/validate_backend_results.py --manifest validation/backend/cases.json \
+  --arch build-cuda/bin/ARCH --checkpoint-validator build-cuda/arch_cuda_single_level_validation \
+  --source-root . --build-dir build-cuda --output-root build/validation/backend
 ```
 
-Module guides provide application-level commands and inputs. Python validators
-use NumPy and h5py; tests with independent ODE or equilibrium references list
-their additional dependencies. CPU/CUDA comparisons require both binaries and
-the same physical input. Use a new output directory for each measurement.
-The [backend validation guide](backend/README.md) describes group selection,
-coupled runs and timing instrumentation. Hosted checks are described in the
-[CI guide](../.github/workflows/README.md).
+Record the source revision and working-tree identity, binary, toolchain, backend, input and table hashes, grid, physical time or accepted step, reference and error metric. Preserve exit status, repairs, exclusions and failed controls with the result. The module CSVs provide compact reference measurements. Provenance comments in canonical parameter files name their original module guides at the v1.4.1 tag. The input bytes stay identical. [Case reporting template](CASE_TEMPLATE.md)
 
-## Error conventions
+## Hydrodynamics
 
-Verification compares the implementation with analytic, manufactured or
-independently converged solutions. Validation against experimental or published
-physical data is identified separately. FLASH comparisons are optional
-performance studies; ARCH tests do not require a FLASH installation.
+The periodic entropy wave has exact translated finite-volume cell averages at $t=0.1$. PCM, MUSCL and PPM run at 64, 128 and 256 cells. The recorded PPM 256-cell density L1 error is `9.73123e-10` on both backends. Sod checks the exact Euler Riemann solution. Planar Sedov checks the self-similar profile at $t=0.1$, including positive density and pressure, a shock within three cells and final L1 order at least 0.5. The integral conservation and reference quadrature budgets are `1e-10`. [Inputs](hydro/inputs) · [Metrics](hydro/metrics.csv) · [Sedov reference](hydro/sedov_reference.py) · [Independent time integration](hydro/time_reference.py) · [Roe flux reference](hydro/roe_reference.py)
 
-For cell-volume-weighted field error,
+## Diffusion
 
-$$
-L_1(q)=\frac{\sum_i V_i\lvert q_i-q_i^{ref}\rvert}{\sum_i V_i},
-\qquad
-L_2(q)=\sqrt{\frac{\sum_i V_i(q_i-q_i^{ref})^2}{\sum_i V_i}}.
-$$
+The decaying periodic tracer provides an analytic species-diffusion reference at $t=0.1$. The committed 64-, 128- and 256-cell inputs exercise RKL1 and RKL2. In the RKL2 256-cell measurement the L1 error was `3.03238e-7` and the final observed order was 2.00005 on both backends. The manifest requires tracer fractions in [0, 1], L1 error at most `1e-5` and relative mean drift at most `1e-12` in both series. RKL1 also bounds L∞ by `1e-5`. RKL2 requires final-pair L1 order at least 1.8. CPU/CUDA field comparison uses relative `5e-10` and absolute `2e-12`. `rkl_repair_weights` tests stage repair weights and `diffusion_rkl_parity` exercises device execution when registered. [Inputs](diffusion/inputs) · [Metrics](diffusion/metrics.csv) · [Runtime cases](backend/cases.json)
 
-The observed rate between resolutions $N$ and $2N$ is
-$p=\log_2(E_N/E_{2N})$. Each record specifies any alternative norm or
-normalization. AMR comparisons place numerical and reference fields on a common
-mesh and use physical cell volumes. Trajectory comparisons use the same
-prescribed physical time; exact checkpoint restoration separately compares
-native state, topology and controller metadata.
+## Equation of state
 
-## Add or reproduce a result
+Check derivatives and inversion against an independent reference within the table domain. Keep native table identity, axes and closure terms with the result. The compact EOS table includes rejected HShen reconstruction diagnostics, including 32,514 nonpositive reconstructed squared sound speeds in the reported sample. Accepted normalized tables and Helmholtz controls have their own source ranges and do not qualify that reconstruction. [EOS measurements](eos/metrics.csv) · [Helmholtz reference](eos/helm_reference.py) · [Table assets](../EOS_toolkit/README.md)
 
-Use [CASE_TEMPLATE.md](CASE_TEMPLATE.md) to record:
+## Burning and networks
 
-1. the equations, modules, dimension, geometry and property under test;
-2. the source commit, binary, compiler flags, backend, thread count and hardware;
-3. input files and checksums for external EOS or reference data;
-4. configure, build and run commands, reference provenance and sampling rules;
-5. field errors, residuals or invariants, acceptance tolerances and pass/fail results;
-6. CSV/JSON metrics, useful figures, and any safeguard activation or limitation.
+For the aprox13 one-zone application the BE-NR, BD and ROS4 cases compare independent energy accounting and final abundances. All six CPU/CUDA runs had abundance-sum residual at most `2.221e-16`. Independent ODE convergence and NSE composition are separate controls. For the 24-step Cellular benchmark, ENUC passed its `5e-9` relative plus `5e-12` absolute budget at all 25 checkpoints. Generated-network qualification keeps its prescribed endpoint and the independent weak/equilibrium data. The weak-network loose-control error `3.3556e-6` failed its original `1e-7` limit. In the v1.4.1 sparse audit31 run, memcheck covered `1e-10 s` and racecheck sampled `1e-12 s`. Both used field and limiter budgets of `2e-10` and `2e-8` respectively. [Sanitizer profile used for that run](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/final-first-law-20260907/run_sanitizers.py) · [Inputs](burn/inputs) · [Metrics](burn/metrics.csv) · [First-law runner](burn/replay_first_law.py) · [NSE runner](burn/replay_nse.py) · [Time reference](burn/time_reference.py) · [Weak reference](network/weak_reference.py) · [Sparse validator](network/run_sparse_validation.py) · [Network inputs](network/runtime_cases.json)
 
-Each module keeps its summary, `inputs/`, metrics and optional `figures/`
-together. Example simulations belong in `simulation/`; runtime tables belong
-in `EOS_toolkit/`. Update a result's input, metrics and summary together when
-its definition changes. Source-identified measurements remain reproducible
-through their recorded commit and data checksums.
+## Adaptive mesh refinement
 
-Git stores compact metrics, reference samples, parameter files and reproduction
-scripts. Large checkpoints, plotfiles and complete execution traces are
-indexed separately; see [data availability](archive/README.md).
+Verify field conservation across restriction, prolongation and reflux against physical volume. The Cartesian 3D replay reads the canonical Sedov case and samples steps 1, 5, 10, 20, 40, 41 and 80 to observe an eight-child refinement, coarsening and renewed refinement. Run `python3 validation/amr/replay_dynamic_3d.py --self-test` for its negative controls. Replace `--self-test` with `--build-dir build-cuda --output-dir build/validation/dynamic-3d` for paired application runs. Cylindrical and spherical cases require matching chart and wall semantics. Their application manifests compare conserved integrals with relative/absolute limits `2e-12`/`2e-11`, and fields with `1e-8`/`5e-12`. Curved-operator reference checks require at least a 3.5-fold error reduction on mesh halving for scalar errors and viscous errors above `1e-10`. Three historical rotating-AMR pairs met their `1e-12` budget. [Cartesian cases](amr/gpu_cases.json) · [Curved cases](amr/gpu_curvilinear_cases.json) · [Geometric reference](amr/geometry_reference.py) · [Viscous convergence checks](../tests/math/geometry/ViscousGeometryCases.h) · [AMR metrics](amr/metrics.csv)
 
-## Interpreting the results
+## Gravity
 
-A component test establishes the combinations it exercises. The [EOS guide](eos/README.md)
-distinguishes normalized-table applications from focused native-table loading,
-component-completion and inversion checks. The [network guide](network/README.md)
-separates representative generated/weak networks from large-network trajectories
-and resource measurements. For GPU performance, use the
-[CUDA guide](../docs/CudaBackendStatus.md) and compare complete runs of a
-representative input on your hardware.
+Uniform external acceleration has the exact solution $v=gt$. The recorded RK2/RK3 source tests at $t=0.1$ use an L∞ limit of `1e-12`. They kept density and velocity errors at zero and the energy maximum error at `4.44089e-16`. The Jeans lifecycle runs three dimensions and three output/refinement modes to $t=0.02$, restarting each from $t=0.01$. Its frozen input sets relative mass and total-energy drift limits of `1e-12`, zero repair events and the original Poisson residual target. Run `python3 validation/gravity/gravity_box.py --jeans-uniform-lifecycle --arch build-cpu/bin/ARCH --backend cpu --output build/validation/jeans-cpu`. [Jeans input](gravity/inputs/jens-short-contract.json) · [Jeans measurement](gravity/check_jeans_plot.py) · [Gravity metrics](gravity/metrics.csv) · [Coupled cases](gravity/coupled_cases.json)
 
-<a id="final-candidate-verification"></a>
+## I/O and restart
 
-## Detailed verification records
+Compare the checkpoint written at the same physical endpoint in separate processes. Check fields, topology, time-controller state, repair history and continuation timestep. The recorded smooth-advection restart (step 25 to 50) and aprox13 BE-NR restart (10 to 20) had zero field differences and no topology, attribute or timestep mismatches. Plotfile validation separately checks the data exposed for visualization. [Restart metrics](restart/metrics.csv) · [Restart runner](../tools/validate_cuda_amr_restart.py) · [Plotfile contract](backend/plotfile_contract.py)
 
-The following records retain their measured sources and error budgets:
+## Platforms and release scope
 
-- [Uniform application matrix](backend/results/uniform-native-20260907/release-874/backend-validation-evidence.json): 22 cases, 180 executions and 90 comparisons.
-- [Generated-network matrix](network/results/runtime-native-20260907/release-875/backend-validation-evidence.json): six cases, 48 executions and 24 comparisons, including CPU KLU and GPU cuDSS for the 32-equation audit31 network.
-- [Device instrumentation](backend/results/final-first-law-20260907/README.md): memcheck and racecheck each cover 23 routes, including three ODEs, both sparse storage sizes and four subdivisions. Scientific runs and memcheck use `1e-10 s`; racecheck uses a separate `1e-12 s` observation interval.
-- [Three-dimensional AMR lifecycle](amr/results/dynamic-3d-final-20260907/release-919/evidence.json) and [curved AMR lifecycle](amr/results/dynamic-curved-final-20260907/release-923/evidence.json).
-- [Build measurements](backend/results/cold-core-first-law-20260907/release-909/README.md): cold, incremental and no-op builds, including a two-heavy-job/four-total-job comparison.
-- [Memory capacity](backend/results/device-memory-first-law-20260907/README.md): regrid migration, a 16,384-row cuDSS matrix, generated burning and AMR, with observed dynamic allocations released.
-- [GPU performance measurements](backend/results/hpc-cuda-optimization/README.md) and [ARCH/FLASH comparison](gravity/flash/README.md).
+Use each build's registered CTest names to distinguish CPU contracts, required real CUDA execution and provider-specific suites. The host/device comparison uses the same physical inputs and original tolerances. Retain sanitizer skips, optional cuDSS capability and limits of each tested chart, EOS and network when quoting a result. The v1.4.1 release records Linux and Windows Run API, Studio and cuDSS test counts, real Sod and DenseLU runs, and the limits of large-network coverage. For SNIaCoupled, the original repeated-AMR failure and the thermal coverage gap remain visible alongside the jointly accepted cases. The hotspot functional endpoint alone does not establish an ignition mechanism. [Platform support](../docs/releases/PlatformSupport.md) · [v1.4.1](../docs/releases/V1.4.1.md) · [CI entry points](../.github/workflows/README.md) · [Low-density qualification](low_density/README.md)

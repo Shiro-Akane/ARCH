@@ -84,7 +84,7 @@ if(TARGET arch_cuda_single_level_validation)
         "${highfive_SOURCE_DIR}/include"
         ${HDF5_INCLUDE_DIRS})
     target_link_libraries(arch_cuda_single_level_validation PRIVATE
-        ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_run_identity ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
 endif()
 foreach(target arch_cuda_native_tabular arch_cuda_tabular_completion)
     if(TARGET ${target})
@@ -124,9 +124,7 @@ if(ARCH_ENABLE_KLU)
             GIT_TAG v7.13.0
             GIT_SHALLOW TRUE
         )
-        # ARCH's directory-wide contract applies to our targets, not upstream
-        # dependencies. Inheriting it into KLU creates the cycle
-        # arch_build_contract -> KLU -> arch_build_contract and breaks exports.
+        # Keep ARCH compile options and feature definitions out of upstream targets.
         get_property(arch_saved_directory_links DIRECTORY PROPERTY LINK_LIBRARIES)
         set_property(DIRECTORY PROPERTY LINK_LIBRARIES "")
 
@@ -151,7 +149,7 @@ endif()
 
 if(ARCH_KLU_TARGET)
     target_compile_definitions(arch_build_contract INTERFACE ARCH_HAS_KLU=1)
-    target_link_libraries(arch_build_contract INTERFACE ${ARCH_KLU_TARGET})
+    target_link_libraries(arch_klu INTERFACE ${ARCH_KLU_TARGET})
     message(STATUS "[DEP] SuiteSparse KLU enabled for sparse reaction networks")
 else()
     target_compile_definitions(arch_build_contract INTERFACE ARCH_HAS_KLU=0)

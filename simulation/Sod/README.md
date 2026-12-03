@@ -9,7 +9,7 @@ contacts and rarefactions through the common hydro driver.
 - [Sod.par](Sod.par): reusable standard example.
 - [SodFlash1D.par](SodFlash1D.par): 256-cell input used for the
   [FLASH 4.8 comparison](../../validation/gravity/flash/README.md).
-- [Hydro validation](../../validation/hydro/README.md): reference solution,
+- [Hydro validation](../../validation/README.md#hydrodynamics): reference solution,
   convergence inputs and measured results.
 
 Note that the parameter files are solely responsible for selecting the reconstruction method, flux calculation, and time-integration scheme; this problem definition itself does not contain any separate numerical solver logic.

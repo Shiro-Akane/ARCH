@@ -118,7 +118,7 @@ E/F 为 MeV／重子，熵为玻尔兹曼常数／重子。换算使用这一固
 来源 F/E/S 在打印精度上并非完全相容。已检查的原始数据中，约百分之一的点超出
 半个打印末位单位的 F/E/S 残差预算，因此不能声称这种表示逐点满足所有打印列的
 该预算。实现不会用随状态变化的零点或拟合修正掩盖差异。有效单元／来源对照与
-反解条件数仍须纳入 [EOS 验证](../../../validation/eos/README.zh-CN.md)；
+反解条件数仍须纳入 [EOS 验证](../../../validation/README.zh-CN.md#状态方程)；
 抽样通过不代表整个核物质域都已合格。
 
 ## 原生 EOSDriver 总表
@@ -292,5 +292,5 @@ ctest --test-dir build -R tabular_eos_ideal_gas --output-on-failure
 
 其他外部格式在声明支持之前，必须记录来源、原始单位、能量约定、轻子/光子
 范围、组分定义、有效 mask、字段变换和加密/误差测量。
-[`validation/eos`](../../../validation/eos/README.zh-CN.md) 的历史 Shen 评估
+[`validation/eos`](../../../validation/README.zh-CN.md#状态方程) 的历史 Shen 评估
 保留原始来源与重构结果；原生接口验证与真实核物质表的科学精度资格是两回事。

@@ -79,14 +79,14 @@ momentum parity and SNIa qualification limits remain in the release plan.
 Model centers are initialized by their model owners from Grid's `(r,0,z)` point;
 they do not belong to a geometry or gravity cache.
 
-The frozen [contract and baseline](../../../validation/backend/results/release-readiness/Cyl0ContractAndBaselines-20261018.json),
-[metric](../../../validation/backend/results/release-readiness/Cyl1SharedGeometry-20261018.json),
-[conservative transport](../../../validation/backend/results/release-readiness/Cyl2GravityOffConservation-20261018.json)
-and [optional-gravity](../../../validation/backend/results/release-readiness/Cyl3OptionalGravity-20261018.json)
+The frozen [contract and baseline](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/Cyl0ContractAndBaselines-20261018.json),
+[metric](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/Cyl1SharedGeometry-20261018.json),
+[conservative transport](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/Cyl2GravityOffConservation-20261018.json)
+and [optional-gravity](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/Cyl3OptionalGravity-20261018.json)
 receipts define their original scope. Public interfaces, native Device execution
 and method/EOS admission are recorded separately by the
-[interface](../../../validation/backend/results/release-readiness/Cyl4PublicInterfacesAndFresh-20261018.json),
-[Device](../../../validation/backend/results/release-readiness/Cyl5NativeDevice-20261019.json)
-and [comprehensive-admission](../../../validation/backend/results/release-readiness/Cyl6ComprehensiveAdmission-20261019.json)
+[interface](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/Cyl4PublicInterfacesAndFresh-20261018.json),
+[Device](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/Cyl5NativeDevice-20261019.json)
+and [comprehensive-admission](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/Cyl6ComprehensiveAdmission-20261019.json)
 receipts. No retired cylindrical-specific Grid, flux, state, rollback, cache or
 control infrastructure is required.

@@ -5,7 +5,7 @@ cosine mode with the two RKL integrators at several resolutions. Representative
 entries are [rkl1_n64.par](rkl1_n64.par) and [rkl2_n64.par](rkl2_n64.par).
 
 [DiffusionMode](../../../simulation/DiffusionMode/README.md) owns initialization;
-[diffusion validation](../README.md) owns analytic decay, convergence comparisons
+[diffusion validation](../../README.md#diffusion) owns analytic decay, convergence comparisons
 and budgets. The [backend matrix](../../backend/cases.json) specifies the
 CPU/CUDA application executions.
 

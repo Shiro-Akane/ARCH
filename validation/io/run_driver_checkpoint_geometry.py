@@ -20,11 +20,12 @@ providers={name:"ARCH" for name in ["src/io/chk/ChkIO.cpp",
     "src/physics/eos/sources/Tabular3DEOS.cpp","src/physics/eos/sources/Tabular4DEOS.cpp"]}
 providers["src/driver/io/DriverIO.cpp"]="arch_solver_dispatch"
 headers=["tests/math/io/PlotIdentityFixture.h","src/driver/io/DriverIO.h",
-         "src/driver/runtime/DriverRuntime.h","src/numerics/state/RzNativeClosure.h"]
+         "src/driver/runtime/DriverRuntime.h","src/numerics/state/StateAdmissibility.h",
+         "src/numerics/curvilinear/GridMetrics.h","src/physics/boundary/PhysicalBoundaryHandler.h"]
 exe,build_record,frozen=build_cpu_fixture(build=build,output=out,source=root/source,
     executable_name="driver-checkpoint-geometry",owner_sources=list(RUNTIME_SOURCES),
     observed_headers=headers,reuse_compiled_sources=providers,
-    compile_recipe="production",io_fixture_identity=True)
+    compile_recipe="production",io_fixture_identity=True,archive_targets=("arch_run_identity",))
 result=subprocess.run([str(exe),str(out/"evidence")],
     env={**os.environ,"OMP_NUM_THREADS":"2","CUDA_VISIBLE_DEVICES":""},
     text=True,capture_output=True,timeout=30)

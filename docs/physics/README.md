@@ -1,8 +1,6 @@
 # Physics model notes
 
-For supported models and runtime choices, read the [Reference](../Reference.md).
-For measured accuracy, use the [Validation index](../../validation/README.md).
-This directory explains model origins and links the maintained model contracts.
+Use this directory to find the sources of the physical models and data tables used by ARCH. The [Reference](../Reference.md) lists model settings, and the [validation guide](../../validation/README.md) gives measured errors for the published test cases.
 
 ## Model provenance
 
@@ -16,11 +14,11 @@ This directory explains model origins and links the maintained model contracts.
 
 ## Accuracy and implementation
 
-- [AMR and geometry validation](../../validation/amr/README.md) explains
+- [AMR and geometry validation](../../validation/README.md#adaptive-mesh-refinement) explains
   conservative transfers, coordinate measures and refinement checks.
-- [Diffusion validation](../../validation/diffusion/README.md) describes transport
+- [Diffusion validation](../../validation/README.md#diffusion) describes transport
   reference problems, convergence and measured errors.
-- [Gravity validation](../../validation/gravity/README.md) covers external sources
+- [Gravity validation](../../validation/README.md#gravity) covers external sources
   and the supported self-gravity boundaries, coupling and device checks.
 
 See the [implementation ownership map](../development/ImplementationOwnership.md)

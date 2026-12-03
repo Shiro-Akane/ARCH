@@ -9,5 +9,5 @@ Reaction networks register their species, and EOS policies consume the resulting
 metadata. This directory does not own reaction integration or table interpolation.
 
 See the [Reference](../../../docs/Reference.md),
-[EOS validation](../../../validation/eos/README.md) and
-[network validation](../../../validation/network/README.md).
+[EOS validation](../../../validation/README.md#equation-of-state) and
+[network validation](../../../validation/README.md#burning-and-networks).

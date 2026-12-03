@@ -25,7 +25,7 @@ and see [platform support](releases/PlatformSupport.md) for tested toolchains.
 | Dynamic AMR | Refinement indicators, conservative prolongation/restriction, mixed-level exchange, hydro/diffusion reflux and transactional state migration |
 | EOS | Ideal gas, Helmholtz, normalized Tabular3D and Tabular4D data layouts |
 | Diffusion | Species, thermal and viscous operators with RKL1/RKL2; the material closure determines active channels. The current Helmholtz stellar closure supplies thermal conduction only. |
-| Gravity | External stage sources and composite-AMR self-gravity: Cartesian periodic 1D–3D or isolated 3D, plus tested isolated 1D radial, spherical polar 2D and full-azimuth cylindrical/spherical 3D domains including coordinate joins; validated burn and thermal-diffusion combinations. See [gravity validation](../validation/gravity/README.md). |
+| Gravity | External stage sources and composite-AMR self-gravity: Cartesian periodic 1D–3D or isolated 3D, plus tested isolated 1D radial, spherical polar 2D and full-azimuth cylindrical/spherical 3D domains including coordinate joins; validated burn and thermal-diffusion combinations. See [gravity validation](../validation/README.md#gravity). |
 | Built-in burning | iso7, aprox13, aprox19, aprox21; BE_NR, BD, ROS4 and network-constrained NSE |
 | Generated burning | Registered networks with device-callable math, including recognized embedded weak tables stored read-only on each backend; dense or sparse solving as described below |
 | Output and restart | Shared HDF5/checkpoint facilities, with state transfers at IO boundaries and CPU/CUDA restart routes |
@@ -123,7 +123,7 @@ hydrodynamics, burning, species/thermal/viscous diffusion and dynamic AMR.
 The separate two-dimensional Sedov test with dynamic AMR measured 1.588× and
 1.667× at initial block layouts of 4×4 and 8×8. Those are combined Hydro/AMR
 times, not isolated AMR speedups. The
-[measurement summary](../validation/backend/results/hpc-cuda-optimization/README.md)
+[measurement summary](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/hpc-cuda-optimization/README.md)
 provides absolute times, acceptance counts and source-pinned reports.
 
 More mesh work allows CUDA to amortize kernel launches and synchronization.
@@ -148,9 +148,9 @@ regrid measurements overlap that total and must not be added again.
 Use the same physical input, AMR criteria and output settings on both backends
 when timing them. Self-gravity uses a real device solve on CUDA, but its
 extra setup can make small grids slower than CPU. The local RTX 3060 Ti
-[curved self-gravity record](../validation/gravity/results/p13-20260924/README.md)
+[curved self-gravity record](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/gravity/results/p13-20260924/README.md)
 preserves its original chart and source identity, showing end-to-end coupled gains while separating the Poisson cost; it is not Native RZ evidence. Use the
-[gravity acceptance](../validation/gravity/README.md) for tested limits.
+[gravity acceptance](../validation/README.md#gravity) for tested limits.
 
 ### Runtime organization
 
@@ -206,7 +206,7 @@ requirements grow with the network and mesh workload.
   supported package interface, checked from its manifest during configuration.
   CPU-only packages execute on CPU. The exact manifest fields are documented
   in the [network contract](Reference.md). Independent
-  Urca trajectory results are available in [network validation](../validation/network/README.md).
+  Urca trajectory results are available in [network validation](../validation/README.md#burning-and-networks).
 - Generated networks that pass the nuclear-data and equilibrium-model checks can use
   shared NSE math, covered by focused CPU/CUDA tests rather than a new full
   application qualification.
@@ -219,7 +219,7 @@ requirements grow with the network and mesh workload.
   Native EOSDriver and the supported baryon ASCII source format reuse the
   existing table owners. Component completion happens on the host; strict
   interpolation, derivatives and all-root temperature inversion share one
-  CPU/CUDA implementation. The [EOS validation guide](../validation/eos/README.md) identifies the
+  CPU/CUDA implementation. The [EOS validation guide](../validation/README.md#equation-of-state) identifies the
   table formats and trajectories covered by each test.
 - Representative generated and weak networks have application tests. Larger
   models require resources sized for their network and mesh. ARCH currently

@@ -14,4 +14,4 @@ ARCH's adapters do not relicense the upstream material.
 
 See the [network guide](../../../../docs/physics/TimmesNetworks.md),
 [Reference](../../../../docs/Reference.md) and
-[network validation](../../../../validation/network/README.md).
+[network validation](../../../../validation/README.md#burning-and-networks).

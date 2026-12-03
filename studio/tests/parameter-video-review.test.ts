@@ -71,7 +71,7 @@ test('compact rows keep physical units; dimensionless or unknown units remain in
  assert.ok(cfl.indexOf('<p>Safety factor')>cfl.indexOf('<details'));
 });
 test('compaction keeps dependency errors, forbidden removal and Host path failure outside Help',async()=>{
- const raw=JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/sod-valid.json',import.meta.url),'utf8')) as ConfigurationInspection;
+ const raw=JSON.parse(await readFile(new URL('../../tests/api/fixtures/configuration/sod-valid.json',import.meta.url),'utf8')) as ConfigurationInspection;
  const inspected=structuredClone(raw);
  inspected.diagnostics=[{severity:'error',code:'INAPPLICABLE_PARAMETER',parameterKey:'alpha_therm',message:'Forbidden coefficient',module:null,conditionId:null,expected:{type:null,units:null},locations:[],relatedKeys:[]}];
  const unresolved=inspected.parameters.find(p=>p.key==='cfl')!;
@@ -92,7 +92,7 @@ test('unified Case search covers raw keys, friendly names, values and provided d
  assert.equal(caseParameterMatches('unknown','text',undefined,'none'),false);
 });
 test('Diffusion editing follows Core explicit-forbidden authority and preserves unknown applicability',async()=>{
- const inspected=JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/sod-valid.json',import.meta.url),'utf8')) as ConfigurationInspection;
+ const inspected=JSON.parse(await readFile(new URL('../../tests/api/fixtures/configuration/sod-valid.json',import.meta.url),'utf8')) as ConfigurationInspection;
  const coefficient=inspected.parameters.find(parameter=>parameter.key==='alpha_therm')!;
  inspected.diagnostics=[];
  if(inspected.diffusion)inspected.diffusion.forbiddenExplicitKeys=[];

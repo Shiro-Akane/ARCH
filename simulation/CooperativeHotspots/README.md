@@ -5,7 +5,7 @@ for a controlled two-dimensional helium-hotspot experiment.
 [CooperativeHotspots.par](CooperativeHotspots.par) selects the initial hotspot
 arrangement and thermodynamic conditions.
 
-The [current CPU reliability record](../../validation/backend/results/release-readiness/REL3CpuScienceAndReliability-20261014.json)
+The [current CPU reliability record](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/REL3CpuScienceAndReliability-20261014.json)
 checks all four arrangements through the public 4.1 ns endpoint, including an
 independent cell-center geometry check, finite positive states, composition
 closure and zero repairs. Ending density bisection when its midpoint stagnates
@@ -16,7 +16,7 @@ changes 20.35 to 14.26 seconds; this is a local observation, not a general
 performance guarantee or an independent validation of the proposed ignition
 mechanism. The receipt separates the rebuilt application from prior evidence.
 
-The [CPU continuation record](../../validation/backend/results/release-readiness/REL3CpuScienceFollowup-20261014.json)
+The [CPU continuation record](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/REL3CpuScienceFollowup-20261014.json)
 also checks the single-hotspot case from both checkpoint phases through 4.1 ns.
 Native physical arrays match bit for bit, with the original controller and
 actual output-history gates intact. Different output schedules are not added

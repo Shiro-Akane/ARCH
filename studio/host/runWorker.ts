@@ -13,12 +13,14 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { open, readFile, readdir, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
+import { hostname, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { checkedPath, fingerprint, projectRoot } from './files.ts';
 import { sameFingerprint, validateFingerprint, readConfig } from './config.ts';
 import type { FileFingerprint } from '../src/host/contracts.ts';
-import { terminateOwned } from './hostProcess.ts';
+import type { RunAllocationSubject } from '../src/host/runContracts.ts';
+import { linuxCoreEnvironment, terminateOwned } from './hostProcess.ts';
 import { requireWindowsProcessIdentity, spawnWindowsOwned, windowsProcessIdentity, windowsWorkerBootstrap, parseWindowsRunBootstrap } from './windowsRun.ts';
 import type { WindowsRunTools } from './windowsRun.ts';
 export interface RunJob {
@@ -32,10 +34,13 @@ export interface RunJob {
     configRelativePath: string;
     configFingerprint: FileFingerprint;
     inputRelativePath: string;
+    confirmedProjectId?: string;
     confirmedBinary: 'compiled-version';
     createdAt: string;
     checkpoint?: RunCheckpoint;
     outputDirectories: RunOutputDirectory[];
+    allocation?: RunAllocationSubject;
+    scheduler?: import("./slurm.ts").SlurmProfile;
 }
 import type { RunState } from '../src/host/runContracts.ts';
 export type { RunState } from '../src/host/runContracts.ts';
@@ -152,6 +157,33 @@ function validateJob(job: RunJob) {
         throw new Error('Confirmed output directory identity is required; prepare again.');
     validateFingerprint(job.binaryFingerprint);
     validateFingerprint(job.configFingerprint);
+    if (job.allocation !== undefined) {
+        const allocation = job.allocation;
+        if (!allocation || typeof allocation.site !== 'string' || !allocation.site || allocation.site.length > 256 ||
+            typeof allocation.user !== 'string' || !allocation.user || allocation.user.length > 256 ||
+            typeof allocation.node !== 'string' || !allocation.node || allocation.node.length > 256 ||
+            !(allocation.allocation === null || (typeof allocation.allocation === 'string' && allocation.allocation.length > 0 && allocation.allocation.length <= 256)))
+            throw new Error('Invalid site allocation subject.');
+    }
+}
+/**
+ * A site allocation carries module/device/OMP/Slurm runtime environment through
+ * the worker into Core. Local terminals keep the existing minimal environment.
+ */
+function coreEnvironment(job: RunJob): NodeJS.ProcessEnv {
+    if (!job.allocation && !job.scheduler) return { PATH: '/usr/bin:/bin', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8' };
+    const environment = linuxCoreEnvironment(true);
+    for (const key of ['OMP_NUM_THREADS','OMP_PLACES','OMP_PROC_BIND','OMP_DYNAMIC','OMP_STACKSIZE',
+        'SLURM_JOB_ID','SLURM_CPUS_PER_TASK','SLURM_JOB_NUM_NODES','ROCR_VISIBLE_DEVICES','HIP_VISIBLE_DEVICES']) {
+        if (process.env[key] !== undefined) environment[key] = process.env[key];
+    }
+    if (job.scheduler) {
+        const granted = Number(process.env.SLURM_CPUS_PER_TASK);
+        if (!Number.isSafeInteger(granted) || granted < job.scheduler.cpus) throw new Error('Scheduled CPU allocation differs from the frozen request.');
+        environment.OMP_NUM_THREADS = String(job.scheduler.cpus);
+        environment.OMP_THREAD_LIMIT = String(job.scheduler.cpus);
+    }
+    return environment;
 }
 /** Runs in the independent terminal, never in the Studio/Preview process group. */
 export async function executeRun(job: RunJob, directory: string, windowsTools?: WindowsRunTools): Promise<RunState> {
@@ -161,6 +193,14 @@ export async function executeRun(job: RunJob, directory: string, windowsTools?: 
         throw new Error('Run requires a supported native project platform.');
     if (linux && await projectRoot(job.projectRoot) !== job.projectRoot)
         throw new Error('Run requires the selected Linux project.');
+    if (linux && job.allocation && (userInfo().username !== job.allocation.user || hostname() !== job.allocation.node))
+        throw new Error('Run allocation account or node no longer matches the confirmed job.');
+    if (job.scheduler && (userInfo().username !== job.scheduler.user || !/^\d+$/.test(process.env.SLURM_JOB_ID ?? '') ||
+        process.env.SLURM_JOB_NAME !== 'arch-'+job.runId || process.env.SLURM_JOB_ACCOUNT !== job.scheduler.account ||
+        process.env.SLURM_CLUSTER_NAME !== job.scheduler.cluster || process.env.SLURM_JOB_PARTITION !== job.scheduler.partition ||
+        process.env.SLURM_JOB_NUM_NODES !== '1')) throw new Error('Scheduled worker identity differs from the frozen run.');
+    if (job.allocation?.allocationVariable && process.env[job.allocation.allocationVariable] !== job.allocation.allocation)
+        throw new Error('Run allocation no longer matches the confirmed grant.');
     if (windows && !windowsTools)
         throw new Error('Native Windows Run supervisor is not configured.');
     const expected = 'studio/.local/runs/' + job.runId;
@@ -224,7 +264,7 @@ export async function executeRun(job: RunJob, directory: string, windowsTools?: 
             }, state.windowsWorker!, windowsTools!, lockKeys);
         }
         else child = spawn(executable, [job.caseId, inputPath], { cwd: job.projectRoot, detached: true, shell: false,
-            env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8' },
+            env: coreEnvironment(job),
             stdio: ['ignore', output.fd, output.fd, ...outputReservations.map(file => {
                 if (file.fd === undefined) throw new Error('Linux output reservation descriptor is unavailable.');
                 return file.fd;

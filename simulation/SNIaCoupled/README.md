@@ -5,7 +5,7 @@ Hydro、自引力、aprox13 核反应及热扩散。算例源码只引用
 `<UserInterface.h>` 和 `<GlobalDefs.h>` 两个公开头。热点是厘米尺度的耦合执行
 检查，**不是**完整白矮星、火焰或 SN Ia 爆轰模型；不据此推断天体尺度的物理精度。
 
-[历史CPU续算记录](../../validation/backend/results/release-readiness/REL3CpuScienceFollowup-20261014.json)
+[历史CPU续算记录](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/REL3CpuScienceFollowup-20261014.json)
 补验二维Cartesian混合AMR五步及两种检查点来源相位的新进程续算。匹配CHK与Plot
 边界后，全部原生物理数组逐位、拓扑、控制器及实际输出历史通过原比较；最初边界
 不匹配的失败保留。该短程结果不重新授予原`1e-8 s`能量、反复AMR或长程严格续算资格。
@@ -45,7 +45,7 @@ $$
 构造该域时将柱坐标输入的第三轴设为非活动，第二轴范围／边界按长度z声明；
 不能把旧phi范围或旧RZ checkpoint直接解释为新chart。
 
-[当前CPU签收](../../validation/backend/results/release-readiness/REL3CurrentCpuClosure-20261019.json)补齐非零轴向中心oracle、
+[当前CPU签收](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/REL3CurrentCpuClosure-20261019.json)补齐非零轴向中心oracle、
 四步及第2→4步新进程fresh，保留原数值和O7；这是初始化器集成资格。
 原main反复AMR失败与thermal缺口仍保留，只继承原允许L2及已验短续算范围。
 当前CUDA ELF未含该Host初始化器修正，后续补建并进行必要GPU场对照。
@@ -55,7 +55,7 @@ $$
 `GPOT/GAC*`、温度、能量和物种场。`dt_diff` 有限表示热扩散参与步长估计；
 单靠此算例不能证明独立扩散误差。Helmholtz 表只用于已支持的热扩散路径，
 不据此声明物种扩散。详细验证、与用户 FLASH 归档中 Cellular 算例的受控比较及限制见
-[重力验证记录](../../validation/gravity/README.zh-CN.md)。
+[重力验证记录](../../validation/README.zh-CN.md#引力)。
 
 这些输入实际采用 HLLC、MUSCL/MC、RK2、RKL2 热扩散、BD/DenseLU、复合
 多重网格和 AMR，配 Helmholtz/aprox13 并关闭 NSE；固定网格输入单独标注。

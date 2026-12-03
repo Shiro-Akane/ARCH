@@ -1,17 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
+import {mkdtemp,writeFile,readFile,rm} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {ConfigureRunner} from '../host/configureRunner.ts';
 import {BuildRunner} from '../host/buildRunner.ts';
+import {siteBuildParallelism} from '../host/buildEnvironment.ts';
+import {lockSiteBuild,unresolvedSiteBuild} from '../host/buildAttempt.ts';
 import {testBuildProfile} from './build-fixture.ts';
 
 test('real CMake build failure preserves the last successful binary and manifest, then recovers',async()=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'arch build 中文 failure-'));
  const configure=new ConfigureRunner({id:'real-build',sourceRoot:root,buildDirRelative:'build space',generator:'Ninja',definitions:{CMAKE_BUILD_TYPE:'Release'}});
  try{
-  await mkdir(root+'/studio');
+  // A compute-only checkout has no desktop source or state directories.
   await writeFile(root+'/case.cpp','int main() { return 0; }\n');
   await writeFile(root+'/CMakeLists.txt','cmake_minimum_required(VERSION 3.20)\nproject(BuildFailure CXX)\nset(CMAKE_RUNTIME_OUTPUT_DIRECTORY "'+root+'/build space/bin")\nadd_executable(ARCH case.cpp)\n');
   const configured=await configure.run('project','real-build');
@@ -57,4 +59,29 @@ test('real CMake build failure preserves the last successful binary and manifest
   await configure.shutdown();
   await rm(root,{recursive:true,force:true});
  }
+});
+
+test('site build resource limits follow the smallest CPU and memory grant',()=>{
+ const tools={cmake:'/opt/cmake',ninja:'/opt/ninja',maxJobs:6,memoryPerJobMiB:2048};
+ assert.equal(siteBuildParallelism(tools,{SLURM_CPUS_PER_TASK:'3',SLURM_MEM_PER_NODE:'4096'},8192,8),2);
+ assert.equal(siteBuildParallelism(tools,{SLURM_CPUS_PER_TASK:'2',SLURM_MEM_PER_CPU:'4096'},16384,8),2);
+ assert.equal(siteBuildParallelism(tools,{SLURM_MEM_PER_NODE:'0'},3072,8),1);
+ assert.throws(()=>siteBuildParallelism(tools,{},1024,8),/below the measured budget/);
+ assert.throws(()=>siteBuildParallelism({...tools,memoryPerJobMiB:undefined},{},16384,8),/memory budget/);
+});
+
+test('a second SSH Host cannot mutate the build while the compiler owns its lock',async()=>{
+ const directory=await mkdtemp(path.join(os.tmpdir(),'arch-site-build-'));
+ const buildId='01111111-2222-4333-8444-555555555555';
+ const lease=await lockSiteBuild(directory,buildId);
+ try{
+  await assert.rejects(lockSiteBuild(directory),/Another Host/);
+  assert.equal(await unresolvedSiteBuild(directory),true);
+  assert.equal(await unresolvedSiteBuild(directory,buildId),false);
+ }finally{await lease.close();}
+ try{
+  const next=await lockSiteBuild(directory);
+  await next.close();
+  assert.equal(await unresolvedSiteBuild(directory),true,'reconnect must not manufacture a terminal result');
+ }finally{await rm(directory,{recursive:true,force:true});}
 });

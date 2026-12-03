@@ -18,6 +18,7 @@ import h5py
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
+JEANS_SHORT_CONTRACT = Path(__file__).resolve().parent / 'inputs/jens-short-contract.json'
 G = 6.67430e-8
 CV = 1.2471693927e8
 # Timmes aprox13 alpha-chain binding energies (MeV per nucleus). This independent
@@ -142,7 +143,7 @@ class BoxCampaign:
     def jeans_uniform_lifecycle(self, dimensions=(1,2,3)):
         """Core-frozen bounded subgroup; reuse real GravityBox and native readers."""
         from check_jeans_plot import qualify
-        contract=json.loads((ROOT/'validation/gravity/results/o7-resume-20261004/jens-short-contract.json').read_text())
+        contract=json.loads(JEANS_SHORT_CONTRACT.read_text())
         require(contract['contract_version']=='uniform-lifecycle-1','unknown Jeans contract')
         require(self.backend in ('cpu','cuda'),'unknown explicit Jeans backend')
         common={k:('true' if v else 'false') if isinstance(v,bool) else v
@@ -391,7 +392,7 @@ def main():
     output=args.output.resolve()
     # Do not overwrite a previous run, including its failure evidence.
     output.mkdir(parents=True,exist_ok=False)
-    contract=ROOT/'validation/gravity/results/o7-resume-20261004/jens-short-contract.json'
+    contract=JEANS_SHORT_CONTRACT
     summary=dict(contract='uniform-lifecycle-1',backend=args.backend,threads=1,
         executable=str(executable),binary_sha256=file_sha256(executable),
         runner_sha256=file_sha256(Path(__file__)),contract_sha256=file_sha256(contract),

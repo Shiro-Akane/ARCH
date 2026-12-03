@@ -8,7 +8,7 @@ import {canonicalOutputDirectory} from './runOutput.ts';
 import type {RunOutputDirectory} from './runOutput.ts';
 import {checkpointFilesystemIdentity} from './runCheckpoint.ts';
 import {execFile} from 'node:child_process';
-import {captureOwned} from './hostProcess.ts';
+import {linuxCoreEnvironment,captureOwned} from './hostProcess.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
 import {randomUUID} from 'node:crypto';
 import {checkedPath,fingerprint} from './files.ts';
@@ -22,6 +22,12 @@ import type {ConfigReadResponse,FileFingerprint} from '../src/host/contracts.ts'
 import type {ConfigurationSchema} from '../src/host/configurationContracts.ts';
 import type {PrepareRunRequest,ConfirmRunRequest,RunPreparation,ExecutionPreflight} from '../src/host/runContracts.ts';
 export type {PrepareRunRequest,ConfirmRunRequest,RunPreparation} from '../src/host/runContracts.ts';
+export function validateRunConfirmation(request:ConfirmRunRequest,projectId:string) {
+  const keys=['projectId','planId','confirmation'];
+  if(!request||Object.keys(request).length!==keys.length||Object.keys(request).some(k=>!keys.includes(k))||
+   request.projectId!==projectId||typeof request.planId!=='string'||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(request.planId)||request.confirmation!=='run-saved-input-with-compiled-binary')
+   throw new BuildError('Explicit saved-input/compiled-binary confirmation required.');
+}
 async function resolveOutputs(plan:Pick<RunPreparation,'pathChecks'|'inspection'>):Promise<RunOutputDirectory[]>{
  return Promise.all(plan.pathChecks.filter(check=>check.role==='output-directory'&&check.resolvedPath&&check.status==='ok'&&
   plan.inspection.parameters.find(p=>p.key===check.key)?.applicability.state!=='not-applicable').map(async check=>
@@ -50,7 +56,7 @@ export class RunPreparationRunner {
   if(process.platform!=='linux')throw new BuildError('Unsupported Core run preflight platform.',502);
   return new Promise((resolve,reject)=>{
    const child=execFile(executable,args,{cwd:this.root,shell:false,encoding:'utf8',timeout:10000,maxBuffer:8*1024*1024,
-    env:{PATH:'/usr/bin:/bin',LANG:'C.UTF-8',OMP_NUM_THREADS:'1',CUDA_VISIBLE_DEVICES:''}},(error,stdout)=>{
+    env:linuxCoreEnvironment()},(error,stdout)=>{
      if(error&&error.code!==3&&error.code!==7){reject(new BuildError('Core run preflight failed or exceeded its bounds.',502));return;}
      try{resolve(JSON.parse(stdout));}catch{reject(new BuildError('Malformed Core run preflight response.',502));}
     });
@@ -131,10 +137,7 @@ export class RunPreparationRunner {
   }finally{this.active=false;}
  }
  async consume(request:ConfirmRunRequest){
-  const keys=['projectId','planId','confirmation'];
-  if(!request||Object.keys(request).length!==keys.length||Object.keys(request).some(k=>!keys.includes(k))||
-   request.projectId!==this.projectId||typeof request.planId!=='string'||request.confirmation!=='run-saved-input-with-compiled-binary')
-   throw new BuildError('Explicit saved-input/compiled-binary confirmation required.');
+  validateRunConfirmation(request,this.projectId);
   if(this.active)throw new BuildError('Run preparation already active.',409);
   const prepared=this.prepared;
   if(!prepared||prepared.plan.planId!==request.planId||!prepared.plan.canConfirm||

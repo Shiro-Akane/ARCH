@@ -5,6 +5,7 @@
 #include "core/config/ControlRelations.h"
 #include "driver/DriverUtils.h"
 #include "driver/runtime/DriverRuntime.h"
+#include "physics/boundary/PhysicalBoundaryHandler.h"
 #include "driver/schedule/DriverControl.h"
 #include "driver/stages/GravityStage.h"
 #include "physics/gravity/self/SelfGravity.h"
