@@ -4,7 +4,7 @@
 
 ## Cite the version used
 
-For v1.4.3, cite Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamics* (Version 1.4.3) [Computer software]. [Tagged source release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.3)
+For v1.4.3, cite Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamics* (Version 1.4.3) [Computer software]. [Tagged source release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.3) · [Zenodo DOI](https://doi.org/10.5281/zenodo.24786883)
 
 For v1.4.2, cite Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamics* (Version 1.4.2) [Computer software]. [Tagged source release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.2)
 
@@ -19,8 +19,9 @@ Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamic
 | [10.5281/zenodo.23503924](https://doi.org/10.5281/zenodo.23503924) | ARCH series / all-versions DOI |
 | [10.5281/zenodo.23503925](https://doi.org/10.5281/zenodo.23503925) | Published v1.3.0 software record |
 | [10.5281/zenodo.24524697](https://doi.org/10.5281/zenodo.24524697) | Published v1.4.1 software record |
+| [10.5281/zenodo.24786883](https://doi.org/10.5281/zenodo.24786883) | v1.4.3 software record |
 
-引用时请注明实际使用的版本。v1.4.1 的版本 DOI 为 `10.5281/zenodo.24524697`；系列 DOI 用于引用整个 ARCH 项目。
+引用时请注明实际使用的版本。v1.4.3 的版本 DOI 为 `10.5281/zenodo.24786883`；系列 DOI 用于引用整个 ARCH 项目。
 
 ## Metadata and packages
 
