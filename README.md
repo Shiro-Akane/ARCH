@@ -132,7 +132,7 @@ See the [source guide](src/README.md) and [contributor guide](docs/development/R
 
 ## Citation
 
-For v1.4.2, cite Haonan Ye, Enjie Jiang and Yu Ding, *ARCH: Adaptive Reactive CUDA Hydrodynamics*, version 1.4.2 (2026-12-03). [GitHub release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.2)
+For v1.4.3, cite Haonan Ye, Enjie Jiang and Yu Ding, *ARCH: Adaptive Reactive CUDA Hydrodynamics*, version 1.4.3 (2026-12-03). [GitHub release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.3) · [Zenodo DOI](https://doi.org/10.5281/zenodo.24786883)
 
 If you used a different version, cite that version. The [citation guide](docs/zenodo/README.md) lists the version and series identifiers, and [CITATION.cff](CITATION.cff) provides the machine-readable reference.
 
