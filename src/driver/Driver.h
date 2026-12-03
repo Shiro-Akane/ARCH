@@ -16,6 +16,7 @@
 
 #include "core/config/ConfigurationIdentity.h"
 #include "core/config/RuntimeConfiguration.h"
+#include "driver/dispatch/ExecutionPreflight.h"
 #include "driver/schedule/DriverControl.h"
 #include "driver/runtime/DriverRuntime.h"
 #include "driver/stages/DriverMacroStep.h"
@@ -24,6 +25,7 @@
 #include "driver/io/DriverIO.h"
 #include "amr/refinement/RefinementThermodynamics.h"
 #include "numerics/curvilinear/GridMetrics.h"
+#include "numerics/diffusion/DiffDispatch.h"
 #include "numerics/state/StateAdmissibility.h"
 #include <iostream>
 #include <limits>
@@ -47,20 +49,17 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                     const arch::config::RuntimeConfiguration &runtime_config,
                     const RunState &start_state,
                     const io::CheckpointProvenance &checkpoint_provenance,
-                    const arch::dispatch::ResolvedExecutionPlan* resolved_plan = nullptr,
-                    const arch::dispatch::ExecutionRequirements* execution_requirements = nullptr,
-                    const arch::dispatch::BackendResolution* backend_resolution = nullptr,
-                    arch::dispatch::StartupOrder* startup_order = nullptr)
+                    const arch::dispatch::ExecutionPreflight& preflight,
+                    arch::dispatch::StartupOrder& startup_order)
 {
     const auto& config = runtime_config.config();
     const auto& specs = runtime_config.species();
-    if (resolved_plan == nullptr || execution_requirements == nullptr
-        || backend_resolution == nullptr || startup_order == nullptr) {
-        throw std::invalid_argument(
-            "resolved execution inputs are required by the Driver");
-    }
+    const auto& plan = preflight.plan;
+    const auto& backend = preflight.backend;
+    const auto diffusion_method = Numerics::Diffusion::resolve_rkl_method(
+        config.physics.diffusion.use_diffusion, plan.diffusion_integrator);
 #if !ARCH_CUDA_BUILD_ENABLED
-    if (backend_resolution->resolved_backend == arch::dispatch::ComputeBackend::Cuda)
+    if (backend.resolved_backend == arch::dispatch::ComputeBackend::Cuda)
         throw std::logic_error("CUDA backend selected by a CPU-only build");
 #endif
     arch::config::ValidateControls(config, specs.count());
@@ -97,12 +96,12 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
     // Freeze final typed controls, accepted EOS and actual executable/backend
     // provenance once. Each published output reuses this immutable run record.
     const auto plot_source_identity = arch::config::make_plot_source_identity(
-        config, checkpoint_provenance, *resolved_plan,
-        backend_resolution->resolved_backend);
+        config, checkpoint_provenance, plan,
+        backend.resolved_backend);
     DriverIO output(runtime, ctrl, checkpoint_provenance, plot_source_identity,
                     p_func, t_func, gamma1_func, &eos);
     CpuStageTimings cpu_stages;
-    const bool time_cpu_stages = backend_resolution->resolved_backend
+    const bool time_cpu_stages = backend.resolved_backend
         == arch::dispatch::ComputeBackend::Cpu;
     const int deferred_initial_passes = amr_ctrl.tree->ConsumeDeferredInitialRefinement();
     runtime.initialize_topology();
@@ -140,10 +139,10 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
     // backend construction; CUDA first uploads and publishes resident Current,
     // then the same Runtime owner acquires its accepted Device lease. Neither
     // route borrows stale Host storage after a device publication.
-    if (backend_resolution->resolved_backend == arch::dispatch::ComputeBackend::Cpu)
+    if (backend.resolved_backend == arch::dispatch::ComputeBackend::Cpu)
         runtime.ensure_jeans_resolution(ctrl.step_count, ctrl.t_current);
-    start_compute_backend(runtime, eos, *resolved_plan, *backend_resolution, *startup_order);
-    if (backend_resolution->resolved_backend == arch::dispatch::ComputeBackend::Cuda)
+    start_compute_backend(runtime, eos, plan, backend, startup_order);
+    if (backend.resolved_backend == arch::dispatch::ComputeBackend::Cuda)
         runtime.ensure_jeans_resolution(ctrl.step_count, ctrl.t_current);
     GravityStage gravity_stage(runtime, gravity);
     {
@@ -188,7 +187,7 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
 
         const auto candidates = [&] {
             CpuStageTimer timed(cpu_stages, CpuStage::Timestep, time_cpu_stages);
-            return calculate_timestep_candidates(runtime, workspace, eos, resolved_plan);
+            return calculate_timestep_candidates(runtime, workspace, eos, diffusion_method);
         }();
         // Freeze scalar caps from this accepted entry before any rejected
         // macro invalidates gravity. Regrid/output above are not replayed.
@@ -220,11 +219,11 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                     return execute_burn_half(runtime,workspace,eos,burn,half,half_dt,dt_burn_global,token);
                 },
                 [&](double half_dt) {
-                    advance_diffusion(runtime,workspace,stage_context,eos,resolved_plan,
+                    advance_diffusion(runtime,workspace,stage_context,eos,diffusion_method,
                         ctrl.step_count,half_dt,candidates.diffusion_forward_euler);
                 },
                 [&](double hydro_dt) {
-                    advance_hydro(runtime,workspace,stage_context,resolved_plan,hydro_dt,
+                    advance_hydro(runtime,workspace,stage_context,&plan,hydro_dt,
                         integrator_solve,gravity,hydro);
                 },
                 [&](CpuStage stage,auto&& execute) {

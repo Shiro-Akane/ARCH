@@ -19,7 +19,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 test('desktop static registry opens stale selected binary without enabling initialization',async()=>{
  const f=await previewFixture();
  try{
-  const registry=JSON.parse(await readFile(new URL('../../src/api/examples/local-workflow/registered-cases.json',import.meta.url),'utf8'));
+  const registry=JSON.parse(await readFile(new URL('../../tests/api/fixtures/workflow/registered-cases.json',import.meta.url),'utf8'));
   const script='#!'+process.execPath+'\nif(process.argv[2]!=="--list-cases")process.exit(2);console.log('+JSON.stringify(JSON.stringify(registry))+');\n';
   await writeFile(f.root+'/build/bin/ARCH',script,{mode:0o755});
   await writeFile(f.root+'/case.cpp','changed tracked source');
@@ -115,7 +115,7 @@ test('new simulation source remains pending with no filename or registration inf
 
 test('exact compiled source guard accepts unique identity and rejects edits, duplicates and wrong case',async t=>{
  const {root}=await existingTree(t);await mkdir(root+'/simulation/New');const source='simulation/New/case.cpp';await writeFile(root+'/'+source,'frozen source');
- const registry=JSON.parse(await readFile(new URL('../../src/api/examples/local-workflow/registered-cases.json',import.meta.url),'utf8'));
+ const registry=JSON.parse(await readFile(new URL('../../tests/api/fixtures/workflow/registered-cases.json',import.meta.url),'utf8'));
  const entry=structuredClone(registry.cases[0]);entry.caseId='New';entry.inspection.sourceFile=root+'/'+source;
  entry.inspection.compiledSourceSha256=createHash('sha256').update('frozen source').digest('hex');
  assert.equal(await requireCompiledSourceCase(root,source,[entry]),'New');

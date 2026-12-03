@@ -27,7 +27,7 @@ import {inputs,makeManifest,saveManifest} from '../host/buildManifest.ts';
 import {createHash} from 'node:crypto';
 test('fixed inspection process returns exact stdin identity, retains structured errors and rejects changed build',async()=>{
  const f=await previewFixture();try{
-  const payload=JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/sod-valid.json',import.meta.url),'utf8'));
+  const payload=JSON.parse(await readFile(new URL('../../tests/api/fixtures/configuration/sod-valid.json',import.meta.url),'utf8'));
   const schema=JSON.parse(await readFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),'utf8'));
   const script=`#!${process.execPath}
 if(process.argv[2]==='--preview-capabilities'){console.log(JSON.stringify({schemaVersion:'1.0',kind:'preview-capabilities',cases:['Sod'],dimensions:[1]}));process.exit(0);}
@@ -46,7 +46,7 @@ if(process.argv[2]==='--config-schema'){process.stdout.write(JSON.stringify(${JS
 test('static registry survives overlapping schema requests without enabling Preview',async()=>{
  const f=await previewFixture();
  try{
-  const registry=JSON.parse(await readFile(new URL('../../src/api/examples/local-workflow/registered-cases.json',import.meta.url),'utf8'));
+  const registry=JSON.parse(await readFile(new URL('../../tests/api/fixtures/workflow/registered-cases.json',import.meta.url),'utf8'));
   const schema=JSON.parse(await readFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),'utf8'));
   const script='#!'+process.execPath+'\nconst fs=require("node:fs");fs.appendFileSync("static-commands.log",process.argv[2]+"\\n");const result=process.argv[2]==="--list-cases"?'+JSON.stringify(registry)+':'+JSON.stringify(schema)+';setTimeout(()=>console.log(JSON.stringify(result)),100);\n';
   await writeFile(f.root+'/build/bin/ARCH',script,{mode:0o755});

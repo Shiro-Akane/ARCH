@@ -8,11 +8,6 @@ if(MINGW)
         "the GCC/UCRT64 CPU build cannot be reused for CUDA.")
 endif()
 enable_language(CUDA)
-if(MSVC)
-    set(arch_cuda_host_native_option "")
-else()
-    set(arch_cuda_host_native_option "-Xcompiler=-march=native")
-endif()
 find_package(CUDAToolkit REQUIRED)
 include(cmake/cuda/CudaCodeImages.cmake)
 arch_resolve_cuda_code_images(CMAKE_CUDA_ARCHITECTURES)
@@ -171,7 +166,7 @@ function(arch_configure_cuda_backend_object target source)
     target_include_directories(${target} PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_options(${target} PRIVATE
-        $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr;${arch_cuda_host_native_option}>)
+        $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
     set_target_properties(${target} PROPERTIES
         CUDA_STANDARD 20
         CUDA_STANDARD_REQUIRED ON
@@ -415,7 +410,7 @@ target_link_libraries(arch_cuda_backend
     PUBLIC arch_build_contract
     PRIVATE arch_diffusion_math CUDA::cudart)
 target_compile_options(arch_cuda_backend PRIVATE
-    $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr;${arch_cuda_host_native_option}>)
+    $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
 set_target_properties(arch_cuda_backend PROPERTIES
     CUDA_STANDARD 20
     CUDA_STANDARD_REQUIRED ON

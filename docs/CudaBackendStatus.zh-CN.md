@@ -22,7 +22,7 @@ CUDA 在 GPU 上执行流体和自适应网格的数值计算。CPU 与 CUDA 共
 | 动态 AMR | 细化指标、守恒插值与限制、跨层交换、流体／扩散通量修正和事务式状态迁移 |
 | EOS | 理想气体、Helmholtz、规范化 Tabular3D/Tabular4D 数据布局 |
 | 扩散 | 组分、热和黏性算子采用 RKL1/RKL2；材料模型决定实际通道。目前 Helmholtz 恒星模型只提供热传导。 |
-| 重力 | 外部阶段源项，以及复合 AMR 自引力：Cartesian 一至三维全周期或三维孤立边界，并支持受测一维径向、二维球坐标极平面及完整方位角三维柱／球坐标孤立域与奇点接合；已验证燃烧与热扩散组合。见[引力验证](../validation/gravity/README.zh-CN.md)。 |
+| 重力 | 外部阶段源项，以及复合 AMR 自引力：Cartesian 一至三维全周期或三维孤立边界，并支持受测一维径向、二维球坐标极平面及完整方位角三维柱／球坐标孤立域与奇点接合；已验证燃烧与热扩散组合。见[引力验证](../validation/README.zh-CN.md#引力)。 |
 | 内置燃烧 | iso7、aprox13、aprox19、aprox21；BE_NR、BD、ROS4 和网络受限 NSE |
 | 生成网络燃烧 | 已注册且数学实现可在设备端运行的网络；支持已识别的内嵌弱反应率表，各后端分别保存只读数据；按下述规则执行稠密或稀疏求解 |
 | 输出与恢复 | 共用 HDF5/checkpoint 设施，在 IO 边界同步状态，并提供 CPU/CUDA 重启路径 |
@@ -101,7 +101,7 @@ CPU16 耗时 423.55 秒，CUDA 耗时 83.35 秒，加速比为 5.08 倍。这里
 另一组开启动态 AMR 的二维 Sedov 测试，在 4×4、8×8 初始网格块布局下分别测得
 1.588 倍、1.667 倍加速。这是流体与 AMR 一起运行的结果，不能解释为 AMR 单独的加速比。
 绝对耗时、验收数量及固定版本的原始报告见
-[验证汇总](../validation/backend/results/hpc-cuda-optimization/README.md)。
+[验证汇总](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/hpc-cuda-optimization/README.md)。
 
 更多网格计算有助于摊薄 CUDA 启动计算核和同步的开销。小规模扩散算例仍由 CPU 占优，
 128 块的 RKL1 也基本只是持平。增加核素数量是另一种规模变化，并不会自动提高 GPU 利用率。
@@ -118,8 +118,8 @@ CPU8 的 5.0–10.3 倍**，对应加速比约为 0.10–0.20。其数值对照�
 
 测速时，两端应使用相同的物理输入、AMR 判据和输出设置。CUDA 自引力在设备上实际求解，
 但小网格的额外开销可能使其慢于 CPU。本机 RTX 3060 Ti 的
-[曲线自引力记录](../validation/gravity/results/p13-20260924/README.md)保留原坐标与源码身份，分别报告整段耦合收益与泊松阶段耗时，不作为 Native RZ 证据；
-选择后端前可查阅[引力验收](../validation/gravity/README.zh-CN.md)。
+[曲线自引力记录](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/gravity/results/p13-20260924/README.md)保留原坐标与源码身份，分别报告整段耦合收益与泊松阶段耗时，不作为 Native RZ 证据；
+选择后端前可查阅[引力验收](../validation/README.zh-CN.md#引力)。
 
 ### 运行组织方式
 
@@ -163,7 +163,7 @@ ARCH 支持 pynucastro 生成的反应网络，并通过 CPU KLU / GPU cuDSS 提
   报告不支持的输入。CUDA 需要具备设备端数学实现并满足包接口要求的生成网络，
   配置时会根据清单检查这些能力。仅提供 CPU 接口的包在 CPU 上执行；准确的
   清单字段见[网络契约](Reference.zh-CN.md)。
-  独立 Urca 轨迹结果见[网络验证](../validation/network/README.zh-CN.md)。
+  独立 Urca 轨迹结果见[网络验证](../validation/README.zh-CN.md#燃烧与反应网络)。
 - 通过核数据与平衡模型检查的生成网络可使用
   共用的 NSE 数学实现，并完成定点 CPU／CUDA 检查；这不等于新增完整应用级资格验收。详见
   [模型边界](../src/physics/nse/README.md)。内置与生成 NSE 都受所选核素集合限制，
@@ -172,7 +172,7 @@ ARCH 支持 pynucastro 生成的反应网络，并通过 CPU KLU / GPU cuDSS 提
   零点必须满足[表格契约](../src/physics/eos/TabularEOS.zh-CN.md)。
   原生 EOSDriver 与受支持的重子 ASCII 源格式复用现有表所有者。分量在主机
   加载时补齐，严格插值、导数及全根温度反演共用同一 CPU/CUDA 数学实现；
-  各项测试覆盖的表格式与轨迹见[EOS 验证](../validation/eos/README.zh-CN.md)。
+  各项测试覆盖的表格式与轨迹见[EOS 验证](../validation/README.zh-CN.md#状态方程)。
 - 代表性生成网络和弱反应网络已有应用测试。更大模型的资源需求取决于网络和
   网格规模。ARCH 当前采用单机 CPU 或单 GPU CUDA 执行。
 

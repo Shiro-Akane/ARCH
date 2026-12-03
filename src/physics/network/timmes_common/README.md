@@ -22,4 +22,4 @@ preserve the file headers and [third-party notices](../../../../THIRD_PARTY_NOTI
 
 See the [network guide](../../../../docs/physics/TimmesNetworks.md),
 [Reference](../../../../docs/Reference.md) and
-[network validation](../../../../validation/network/README.md).
+[network validation](../../../../validation/README.md#burning-and-networks).

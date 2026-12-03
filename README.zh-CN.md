@@ -25,112 +25,20 @@ ARCH 统一使用 **CGS 单位**：长度 cm、时间 s、密度 g/cm³、压力
 
 ## 构建
 
-安装[对应平台的工具](docs/guides/Build.zh-CN.md#tools-and-dependencies)，再从仓库根目录执行以下命令。准备步骤会复用或构建同 ABI 的 HDF5；配置步骤通过共用 CMake 依赖入口提供 HighFive 和 KLU。
-
-| 要求 | Linux／WSL2 | 原生 Windows 11 x64 |
-| --- | --- | --- |
-| CPU | C++20 GCC、CMake 3.22+、Ninja 和 Git | PowerShell PATH 中的 GCC/UCRT64、UCRT64 CMake/Ninja 和原生 Git |
-| CUDA | CMake 3.25.2+、CUDA Toolkit 12.0+、兼容 Host 编译器和 GPU 驱动 | NVCC、MSVC 14.44 x64 Developer 终端、Kitware Windows CMake、Windows SDK 与兼容 GPU 驱动 |
-| 可选 Studio | 原生 x64 Node 24+、npm 和图形会话／WSLg | 原生 x64 Node 24+、npm 和 GNU objdump |
-
-### 获取源码
-
 ```bash
 git clone --branch main --single-branch https://github.com/Shiro-Akane/ARCH.git
 cd ARCH
 ```
 
-已有仓库可在保存本地修改后执行 `git pull --ff-only`。
-
-### 方案 A：CPU
-
-Linux／WSL2：
-
-**准备依赖**
+从仓库根目录执行以下三步即可构建 Linux／WSL2 的 CPU 程序。平台工具、Windows 编译器环境和 CUDA 配置见[构建指南](docs/guides/Build.zh-CN.md#tools-and-dependencies)。
 
 ```bash
 cmake -DARCH_PROFILE=linux-core -P cmake/dependencies/Prepare.cmake
-```
-
-**配置**
-
-```bash
 cmake --preset linux-core
-```
-
-**编译**
-
-```bash
 cmake --build --preset linux-core
 ```
 
-Windows PowerShell，先将 [UCRT64 工具目录加入 PATH](docs/guides/Build.zh-CN.md#windows-cpu-installation)：
-
-**准备依赖**
-
-```powershell
-cmake -DARCH_PROFILE=windows-core -P cmake/dependencies/Prepare.cmake
-```
-
-**配置**
-
-```powershell
-cmake --preset windows-core
-```
-
-**编译**
-
-```powershell
-cmake --build --preset windows-core
-```
-
-普通源码修改后只需重复编译命令。执行物为 `build/linux-core/bin/ARCH` 和 `build/windows-core/bin/ARCH.exe`，运行方法见下一节。
-
-### 方案 B：CPU 与 CUDA
-
-Linux／WSL2，在 GPU 机器上执行：
-
-**准备依赖**
-
-```bash
-cmake -DARCH_PROFILE=linux-core-with-cuda -P cmake/dependencies/Prepare.cmake
-```
-
-**配置**
-
-```bash
-cmake --preset linux-core-with-cuda
-```
-
-**编译**
-
-```bash
-cmake --build --preset linux-core-with-cuda
-```
-
-Windows，在 [MSVC 14.44 x64 Developer Command Prompt](docs/guides/Build.zh-CN.md#windows-cuda-installation) 中执行：
-
-**准备依赖**
-
-```bat
-cmake -DARCH_PROFILE=windows-core-with-cuda -P cmake/dependencies/Prepare.cmake
-```
-
-**配置**
-
-```bat
-cmake --preset windows-core-with-cuda
-```
-
-**编译**
-
-```bat
-cmake --build --preset windows-core-with-cuda
-```
-
-这些构建在 `build/<profile>/bin/` 生成**同时具备 CPU 和 CUDA 能力的执行物**，通过参数文件的 `compute_backend = cpu`、`cuda` 或 `auto` 在运行时选择后端。cuDSS 是稀疏 CUDA 燃烧的可选依赖；普通 GPU 计算和小型 DenseLU 燃烧不依赖它。工具路径、依赖和编译内存设置见[构建指南](docs/guides/Build.zh-CN.md)。
-
-首次 Sod 算例不需要 EOS 表。Helmholtz 算例需要真实表数据：Git 仓库可执行 `git lfs pull`，源码压缩包请按 [EOS 表数据说明](docs/guides/Build.zh-CN.md#source-archives-and-eos-tables)准备。
+Windows CPU 在 UCRT64 工具环境中将三处 profile 换为 `windows-core`。CPU 和 CUDA 共用的构建使用 `linux-core-with-cuda` 或 `windows-core-with-cuda`。可在[构建配置表](docs/guides/Build.zh-CN.md#choose-a-profile)选择带桌面的组合。首次运行的 Sod 使用理想气体。Helmholtz 算例所需数据见 [EOS 表](docs/guides/Build.zh-CN.md#source-archives-and-eos-tables)。
 
 ## 首次运行
 
@@ -169,51 +77,7 @@ Studio 将参数编辑、Configure/Build、初始场与初始 AMR 预览、Run/R
 
 *查看演化后的密度场、显示自适应网格，并查询实际存储的单元值。[图解 Studio 指南](docs/guides/Studio.zh-CN.md)介绍配置、预览和结果查看。*
 
-在已经配置的 Core 构建目录中加入 Studio。安装[桌面前置依赖](docs/guides/Build.zh-CN.md#studio-desktop)后，启用选项、编译并启动：
-
-Linux／WSL2：
-
-**在该 Core 目录中启用 Studio**
-
-```bash
-cmake -S . -B build/linux-core -DARCH_BUILD_STUDIO=ON
-```
-
-**编译桌面**
-
-```bash
-cmake --build build/linux-core --target arch-studio --parallel 1
-```
-
-**打开空白启动页**
-
-```bash
-build/linux-core/bin/arch-studio
-```
-
-Windows PowerShell，使用构建 Core 时的同一编译器环境：
-
-**在该 Core 目录中启用 Studio**
-
-```powershell
-cmake -S . -B build/windows-core -DARCH_BUILD_STUDIO=ON
-```
-
-**编译桌面**
-
-```powershell
-cmake --build build/windows-core --target arch-studio --parallel 1
-```
-
-**打开空白启动页**
-
-```powershell
-& .\build\windows-core\bin\arch-studio.cmd
-```
-
-已有 CUDA 构建时，将路径中的 profile 换成 `linux-core-with-cuda` 或 `windows-core-with-cuda`。Studio 共用该执行物及其 CPU／CUDA 能力，Windows 启动器自动提供工具配置。
-
-空白启动页用于选择项目、构建目录、执行物、模型和 `.par`。直接打开模型可参考[一次性载入 Sedov 的命令](docs/guides/Studio.zh-CN.md#指定模型与参数启动)。`--config` 将参数文件载入 **Config**；**Configure** 执行 CMake 配置，**Build** 编译程序。[构建指南](docs/guides/Build.zh-CN.md#build-and-launch-the-desktop)也说明了如何给手工配置的构建目录加入 Studio。
+按[构建并启动桌面](docs/guides/Build.zh-CN.md#build-and-launch-the-desktop)为已有的 Core 构建启用 Studio。也可以[直接打开 Sedov 模型和参数](docs/guides/Studio.zh-CN.md#指定模型与参数启动)。Studio 复用选中的执行物及其 CPU／CUDA 能力。
 
 ## 扩展模型
 

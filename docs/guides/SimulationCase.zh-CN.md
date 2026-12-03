@@ -12,18 +12,17 @@
 
 ## 1. 运行小型激波管
 
-首先，请完成 [README 的方案 A：使用 CPU](../../README.zh-CN.md#方案-acpu)。这一步将为你编译出不含测试套件的 `build-cpu/bin/ARCH` 可执行程序。如果你需要了解依赖项或可选的 CUDA 构建方式，请参阅[构建指南](Build.zh-CN.md)。下方示例都使用这份 CPU 程序，并从仓库根目录执行。
-然后运行小型一维 Sod 输入：
+先按照[根目录的 CPU 构建命令](../../README.zh-CN.md#构建)生成程序，再从仓库根目录运行一维 Sod 输入。
 
 ```bash
 export OMP_NUM_THREADS=4
-./build-cpu/bin/ARCH Sod simulation/Sod/Sod_beginner.par
+./build/linux-core/bin/ARCH Sod simulation/Sod/Sod_beginner.par
 ```
 
 命令行契约始终为：
 
 ```text
-./build-cpu/bin/ARCH <registered-problem-name> <parameter-file>
+./build/linux-core/bin/ARCH <registered-problem-name> <parameter-file>
 ```
 
 `Sod.cpp` 中的 `REGISTER_PROBLEM_CLASS` 将运行时名称注册为 `Sod`，目录负责组织源码和输入。成功运行后，日志、plot 文件和 checkpoint 会写入 `output/first_sod/`。

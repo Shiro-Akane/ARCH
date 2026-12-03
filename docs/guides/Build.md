@@ -242,7 +242,7 @@ cuDSS **0.8** is optional and is discovered when `ARCH_ENABLE_CUDSS=ON`. Select 
 | Sparse burning with explicit CUDA execution or explicit `cudss` solver | Rejected during Run preparation |
 | Sparse burning with `compute_backend = auto` and automatic solver selection | Can select CPU KLU when its compiled route is available |
 
-Core and Studio use the same Run checks and report the actual backend and selection reason. Keep KLU enabled for CPU sparse burning, and compile the needed network/EOS route; see [generated networks](../../validation/network/README.md). Linux loads vendor libraries only when a selected route needs them; unrelated Preview does not preload them.
+Core and Studio use the same Run checks and report the actual backend and selection reason. Keep KLU enabled for CPU sparse burning, and compile the needed network/EOS route; see [generated networks](../../validation/README.md#burning-and-networks). Linux loads vendor libraries only when a selected route needs them; unrelated Preview does not preload them.
 
 For a distribution that promises cuDSS support, require it and run its four GPU checks with their existing numerical thresholds:
 
@@ -355,20 +355,30 @@ Start with `ARCH_CUDA_HEAVY_COMPILE_JOBS=1` and `--parallel 1`. Ninja enforces t
 On Linux / WSL2, the memory guard can stop the owned build before sustained memory pressure:
 
 ```bash
-python3 tools/run_memory_guarded.py --min-available-mib 1536 \
-  --max-swap-growth-mib 256 --pressure-guard -- \
+/usr/bin/python3 tools/run_memory_guarded.py --min-available-mib 2048 \
+  --max-swap-growth-mib 0 --pressure-guard -- \
   cmake --build build/linux-core-with-cuda --target ARCH --parallel 1
 ```
 
-It checks available RAM, swap growth and Linux PSI full-stall counters. Defaults stop at less than 1.5 GiB available RAM, more than 256 MiB additional swap, or 20% memory / 50% I/O full-stall sustained for 10 seconds. It needs `/proc`, PSI, Python `os.pidfd_open`/`signal.pidfd_send_signal` and Linux child-subreaper support. `--log <new-file>` before `--` saves measurements. `Ctrl+C` stops the build's owned descendants.
+Use the available column of `free -h` inside WSL to size the build. Measure a single job through the final LTO link. Increase the job count only when the measured headroom above the floor can cover another heavy job under the same configuration.
+
+The guard checks available RAM, swap growth and Linux PSI full-stall counters. The example stops at less than 2 GiB available RAM, any increase in swap use, or 20% memory / 50% I/O full-stall sustained for 10 seconds. It needs `/proc`, PSI, Python `os.pidfd_open`/`signal.pidfd_send_signal` and Linux child-subreaper support. `--log <new-file>` before `--` saves measurements. `Ctrl+C` stops the build's owned descendants.
 
 On native Windows, use the conservative job limits and monitor available RAM in Task Manager; the Linux guard does not run there. Increase parallelism only after measuring headroom. Under WSL, `free -h` shows the memory available to Linux, which can be smaller than installed system RAM.
 
 ## Optimization, compilers and target GPUs
 
-Release builds use the selected compiler's optimization and supported LTO/IPO. GNU builds use `-O3 -march=native`; MSVC uses its Release optimization with `/fp:strict`. The shared floating-point settings preserve finite checks and explicit operation order, disable fast-math and implicit contraction, and keep CUDA subnormal handling. Build parallelism can be adjusted without changing these settings.
+Release uses the toolchain's optimization defaults and enables LTO/IPO when supported. To select a host instruction set and optimization level for GCC and NVCC, pass the options for each language at configure time. Each value replaces that language's Release flags, so include `-DNDEBUG` to retain the usual Release assertion setting.
 
-`CMAKE_CUDA_ARCHITECTURES=native` targets the GPU visible during configuration. For another machine, provide a supported image list such as `-DCMAKE_CUDA_ARCHITECTURES="80;86;90"`. ARCH uses the same list for startup checks. More images take longer to compile. GNU CPU code also targets the build machine through `-march=native`, so rebuild when moving to a different CPU architecture.
+```sh
+cmake --preset cuda-release \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O2 -march=x86-64-v2 -DNDEBUG" \
+  -DCMAKE_CUDA_FLAGS_RELEASE="-O1 -Xcompiler=-march=x86-64-v2 -DNDEBUG"
+```
+
+The shared floating-point settings preserve finite checks, explicit operation order and CUDA subnormals. They disable fast-math and implicit contraction. MSVC uses `/fp:strict`.
+
+`CMAKE_CUDA_ARCHITECTURES=native` targets the GPU visible during configuration. For another machine, provide a supported image list such as `-DCMAKE_CUDA_ARCHITECTURES="80;86;90"`. ARCH uses the same list for startup checks. More images take longer to compile.
 
 CMake uses `ccache` when available. A warm cache can shorten repeated builds; edits to widely included headers still affect many translation units.
 

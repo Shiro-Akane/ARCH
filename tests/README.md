@@ -41,6 +41,8 @@ ctest --test-dir build-test-cpu --show-only=json-v1
 ctest --test-dir build-test-cpu --parallel 1 --no-tests=error --output-on-failure
 ```
 
+The CPU and CUDA commands use `--no-tests=error` to reject an empty selection. CTest supports this command-line option since 3.17, within both supported build-tool ranges.
+
 Use the existing memory guard for a heavy build and choose concurrency by measured process-tree RAM. Shared dispatch/LTO work can consume several GiB even with one outer job. For a focused change, build its target and select its exact CTest with `-R '^name$'` before broadening.
 
 The unfiltered command includes the single `tooling_contracts` entry. If Tooling has already run, use `-LE '^tooling$'` in both discovery and execution to avoid running it twice. Other configured tests remain selected; do not use a name filter as a claim of full CPU coverage.
@@ -63,11 +65,11 @@ python3 tools/run_memory_guarded.py --min-available-mib 1536 \
 ctest --test-dir build-test-cuda --parallel 1 --no-tests=error --output-on-failure
 ```
 
-Retain CUDA `RUN_SERIAL`, provider conditions, device-unavailable codes and compile-pool limits. A skipped device test is not accepted GPU qualification. Generated-package tests appear only for packages actually discovered/configured; an empty package selection means all discoverable packages, not disabled generation. Setup and independent weak/NSE references belong to [network validation](../validation/network/README.md).
+Retain CUDA `RUN_SERIAL`, provider conditions, device-unavailable codes and compile-pool limits. A skipped device test is not accepted GPU qualification. Generated-package tests appear only for packages actually discovered/configured; an empty package selection means all discoverable packages, not disabled generation. Setup and independent weak/NSE references belong to [network validation](../validation/README.md#burning-and-networks).
 
 ## Full-program checks and cost
 
-Use an ARCH executable and comparator from the same build. [Smoke](smoke/README.md), [restart](../validation/restart/README.md) and [gravity](../validation/gravity/README.md) own bounded application, fresh-process and optional-field checks. Their manifests define the real endpoint, input, fields and budgets. A step diagnostic cannot replace a required physical-time comparison.
+Use an ARCH executable and comparator from the same build. [Smoke](smoke/README.md), [restart](../validation/README.md#io-and-restart) and [gravity](../validation/README.md#gravity) own bounded application, fresh-process and optional-field checks. Their manifests define the real endpoint, input, fields and budgets. A step diagnostic cannot replace a required physical-time comparison.
 
 Freeze source/configuration before measuring; record build/run wall time, compiler/profile, threads, RAM/swap and exit reason. Reuse matching accepted science rather than rerunning it after pure comments. Abnormally slow runs may stop under the existing guard with reached step/time and retained evidence; truncation is never PASS. Before HDF batches check actual host storage, not WSL's virtual free space; this workstation warns near 1 GiB remaining.
 

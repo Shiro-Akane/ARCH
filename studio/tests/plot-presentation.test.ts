@@ -8,7 +8,7 @@ test('all four 1D scale combinations preserve data/marker/hit inverse under zoom
  for(const xScale of ['linear','log'] as const)for(const yScale of ['linear','log'] as const){const xv=panView(zoomView([0,1],.6,.4),.1),yv=panView(zoomView([0,1],.4,.5),-.1);const xp=projection([.001,1],xScale,xv),yp=projection([.1,2],yScale,yv);for(const x of [.01,.125,.5,.9])near(xp.inverse(xp.forward(x)),x);for(const raw of [.125,1])near(yp.inverse(yp.forward(raw)),raw);near(projection([0,1],'linear').forward(.5),.5);}
 });
 test('non-square Core grids in both directions retain j*Nx+i through independent spatial scales',()=>{
- for(const name of ['cellular-x1','cellular-x2']){const core=JSON.parse(readFileSync(new URL(`../../src/api/examples/core-b/${name}.json`,import.meta.url),'utf8'));const grid=realInitGrid({core} as never,'DENS'),original=Array.from(grid.values);assert.notEqual(grid.width,grid.height);
+ for(const name of ['cellular-x1','cellular-x2']){const core=JSON.parse(readFileSync(new URL(`../../tests/api/fixtures/grid/${name}.json`,import.meta.url),'utf8'));const grid=realInitGrid({core} as never,'DENS'),original=Array.from(grid.values);assert.notEqual(grid.width,grid.height);
  for(const xs of ['linear','log'] as const)for(const ys of ['linear','log'] as const){const xp=projection([grid.x[0]/2,30],xs,zoomView([0,1],.5,.6)),yp=projection([grid.y[0]/2,15],ys,panView(zoomView([0,1],.5,.7),.1));for(let j=0;j<grid.height;j++)for(let i=0;i<grid.width;i++){const hit=gridPoint(grid,xp.inverse(xp.forward(grid.x[i])),yp.inverse(yp.forward(grid.y[j])));assert.equal(hit?.index,j*grid.width+i);}}
  assert.deepEqual(Array.from(grid.values),original);const edges=sampleEdges(grid.x);assert.equal(gridPoint(grid,edges[0]-1,grid.y[0]),null);}
 });

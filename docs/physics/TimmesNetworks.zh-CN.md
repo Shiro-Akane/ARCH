@@ -27,7 +27,7 @@
 - 网络转写兼容性通过相同状态、相同 EOS 表下的 C++ 与原 Fortran 输出进行检查。
 
 第 5 节保留最初的转写对照基准。当前时间积分与热力学验收见
-[燃烧验证](../../validation/burn/README.zh-CN.md)。
+[燃烧验证](../../validation/README.zh-CN.md#燃烧与反应网络)。
 
 ## 2. 网络及核素顺序
 
@@ -180,7 +180,7 @@ e_EOS(rho, T_new, X_NSE(T_new)) - e_old - enuc(X_old -> X_NSE) = 0
 
 迭代前，求解器会按同一精度标准检查输入是否已经满足 Saha 关系及质量、电荷约束。满足条件的状态保持不变，避免重复平衡投影因舍入误差产生数值热量。温度、密度或组分的变化一旦使平衡残差超标，仍会进入正常的非线性求解。
 
-当前 [NSE 主程序验证](../../validation/burn/results/nse-application-native-20260907/release-890/evidence.json)
+当前 [NSE 主程序验证](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/burn/results/nse-application-native-20260907/release-890/evidence.json)
 已通过覆盖四个内置网络的 16 个单区案例，共检查 32 个 CPU/CUDA 固定物理时间端点。
 每个网络分别通过 BE_NR、BD 和 ROS4 执行 NSE，并设置关闭 NSE 的 BE_NR 对照。
 测试核对后端一致性、状态正性、组分归一化，以及启用 NSE 后可明确分辨的组分变化。
@@ -229,7 +229,7 @@ HelmEos::evaluate
 
 早期 ODE 分发回归使用真实 Helmholtz 表、四个 Timmes 网络和 8 × 2 Cellular 单步。BD 在 `dt=1e-14 s` 下完成 iso7、aprox13、aprox19、aprox21 四种矩阵维度，所有输出有限，species count 分别为 7、13、19、21，最终 `max|sum(X)-1| <= 2.2204e-16`。aprox13 的 BD 与 BE_NR 对照中，能量相对差约 `3.51e-15`、压力相对差约 `7.34e-15`，C12/He4 等主组分绝对差不超过 `1.23e-15`。接近零的 trace species 同时报告绝对误差和相对误差。
 
-BD 的最高阶提前退出条件使用 `k + 1 < MAX_K` 保护 `n_seq[k+1]`。`BE_NR`、`BD` 和 `ROS4` 均可通过 `ode_solver` 选择。ROS4 使用配套的四阶段 L-stable 系数，每个内部步只构造和分解一次 `I - gamma*dt*J`。在 Helmholtz/aprox13 单区对照中，以内部收敛的 BE_NR 运行为参照，ROS4 的 species Linf 为 `3.281e-11`，总能量相对误差为 `1.517e-11`，通过该记录的 `1e-8` 标准。完整输入、Helmholtz 表身份与指标见 [燃烧验证记录](../../validation/burn/README.zh-CN.md)。第 12 节说明当前的独立时间积分验收。新网络或生产状态需要进行步长/容差收敛，并比较组分和能量轨迹。
+BD 的最高阶提前退出条件使用 `k + 1 < MAX_K` 保护 `n_seq[k+1]`。`BE_NR`、`BD` 和 `ROS4` 均可通过 `ode_solver` 选择。ROS4 使用配套的四阶段 L-stable 系数，每个内部步只构造和分解一次 `I - gamma*dt*J`。在 Helmholtz/aprox13 单区对照中，以内部收敛的 BE_NR 运行为参照，ROS4 的 species Linf 为 `3.281e-11`，总能量相对误差为 `1.517e-11`，通过该记录的 `1e-8` 标准。完整输入、Helmholtz 表身份与指标见 [燃烧验证记录](../../validation/README.zh-CN.md#燃烧与反应网络)。第 12 节说明当前的独立时间积分验收。新网络或生产状态需要进行步长/容差收敛，并比较组分和能量轨迹。
 
 ## 10. 使用方法
 
@@ -253,7 +253,7 @@ pynucastro 生成网络包的工作流见 [custom 网络契约](../../src/physic
 
 生成网络仅在数据与平衡模型检查通过后声明 NSE 能力。弱反应网络仍使用普通 ODE，
 通过相同阶段、误差控制和回滚机制积分带符号能量源，并与核反应能量一起纳入接受步核算。
-[网络验证](../../validation/network/README.zh-CN.md)分别记录生成数学库、求解器兼容、
+[网络验证](../../validation/README.zh-CN.md#燃烧与反应网络)分别记录生成数学库、求解器兼容、
 独立物理轨迹和完整程序验证。模型的科学可靠性取决于核素集合、反应数据和适用范围。
 
 OpenMP 默认开启，可通过 `-DARCH_ENABLE_OPENMP=OFF` 关闭。使用 OpenMP 编译时，可用环境变量控制运行线程数，例如：
@@ -279,7 +279,7 @@ OMP_NUM_THREADS=16 <build-dir>/bin/ARCH CellularDet case.par
 使用这套 RHS 的 Jacobian。内置网络与查表 Urca 网络另以独立 DOP853/Radau
 轨迹核对时间积分。
 
-当前[内置网络独立复核](../../validation/burn/results/independent-time-final-20260907/release-888/evidence.json)
+当前[内置网络独立复核](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/burn/results/independent-time-final-20260907/release-888/evidence.json)
 已通过四个网络的 DOP853 与 Radau 对照，两种积分器各采用两档最大时间步，共得到
 16 条独立积分轨迹。复核只查询共同的反应/EOS RHS，不使用 ARCH 的 ODE 算法或
 Jacobian。另以 60 位和 80 位精度的 Helmholtz 计算核对端点内能，并通过独立积分
@@ -296,8 +296,8 @@ BE_NR 将局部时间误差估计与 Newton 收敛分开：线性/Newton 方程�
 这些 ODE 修改没有更换反应率、EOS 表、NSE、接受态的组分能量定义或物理闭合预算。
 生成式网络的能量求和先扣除共同的守恒重子质量基准，数据仅来自上游输出质量，
 且检查每个反应的重子数守恒；它改变能量零点，不引入另一套核质量约定。
-[燃烧](../../validation/burn/README.zh-CN.md)和
-[网络](../../validation/network/README.zh-CN.md)验证记录分别列出这些科学检查、
+[燃烧](../../validation/README.zh-CN.md#燃烧与反应网络)和
+[网络](../../validation/README.zh-CN.md#燃烧与反应网络)验证记录分别列出这些科学检查、
 主程序验证、持续运行和 sanitizer 验收。
 
 项目自有 EOS 解析项、输运和 NSE 常数使用 CPU/CUDA 共用的一套 SI/CODATA 2022

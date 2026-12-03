@@ -34,15 +34,6 @@ namespace arch::boundary { class BoundaryPlan; }
 
 namespace arch::cuda {
 
-struct CudaBlockBinding {
-    const amr::Block* block = nullptr;
-    amr::BlockHandle handle{};
-    backend::StorageGeneration storage{};
-    const boundary::BoundaryPlan* physical_boundary = nullptr;
-    // Presence is distinct from an explicitly prepared open-face view.
-    std::optional<boundary::HydroBoundaryView> hydro_boundary{};
-};
-
 /**
  * @brief Diagnostic snapshot of the CUDA allocation namespace.
  *
@@ -258,7 +249,7 @@ public:
 
     StoreTransaction begin_store_transaction(
         amr::AmrPlanScope scope,
-        std::span<const CudaBlockBinding> bindings);
+        std::span<const backend::BackendTopologyBinding> bindings);
     bool contains_migration(
         const StoreTransaction& transaction,
         DeviceMigrationAccess access) const noexcept;
@@ -320,19 +311,19 @@ std::unique_ptr<CudaBackend> make_cuda_backend(
     const Tabular4DEOSHostView& eos);
 
 std::unique_ptr<CudaBackend> make_cuda_backend(
-    std::span<const CudaBlockBinding> blocks, int device_ordinal,
+    std::span<const backend::BackendTopologyBinding> blocks, int device_ordinal,
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const IdealGas& eos);
 std::unique_ptr<CudaBackend> make_cuda_backend(
-    std::span<const CudaBlockBinding> blocks, int device_ordinal,
+    std::span<const backend::BackendTopologyBinding> blocks, int device_ordinal,
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const HelmEos& eos);
 std::unique_ptr<CudaBackend> make_cuda_backend(
-    std::span<const CudaBlockBinding> blocks, int device_ordinal,
+    std::span<const backend::BackendTopologyBinding> blocks, int device_ordinal,
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const Tabular3DEOSHostView& eos);
 std::unique_ptr<CudaBackend> make_cuda_backend(
-    std::span<const CudaBlockBinding> blocks, int device_ordinal,
+    std::span<const backend::BackendTopologyBinding> blocks, int device_ordinal,
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const Tabular4DEOSHostView& eos);
 

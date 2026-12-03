@@ -76,12 +76,9 @@ PreviewResponse CheckExecutionPreflight(const PreviewRequest& request)
         SpeciesManager species;
         const auto prepared = problem->SetupChecked(config, species);
         SimConfig effective = prepared.config();
-        auto boundaries = boundary::ResolveCaseBoundaries(
-            problem->RegisteredName(), problem->SourceFile(), effective);
-        if (boundaries.physical || boundaries.gravity)
-            boundaries.identity += ";case-sha=" + problem->SourceSha256();
         boundary::ScopedUserBoundarySelection selection(
-            std::move(boundaries), effective, prepared.species());
+            dispatch::ResolveEvolutionBoundaries(*problem, effective),
+            effective, prepared.species());
         dispatch::StartupOrder order;
         const auto ready = dispatch::ResolveExecutionPreflight(
             effective, prepared.species(), order);

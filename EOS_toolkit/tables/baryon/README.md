@@ -60,6 +60,6 @@ or floor silently repairs them.
 These are nuclear-equilibrium EOS products and cannot be combined with ARCH's
 independent kinetic nuclear-energy source or NSE projection. See the
 [tabular contract](../../../src/physics/eos/TabularEOS.md) and
-[bounded scientific checks](../../../validation/eos/README.md) for supported
+[bounded scientific checks](../../../validation/README.md#equation-of-state) for supported
 couplings and measured accuracy. Successful parsing and nodal identities do
 not establish full-domain interpolation accuracy or a supernova simulation.

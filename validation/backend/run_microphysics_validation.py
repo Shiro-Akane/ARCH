@@ -48,8 +48,8 @@ def main():
         command=[sys.executable,str(ROOT/'tools/validate_backend_results.py'),*common,
             '--manifest',str(manifest),'--output-root',str(out/'results')]
     elif a.phase in ('first-law','nse'):
-        folder={'first-law':'application-first-law-20260907','nse':'nse-application-native-20260907'}[a.phase]
-        command=[sys.executable,str(ROOT/'validation/burn/results'/folder/'replay.py'),
+        runner={'first-law':'replay_first_law.py','nse':'replay_nse.py'}[a.phase]
+        command=[sys.executable,str(ROOT/'validation/burn'/runner),
             '--build-dir',str(build),'--output-dir',str(out/'results')]
     elif a.phase=='independent':
         command=[sys.executable,str(ROOT/'validation/burn/time_reference.py'),

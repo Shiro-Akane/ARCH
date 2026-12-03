@@ -36,7 +36,7 @@ test('Preview policy rejects ambiguous or weaker Windows resource claims',()=>{
 });
 
 test('registry preserves Linux metadata and requires the complete Windows inspection policy',()=>{
- const legacy=JSON.parse(readFileSync(new URL('../../src/api/examples/local-workflow/registered-cases.json',import.meta.url),'utf8'));
+ const legacy=JSON.parse(readFileSync(new URL('../../tests/api/fixtures/workflow/registered-cases.json',import.meta.url),'utf8'));
  assert.ok(validateRegistry(legacy).length>0);
  const windows=structuredClone(legacy);
  for(const entry of windows.cases)Object.assign(entry.inspection,{workerPlatform:'windows',processCpuSeconds:300,

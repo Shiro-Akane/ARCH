@@ -11,7 +11,7 @@ import unittest
 
 ARCH = Path(sys.argv.pop(1)).resolve()
 ROOT = Path(sys.argv.pop(1)).resolve()
-BASE = (ROOT / "src/api/examples/configuration-v3-candidate/sod-valid.par").read_text()
+BASE = (ROOT / "tests/api/fixtures/configuration/sod-valid.par").read_text()
 ENV = dict(os.environ, OMP_NUM_THREADS="1", CUDA_VISIBLE_DEVICES="")
 
 

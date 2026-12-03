@@ -27,7 +27,7 @@ import type {ProjectSession} from '../src/host/contracts.ts';
 import type {DiscoveryResponse} from '../src/host/workflowContracts.ts';
 import {loadPar,editPar,parErrors,exportPar} from '../src/state/parState.ts';
 test('actual Core schema and successful/failed inspection fixtures are accepted, malformed identity rejected',async()=>{
- const fixture=async(name:string)=>JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/'+name,import.meta.url),'utf8'));
+ const fixture=async(name:string)=>JSON.parse(await readFile(new URL('../../tests/api/fixtures/configuration/'+name,import.meta.url),'utf8'));
  const schema=validateConfigurationSchema(JSON.parse(await readFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),'utf8')));
  // The real selected Core owns catalog growth; scientific presence rules stay
  // explicit so refreshing response metadata cannot grant an implicit target.
@@ -56,7 +56,7 @@ test('pairing suspicion is advisory; generic filenames never become verified',()
 });
 
 async function selectedSourceFixture(){
- const registry=JSON.parse(await readFile(new URL('../../src/api/examples/local-workflow/registered-cases.json',import.meta.url),'utf8'));
+ const registry=JSON.parse(await readFile(new URL('../../tests/api/fixtures/workflow/registered-cases.json',import.meta.url),'utf8'));
  const source='simulation/Sod/Sod.cpp',sourceSha='c'.repeat(64),binarySha='b'.repeat(64);
  const discovery:DiscoveryResponse={protocolVersion:PROTOCOL_VERSION,projectId:'project',buildId:'build',binarySha256:binarySha,cases:registry.cases,fieldModels:[],amr:null};
  const sod=discovery.cases.find(c=>c.caseId==='Sod')!;sod.inspection.sourceFile='/project/'+source;sod.inspection.compiledSourceSha256=sourceSha;
@@ -100,7 +100,7 @@ test('unbound web model selection retains every registered model without a sourc
 import {InspectionRequests} from '../src/data/inspectionRequests.ts';
 import {PROTOCOL_VERSION} from '../src/host/contracts.ts';
 test('late inspection cannot replace a newer model or a newer request for the same text',async()=>{
- const core=JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/sod-valid.json',import.meta.url),'utf8'));
+ const core=JSON.parse(await readFile(new URL('../../tests/api/fixtures/configuration/sod-valid.json',import.meta.url),'utf8'));
  const scope={projectId:'p',buildId:'b',binarySha256:'sha'};
  const request={projectId:'p',caseId:'Sod' as const,configText:'unsaved',configRevision:core.identity.configRevision};
  core.identity.requestId='00000000-0000-0000-0000-000000000001';
@@ -113,7 +113,7 @@ test('late inspection cannot replace a newer model or a newer request for the sa
 });
 
 test('path checks travel with inspection identity and cannot validate a newer revision',async()=>{
- const core=JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/sod-valid.json',import.meta.url),'utf8'));
+ const core=JSON.parse(await readFile(new URL('../../tests/api/fixtures/configuration/sod-valid.json',import.meta.url),'utf8'));
  const scope={projectId:'p',buildId:'b',binarySha256:'sha'};
  core.identity.requestId='00000000-0000-0000-0000-000000000001';
  const request={projectId:'p',caseId:'Sod' as const,configText:'old',configRevision:core.identity.configRevision};
@@ -127,7 +127,7 @@ test('path checks travel with inspection identity and cannot validate a newer re
 });
 
 test('v3 rejects legacy fallback and false nullable/provenance/condition claims',async()=>{
- const fixture=JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/empty.json',import.meta.url),'utf8'));
+ const fixture=JSON.parse(await readFile(new URL('../../tests/api/fixtures/configuration/empty.json',import.meta.url),'utf8'));
  validateConfigurationInspection(fixture,fixture.identity);
  for(const mutate of [
   (v:typeof fixture)=>v.version='2',

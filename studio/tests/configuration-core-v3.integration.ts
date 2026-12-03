@@ -30,7 +30,7 @@ try{
  assert.equal(jeans.presentation?.subgroup,'AMR');
  assert.equal(jeans.units.unit,'1');assert.equal(jeans.constraints.min,4);
  assert.equal(jeans.constraints.minInclusive,true);
- const text=await readFile(new URL('../../src/api/examples/configuration-v3/sod-valid.par',import.meta.url),'utf8');
+ const text=await readFile(new URL('../../tests/api/fixtures/configuration/sod-valid.par',import.meta.url),'utf8');
  await writeFile(f.root+'/untouched.par','disk original');
  const before=await readdir(f.root);
  for(const [input,status,kind] of [[text,'ok','complete'],['','error','incomplete'],

@@ -642,6 +642,20 @@ inline ParseResult<BoundaryFeature> parse_boundary(std::string_view value) noexc
     return {BoundaryFeature::Unknown, false, "unknown boundary"};
 }
 
+// The public "tabular" registration selects its concrete EOS from the source.
+// Non-tabular and unknown names must not inspect a table.
+template <class TableRankResolver>
+ParseResult<EosId> resolve_eos_policy(std::string_view name, TableRankResolver&& table_rank)
+{
+    auto eos = parse_registered_policy<EosPolicies>(name);
+    if (!eos.ok || eos.value != EosId::Tabular3D) return eos;
+    switch (table_rank()) {
+    case 3: return eos;
+    case 4: return {EosId::Tabular4D, true, {}};
+    default: return {{}, false, "Tabular EOS rank must be 3 or 4"};
+    }
+}
+
 template <class TableRankResolver>
 ParseResult<ExecutionPlanRequest> resolve_execution_plan(
     const SimConfig& config, TableRankResolver&& table_rank,
@@ -663,18 +677,9 @@ ParseResult<ExecutionPlanRequest> resolve_execution_plan(
     result.value.limiter = limiter.value;
     result.value.time_integrator = time.value;
 
-    if (registration_matches<Tabular3DPolicy>(config.physics.eos_type)) {
-        const int rank = table_rank();
-        if (rank != 3 && rank != 4) {
-            result.error = "Tabular EOS rank must be 3 or 4";
-            return result;
-        }
-        result.value.eos = rank == 3 ? EosId::Tabular3D : EosId::Tabular4D;
-    } else {
-        const auto eos = parse_registered_policy<EosPolicies>(config.physics.eos_type);
-        if (!eos.ok) { result.error = eos.error; return result; }
-        result.value.eos = eos.value;
-    }
+    const auto eos = resolve_eos_policy(config.physics.eos_type, table_rank);
+    if (!eos.ok) { result.error = eos.error; return result; }
+    result.value.eos = eos.value;
 
     if (!config.physics.burn.use_burn) {
         result.value.network = NetworkId::None;

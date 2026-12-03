@@ -80,7 +80,7 @@ concept HasConfigOnlyBurnDispatch = requires(const Config& config) {
 
 template <class Config>
 concept HasConfigOnlyDiffusionDispatch = requires(const Config& config) {
-    Numerics::Diffusion::dispatch_diffusion(config, [](auto&&) {});
+    Numerics::Diffusion::resolve_rkl_method(config);
 };
 
 template <class Config>
@@ -118,33 +118,19 @@ const char* burn_route()
     return "unknown";
 }
 
-template <class T>
-const char* diffusion_route()
-{
-    if constexpr (std::is_same_v<T, Numerics::Diffusion::NoDiffusionIntegrator>) return "none";
-    if constexpr (std::is_same_v<T, RKL1TimeIntegrator>) return "rkl1";
-    if constexpr (std::is_same_v<T, RKL2TimeIntegrator>) return "rkl2";
-    return "unknown";
-}
-
 void test_plain_cpp_contracts()
 {
     static_assert(HasHydroLaunchContext<arch::config::RuntimeConfiguration,
-        const ResolvedExecutionPlan&, const ExecutionRequirements&,
-        const BackendResolution&, StartupOrder&, const io::CheckpointProvenance&>);
+        const ExecutionPreflight&, StartupOrder&, const io::CheckpointProvenance&>);
     static_assert(!HasHydroLaunchContext<arch::config::RuntimeConfiguration>);
     static_assert(!HasHydroLaunchContext<arch::config::RuntimeConfiguration,
-        const ResolvedExecutionPlan&, const ExecutionRequirements&,
-        const BackendResolution&, StartupOrder&>);
+        const ExecutionPreflight&, StartupOrder&>);
     static_assert(!HasHydroLaunchContext<arch::config::RuntimeConfiguration,
-        const ResolvedExecutionPlan*, const ExecutionRequirements*,
-        const BackendResolution*, StartupOrder*, const io::CheckpointProvenance*>);
+        const ExecutionPreflight*, StartupOrder*, const io::CheckpointProvenance*>);
     static_assert(!HasHydroLaunchContext<SimConfig,
-        const ResolvedExecutionPlan&, const ExecutionRequirements&,
-        const BackendResolution&, StartupOrder&, const io::CheckpointProvenance&>);
+        const ExecutionPreflight&, StartupOrder&, const io::CheckpointProvenance&>);
     static_assert(!HasLegacyHydroLaunchContext<
-        const ResolvedExecutionPlan&, const ExecutionRequirements&,
-        const BackendResolution&, StartupOrder&, const io::CheckpointProvenance&>);
+        const ExecutionPreflight&, StartupOrder&, const io::CheckpointProvenance&>);
     static_assert(!std::is_default_constructible_v<arch::config::RuntimeConfiguration>);
     static_assert(!std::is_constructible_v<arch::config::RuntimeConfiguration,
         const SimConfig&, const arch::config::PreparedConfiguration&>);
@@ -686,34 +672,28 @@ void test_factory_routes_preserved()
     config.physics.burn.use_burn = false;
     config.physics.diffusion.use_diffusion = false;
     selected = resolve_cpu_factory(0);
-    Numerics::Diffusion::dispatch_diffusion(
-        config, selected.plan.diffusion_integrator, [](auto integrator) {
-            expect(std::string(diffusion_route<decltype(integrator)>()) == "none",
-                   "disabled diffusion type");
-        });
+    using Numerics::Diffusion::resolve_rkl_method;
+    using arch::scheduler::RklMethod;
+    expect(!resolve_rkl_method(false, selected.plan.diffusion_integrator),
+           "disabled diffusion has no stage schedule");
     config.physics.diffusion.use_diffusion = true;
     for (const char* name : {"RKL1", "rkl1", "RKL2", "rkl2"}) {
         config.physics.diffusion.integrator = name;
         selected = resolve_cpu_factory(0);
-        Numerics::Diffusion::dispatch_diffusion(
-            config, selected.plan.diffusion_integrator, [&](auto integrator) {
-                expect(std::string(diffusion_route<decltype(integrator)>())
-                           == (std::string(name).find('1') != std::string::npos ? "rkl1" : "rkl2"),
-                       "diffusion factory concrete type");
-            });
+        const auto expected = std::string(name).back() == '1' ? RklMethod::RKL1 : RklMethod::RKL2;
+        expect(resolve_rkl_method(true, selected.plan.diffusion_integrator) == expected,
+               "diffusion schedule follows the resolved policy");
     }
-    threw = false;
-    try {
-        Numerics::Diffusion::dispatch_diffusion(
-            config, DiffusionIntegratorId::None, [](auto) {});
-    } catch (const std::logic_error&) { threw = true; }
-    expect(threw, "enabled diffusion rejects an inactive typed plan");
+    for (const auto id : {DiffusionIntegratorId::None, static_cast<DiffusionIntegratorId>(255)}) {
+        threw = false;
+        try { (void)resolve_rkl_method(true, id); }
+        catch (const std::logic_error&) { threw = true; }
+        expect(threw, "enabled diffusion rejects an inactive or unknown typed plan");
+    }
     config.physics.diffusion.use_diffusion = false;
     threw = false;
-    try {
-        Numerics::Diffusion::dispatch_diffusion(
-            config, DiffusionIntegratorId::Rkl1, [](auto) {});
-    } catch (const std::logic_error&) { threw = true; }
+    try { (void)resolve_rkl_method(false, DiffusionIntegratorId::Rkl1); }
+    catch (const std::logic_error&) { threw = true; }
     expect(threw, "disabled diffusion rejects an active typed plan");
 
     config.physics.gravity.type = "eXtErNaL";

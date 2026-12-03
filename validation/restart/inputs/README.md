@@ -5,7 +5,7 @@
 - [burn_uninterrupted.par](burn_uninterrupted.par) and
   [burn_resumed.par](burn_resumed.par): the corresponding uniform burn pair.
 
-[Restart validation](../README.md) describes same-backend and cross-backend
+[Restart validation](../../README.md#io-and-restart) describes same-backend and cross-backend
 coverage, native state restoration and subsequent evolution. Its
 [shared runner](../../../tools/validate_cuda_amr_restart.py) connects an actual
 source checkpoint to the resumed run and records the effective parameters.

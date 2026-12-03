@@ -12,15 +12,8 @@ bin/
 # 本地模拟输出
 output/
 
-# Validation summaries, inputs and compact references belong in Git. Generated
-# state and per-step raw transcripts remain local; curated EOS/test inputs and
-# processed reference TSV are unaffected.
-/validation/**/results/**/*.h5
-/validation/**/results/**/*_backend_trace.tsv
-/validation/**/results/**/gravity_solves.tsv
-/validation/**/results/**/*_log.dat
-/validation/**/results/**/*.stdout
-/validation/**/results/**/*.stderr
+# Local validation runs; maintained inputs and references live in their module.
+/validation/**/results/
 __pycache__/
 
 # 系统与编辑器文件

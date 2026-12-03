@@ -44,6 +44,7 @@ REUSABLE_SOURCES = {name: "ARCH" for name in (
     "src/io/plot/PlotIO.cpp", "src/core/files/BuildIdentity.cpp",
     "src/core/config/ConfigurationIdentity.cpp")}
 REUSABLE_SOURCES["src/driver/io/DriverIO.cpp"] = "arch_solver_dispatch"
+REUSABLE_ARCHIVES = {"arch_run_identity"}
 IO_FIXTURES = {"tests/host/io/test_driver_checkpoint_geometry.cpp"}
 CONTROL_TOKENS = {"&&", ";", "|", ">", "<", "||", "&"}
 
@@ -195,6 +196,23 @@ def _query_dependencies(text: str, target: str, rule: str) -> tuple[list[str], l
     return inputs, outputs
 
 
+def selected_archives(build: Path, targets: tuple[str, ...]) -> list[str]:
+    """Resolve explicitly requested fixture libraries from this configured Ninja build."""
+    archives = []
+    for target in targets:
+        if target not in REUSABLE_ARCHIVES:
+            raise RuntimeError("unapproved fixture archive: " + target)
+        query = _metadata_command(["ninja", "-t", "query", target], build).stdout
+        inputs, _ = _query_dependencies(query, target, "phony")
+        if len(inputs) != 1 or not inputs[0].endswith(".a"):
+            raise RuntimeError("expected one configured static archive for " + target)
+        archive = (build / inputs[0]).resolve()
+        if not archive.is_relative_to(build):
+            raise RuntimeError("fixture archive is outside the selected build: " + target)
+        archives.append(str(archive.relative_to(build)))
+    return archives
+
+
 def _require_metadata_inputs(build: Path, inputs: list[str], manifest_mtime_ns: int,
                              force: Path) -> dict[str, list[int]]:
     """Check every real regeneration prerequisite; skip only the proven phony force."""
@@ -245,7 +263,7 @@ def _require_no_target_work(output: str) -> None:
         raise RuntimeError("empty Ninja target freshness evidence")
 
 
-def require_fresh_target(build: Path, compiled_objects: list[str] | None = None) -> dict[str, Any]:
+def require_fresh_target(build: Path, additional_targets: list[str] | None = None) -> dict[str, Any]:
     """Prove freshness without Ninja's forced glob dry-run regeneration artifact.
 
     Scan only the configured GLOB metadata, verify every real RERUN_CMAKE input,
@@ -290,7 +308,7 @@ def require_fresh_target(build: Path, compiled_objects: list[str] | None = None)
         copied_identity = _stable_file_identity(copied)
         if copied_identity["sha256"] != manifest_identity["sha256"]:
             raise RuntimeError("temporary metadata manifest differs from production")
-        dry_argv = ["ninja", "-f", str(copied), "-n", TARGET, *(compiled_objects or [])]
+        dry_argv = ["ninja", "-f", str(copied), "-n", TARGET, *(additional_targets or [])]
         result = _metadata_command(dry_argv, build)
         _require_no_target_work(result.stdout)
         if _stable_file_identity(copied) != copied_identity:
@@ -437,7 +455,8 @@ def _execute_logged(label: str, tokens: list[str], build: Path, output: Path) ->
 def build_cpu_fixture(*, build: Path, output: Path, source: Path,
                       executable_name: str, owner_sources: list[str],
                       observed_headers: list[str], reuse_compiled_sources: dict[str, str] | None = None,
-                      compile_recipe: str = "stage_contract", io_fixture_identity: bool = False
+                      compile_recipe: str = "stage_contract", io_fixture_identity: bool = False,
+                      archive_targets: tuple[str, ...] = ()
                       ) -> tuple[Path, dict[str, Any], dict[str, Any]]:
     """Compile only the fixture and reuse a frozen real CTest library owner.
 
@@ -458,7 +477,8 @@ def build_cpu_fixture(*, build: Path, output: Path, source: Path,
         raise RuntimeError("compile recipe belongs to another build directory")
     providers = selected_providers(entries, root, build, reuse_compiled_sources or {}, production)
     retained = selected_link_owners(entries, root, build, originals[0])
-    freshness = require_fresh_target(build, [p["ninjaTarget"] for p in providers + retained])
+    fixture_archives = selected_archives(build, archive_targets)
+    freshness = require_fresh_target(build, [p["ninjaTarget"] for p in providers + retained] + fixture_archives)
     commands = subprocess.check_output(["ninja", "-t", "commands", TARGET],
                                        cwd=build, text=True, timeout=30)
     obj, exe = output / "0.o", output / executable_name
@@ -468,6 +488,7 @@ def build_cpu_fixture(*, build: Path, output: Path, source: Path,
     compile_tokens += identity_defines
     link_tokens = fixture_link_recipe(commands, [entry["output"] for entry in originals], obj, exe,
                                       [p["object"] for p in providers])
+    link_tokens.extend(archive for archive in fixture_archives if archive not in link_tokens)
     libraries = []
     for token in link_tokens:
         if re.search(r"\.(?:a|so(?:\.\d+)*)$", token):

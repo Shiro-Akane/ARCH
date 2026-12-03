@@ -114,10 +114,7 @@ void run_jeans_runtime_lease()
     arch::driver::DriverRuntime runtime(control,boundary,config,species,counters);
     runtime.initialize_topology();
     runtime.ensure_fluid_ghosts();
-    const auto topology=runtime.prepare_backend_bindings();
-    std::vector<arch::cuda::CudaBlockBinding> bindings;
-    for(const auto& b:topology)
-        bindings.push_back({b.block,b.handle,b.storage,b.physical_boundary,b.hydro_boundary});
+    const auto bindings = runtime.prepare_backend_bindings();
     runtime.install_backend(arch::cuda::make_cuda_backend(bindings,0,
         launch_config(config),species,eos));
     runtime.upload_initial_state();
@@ -224,12 +221,27 @@ void run_jeans_runtime_transactions(int dimension,bool capacity_failure=false,bo
     SimulationController counters(config,start);
     arch::driver::DriverRuntime runtime(control,boundary,config,species,counters);
     runtime.initialize_topology();runtime.ensure_fluid_ghosts();
-    const auto topology=runtime.prepare_backend_bindings();
-    std::vector<arch::cuda::CudaBlockBinding> bindings;
-    for(const auto& b:topology)
-        bindings.push_back({b.block,b.handle,b.storage,b.physical_boundary,b.hydro_boundary});
+    const auto bindings = runtime.prepare_backend_bindings();
+    // This annulus reflects only at its two radial ends. Interior radial
+    // faces and every periodic axial face must retain an explicit open view.
+    const auto require_native_faces = [&](const amr::Block& block,
+                                          const arch::boundary::HydroBoundaryView& view) {
+        const auto radial_blocks = static_cast<std::uint64_t>(config.grid.nblockx1) << block.level;
+        const std::array<bool, 6> expected{
+            block.logical_x1 == 0, block.logical_x1 + 1 == radial_blocks, false, false, false, false};
+        require(view.reflecting == expected, "native leaf assigned a wall to the wrong face");
+    };
     if(native) {
-        auto missing=bindings;missing.front().hydro_boundary.reset();
+        for (const auto& binding : bindings) {
+            require(binding.hydro_boundary.has_value(), "native root lacks prepared face metadata");
+            require_native_faces(*binding.block, *binding.hydro_boundary);
+        }
+        auto missing = bindings;
+        const auto interior = std::find_if(missing.begin(), missing.end(), [](const auto& binding) {
+            return binding.hydro_boundary->empty();
+        });
+        require(interior != missing.end(), "native fixture lacks an explicitly open root");
+        interior->hydro_boundary.reset();
         bool refused=false;
         try {(void)arch::cuda::make_cuda_backend(missing,0,launch_config(config),species,eos);}
         catch(const std::invalid_argument& error) {
@@ -276,6 +288,13 @@ void run_jeans_runtime_transactions(int dimension,bool capacity_failure=false,bo
     const auto refined_count=std::size_t(4)<<dimension;
     require(runtime.handles().size()==refined_count && runtime.handles()!=original_handles,
         "real JENS repair did not publish complete refinement");
+    if (native) {
+        for (const int id : control.tree->GetActiveBlocks()) {
+            const auto& child = control.pool->GetBlock(id);
+            require(child.level == 1, "native wall fixture did not publish new children");
+            require_native_faces(child, boundary.hydro_physical_faces(*control.tree, child));
+        }
+    }
     poison();
     const auto refined_handles=runtime.handles();
     std::vector<Access> refined_accesses;
@@ -337,7 +356,7 @@ void run(int species_count)
     arch::backend::StorageGenerationIssuer issuer(10);
     std::uint64_t next_uid = 100, next_transaction = 1;
     std::vector<Access> active;
-    std::vector<arch::cuda::CudaBlockBinding> initial;
+    std::vector<arch::backend::BackendTopologyBinding> initial;
     for (const int id : control.tree->GetActiveBlocks()) {
         auto& block = control.pool->GetBlock(id);
         amr::test::seed_regrid_parent(block);
@@ -570,6 +589,12 @@ void run(int species_count)
             for (const int id : old_ids) control.pool->GetBlock(id).fluid_state = old_states.at(id);
             return;
         }
+        for (const auto access : active)
+            require(backend->contains(access) && !backend->contains(*transaction, access),
+                    "old source became part of the migrated candidate namespace");
+        for (const auto access : next)
+            require(!backend->contains(access) && backend->contains(*transaction, access),
+                    "migrated child was absent from its private namespace or was published early");
         backend->complete_staged_current_ghosts(*transaction,
             control.ghost_exchange.BuildSameLevelPlans(control.pool, control.tree, 1, next_handles),
             control.ghost_exchange.BuildCoarseFinePlan(control.pool, control.tree, 1, next_handles));

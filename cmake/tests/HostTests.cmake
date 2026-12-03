@@ -19,6 +19,7 @@ find_package(Python3 COMPONENTS Interpreter REQUIRED)
 add_executable(arch_platform_files tests/host/core/test_platform_files.cpp
     src/core/files/FileFingerprint.cpp)
 arch_configure_host_test(arch_platform_files)
+target_link_libraries(arch_platform_files PRIVATE arch_run_identity)
 add_test(NAME platform_files COMMAND arch_platform_files)
 add_test(NAME running_image_identity
     COMMAND ${Python3_EXECUTABLE} -B
@@ -69,8 +70,9 @@ set_tests_properties(configuration_v3_contract PROPERTIES TIMEOUT 180)
 add_executable(arch_preview_parameter_reads tests/api/configuration/test_parameter_reads.cpp
     src/api/configuration/ParameterMetadata.cpp src/core/config/CompositionInput.cpp)
 arch_configure_host_test(arch_preview_parameter_reads)
+target_link_libraries(arch_preview_parameter_reads PRIVATE arch_klu)
 add_test(NAME preview_parameter_reads COMMAND arch_preview_parameter_reads
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/api/examples/configuration-v3/sod-valid.par)
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration/sod-valid.par)
 add_test(NAME preview_parameter_metadata
     COMMAND ${Python3_EXECUTABLE} -B
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/configuration/test_parameter_metadata.py
@@ -100,16 +102,16 @@ set_tests_properties(tooling_contracts PROPERTIES
 add_executable(arch_config_input_records tests/host/io/test_config_input_records.cpp)
 target_link_libraries(arch_config_input_records PRIVATE arch_build_contract)
 add_test(NAME config_input_records COMMAND arch_config_input_records
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/api/examples/configuration-v3-candidate")
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration")
 
 add_executable(arch_input_resolution tests/host/core/test_input_resolution.cpp)
 target_link_libraries(arch_input_resolution PRIVATE arch_build_contract)
 add_test(NAME input_resolution COMMAND arch_input_resolution
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/api/examples/configuration-v3-candidate")
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration")
 
 add_executable(arch_case_configuration tests/host/core/test_case_configuration.cpp
     src/core/config/CompositionInput.cpp)
-target_link_libraries(arch_case_configuration PRIVATE arch_build_contract)
+target_link_libraries(arch_case_configuration PRIVATE arch_klu)
 add_test(NAME case_configuration COMMAND arch_case_configuration)
 
 add_executable(arch_configuration_input tests/host/core/test_configuration_input.cpp
@@ -118,9 +120,9 @@ target_include_directories(arch_configuration_input PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/simulation" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_compile_definitions(arch_configuration_input PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(arch_configuration_input PRIVATE arch_build_contract)
+target_link_libraries(arch_configuration_input PRIVATE arch_klu)
 add_test(NAME configuration_input COMMAND arch_configuration_input
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/api/examples/configuration-v3-candidate")
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration")
 
 # Numerical leaves and independent reference authorities.
 foreach(contract IN ITEMS core/physical_constants core/jeans_diagnostics amr/refinement_indicator_math grid/curvilinear_metrics)
@@ -132,16 +134,11 @@ foreach(contract IN ITEMS core/physical_constants core/jeans_diagnostics amr/ref
     add_test(NAME ${contract} COMMAND arch_${contract})
 endforeach()
 add_executable(arch_compensated_sum tests/host/numerics/test_compensated_sum.cpp)
-add_executable(arch_math_classification tests/host/numerics/test_math_classification.cpp)
-arch_configure_host_test(arch_math_classification)
-target_include_directories(arch_math_classification PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(arch_math_classification PRIVATE arch_build_contract)
-add_test(NAME math_classification COMMAND arch_math_classification)
-add_executable(arch_fixed_array_fill tests/host/core/test_fixed_array_fill.cpp)
-arch_configure_host_test(arch_fixed_array_fill)
-target_include_directories(arch_fixed_array_fill PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(arch_fixed_array_fill PRIVATE arch_build_contract)
-add_test(NAME fixed_array_fill COMMAND arch_fixed_array_fill)
+add_executable(arch_floating_point_bits tests/host/numerics/test_floating_point_bits.cpp)
+arch_configure_host_test(arch_floating_point_bits)
+target_link_libraries(arch_floating_point_bits PRIVATE arch_build_contract)
+add_test(NAME math_classification COMMAND arch_floating_point_bits classification)
+add_test(NAME fixed_array_fill COMMAND arch_floating_point_bits fill)
 target_sources(arch_curvilinear_metrics PRIVATE src/physics/boundary/PhysicalBoundaryHandler.cpp)
 # The real hydro policy instantiates SelfGravity stage/source calls. Reuse its
 # existing production owner rather than test-local definitions or stubs.
@@ -164,6 +161,7 @@ add_executable(arch_burn_mainline_reference
     tests/host/burn/test_burn_mainline_reference.cpp src/core/files/FileFingerprint.cpp)
 target_include_directories(arch_burn_mainline_reference PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_compile_features(arch_burn_mainline_reference PRIVATE cxx_std_20)
+target_link_libraries(arch_burn_mainline_reference PRIVATE arch_klu)
 target_compile_definitions(arch_burn_mainline_reference PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 # This independent stiff reference evaluates full networks many times. Keep
@@ -267,8 +265,7 @@ target_link_libraries(arch_boundary_plan PRIVATE arch_diffusion_math)
 add_executable(arch_resolved_execution_plan
     tests/host/driver/test_resolved_execution_plan.cpp)
 arch_configure_host_test(arch_resolved_execution_plan "${ARCH_CUSTOM_REGISTRY_DIR}")
-target_link_libraries(arch_resolved_execution_plan PRIVATE
-    arch_build_contract)
+target_link_libraries(arch_resolved_execution_plan PRIVATE arch_klu)
 add_test(NAME resolved_execution_plan COMMAND arch_resolved_execution_plan)
 
 add_executable(arch_runtime_probe_capabilities
@@ -324,7 +321,7 @@ function(arch_register_io_regression_tests)
         "${CMAKE_CURRENT_SOURCE_DIR}/simulation"
         "${highfive_SOURCE_DIR}/include" ${HDF5_INCLUDE_DIRS})
     target_link_libraries(arch_preview_cellular_reference PRIVATE
-        ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_klu ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
     add_test(NAME preview_cellular_2d
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/preview/test_cellular_preview.py
             $<TARGET_FILE:ARCH> ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:arch_preview_cellular_reference>)
@@ -345,7 +342,7 @@ function(arch_register_io_regression_tests)
             APPEND PROPERTY COMPILE_OPTIONS -fno-lto)
     endif()
     target_link_libraries(arch_plotfile_publication PRIVATE
-        ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_run_identity ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_compile_definitions(arch_plotfile_publication PRIVATE ARCH_PLOT_FAILURE_TEST=1)
         target_link_options(arch_plotfile_publication PRIVATE
@@ -366,7 +363,7 @@ function(arch_register_io_regression_tests)
         "${highfive_SOURCE_DIR}/include"
         ${HDF5_INCLUDE_DIRS})
     target_link_libraries(arch_checkpoint_compatibility PRIVATE
-        ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_run_identity ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
     add_test(NAME checkpoint_compatibility
         COMMAND arch_checkpoint_compatibility
                 "${CMAKE_CURRENT_BINARY_DIR}/checkpoint-compatibility-data")
@@ -433,7 +430,7 @@ function(arch_register_io_regression_tests)
     if(ARCH_KLU_TARGET)
         add_executable(sparse_klu_regression tests/host/numerics/SparseKLURegression.cpp)
         arch_configure_host_test(sparse_klu_regression)
-        target_link_libraries(sparse_klu_regression PRIVATE arch_build_contract)
+        target_link_libraries(sparse_klu_regression PRIVATE arch_klu)
         add_test(NAME sparse_klu_161_equations COMMAND sparse_klu_regression)
     endif()
 endfunction()
@@ -443,8 +440,9 @@ add_executable(arch_initialization_probe tests/api/inspection/test_initializatio
     src/api/configuration/ParameterMetadata.cpp src/api/inspection/CaseUnitEvidence.cpp
     src/core/config/CompositionInput.cpp)
 arch_configure_host_test(arch_initialization_probe)
+target_link_libraries(arch_initialization_probe PRIVATE arch_klu)
 add_test(NAME initialization_probe COMMAND arch_initialization_probe
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/api/examples/configuration-v3/sod-valid.par)
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration/sod-valid.par)
 add_test(NAME case_inspection_contract
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/inspection/test_case_inspection.py
         $<TARGET_FILE:ARCH> ${CMAKE_CURRENT_SOURCE_DIR})

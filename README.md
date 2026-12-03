@@ -25,112 +25,20 @@ ARCH uses **CGS units**: length in cm, time in s, density in g/cm³, pressure an
 
 ## Build
 
-Install the [platform tools](docs/guides/Build.md#tools-and-dependencies), then run these commands from the repository root. Preparation reuses or builds matching HDF5; configuration supplies HighFive and KLU through the shared CMake dependency setup.
-
-| Requirement | Linux / WSL2 | Native Windows 11 x64 |
-| --- | --- | --- |
-| CPU | C++20 GCC, CMake 3.22+, Ninja and Git | GCC/UCRT64 and UCRT64 CMake/Ninja on the PowerShell PATH, native Git |
-| CUDA | CMake 3.25.2+, CUDA Toolkit 12.0+, compatible host compiler and GPU driver | NVCC, MSVC 14.44 x64 Developer terminal, Kitware Windows CMake, Windows SDK and compatible GPU driver |
-| Optional Studio | Native x64 Node 24+, npm and graphical session/WSLg | Native x64 Node 24+, npm and GNU objdump |
-
-### Get the source
-
 ```bash
 git clone --branch main --single-branch https://github.com/Shiro-Akane/ARCH.git
 cd ARCH
 ```
 
-An existing checkout can use `git pull --ff-only` after local changes are saved.
-
-### Option A: CPU
-
-Linux / WSL2:
-
-**Prepare dependencies**
+From the repository root, build the Linux or WSL2 CPU executable with the following commands. The [build guide](docs/guides/Build.md#tools-and-dependencies) covers prerequisites, the native Windows compiler environments and CUDA setup.
 
 ```bash
 cmake -DARCH_PROFILE=linux-core -P cmake/dependencies/Prepare.cmake
-```
-
-**Configure**
-
-```bash
 cmake --preset linux-core
-```
-
-**Build**
-
-```bash
 cmake --build --preset linux-core
 ```
 
-Windows PowerShell, with the [UCRT64 tool directory on PATH](docs/guides/Build.md#windows-cpu-installation):
-
-**Prepare dependencies**
-
-```powershell
-cmake -DARCH_PROFILE=windows-core -P cmake/dependencies/Prepare.cmake
-```
-
-**Configure**
-
-```powershell
-cmake --preset windows-core
-```
-
-**Build**
-
-```powershell
-cmake --build --preset windows-core
-```
-
-Repeat only the build command after ordinary source edits. Executables are `build/linux-core/bin/ARCH` and `build/windows-core/bin/ARCH.exe`; the first run is shown below.
-
-### Option B: CPU and CUDA
-
-Linux / WSL2, on the GPU machine:
-
-**Prepare dependencies**
-
-```bash
-cmake -DARCH_PROFILE=linux-core-with-cuda -P cmake/dependencies/Prepare.cmake
-```
-
-**Configure**
-
-```bash
-cmake --preset linux-core-with-cuda
-```
-
-**Build**
-
-```bash
-cmake --build --preset linux-core-with-cuda
-```
-
-Windows, in the [MSVC 14.44 x64 Developer Command Prompt](docs/guides/Build.md#windows-cuda-installation):
-
-**Prepare dependencies**
-
-```bat
-cmake -DARCH_PROFILE=windows-core-with-cuda -P cmake/dependencies/Prepare.cmake
-```
-
-**Configure**
-
-```bat
-cmake --preset windows-core-with-cuda
-```
-
-**Build**
-
-```bat
-cmake --build --preset windows-core-with-cuda
-```
-
-These builds provide **CPU and CUDA in the same executable**, under `build/<profile>/bin/`. Set `compute_backend = cpu`, `cuda` or `auto` in the parameter file to select execution at runtime. cuDSS is optional for sparse CUDA burning; ordinary GPU calculations and compact DenseLU burning work without it. The [build guide](docs/guides/Build.md) covers custom tool paths, dependencies and build memory.
-
-The first Sod case needs no EOS table. Helmholtz cases need table data: use `git lfs pull` in a checkout, or follow the [source-archive instructions](docs/guides/Build.md#source-archives-and-eos-tables).
+For Windows CPU, use `windows-core` in all three commands with the UCRT64 tools on your path. For a CPU and CUDA executable, use `linux-core-with-cuda` or `windows-core-with-cuda`. The [profile table](docs/guides/Build.md#choose-a-profile) also lists desktop builds. The first Sod run uses an ideal gas. For Helmholtz cases, prepare the [EOS table data](docs/guides/Build.md#source-archives-and-eos-tables).
 
 ## First run
 
@@ -169,51 +77,7 @@ Studio brings parameter editing, Configure/Build, initial-field and initial-AMR 
 
 *Inspect an evolved density field, display the adaptive mesh and query stored cell values. The [illustrated Studio guide](docs/guides/Studio.md) walks through configuration, preview and output inspection.*
 
-Add Studio to the Core build you already configured. Install its [desktop prerequisites](docs/guides/Build.md#studio-desktop), then enable the option, build and launch:
-
-Linux / WSL2:
-
-**Enable Studio in this Core tree**
-
-```bash
-cmake -S . -B build/linux-core -DARCH_BUILD_STUDIO=ON
-```
-
-**Build the desktop**
-
-```bash
-cmake --build build/linux-core --target arch-studio --parallel 1
-```
-
-**Open the empty start page**
-
-```bash
-build/linux-core/bin/arch-studio
-```
-
-Windows PowerShell, in the same compiler environment used for Core:
-
-**Enable Studio in this Core tree**
-
-```powershell
-cmake -S . -B build/windows-core -DARCH_BUILD_STUDIO=ON
-```
-
-**Build the desktop**
-
-```powershell
-cmake --build build/windows-core --target arch-studio --parallel 1
-```
-
-**Open the empty start page**
-
-```powershell
-& .\build\windows-core\bin\arch-studio.cmd
-```
-
-For an existing CUDA build, use `linux-core-with-cuda` or `windows-core-with-cuda` in these paths. Studio reuses that executable and its CPU/CUDA capabilities. The Windows launcher supplies its tool configuration automatically.
-
-The empty start page lets you choose the project, build, executable, model and `.par`. To open a model directly, use the [one-command Sedov example](docs/guides/Studio.md#launch-with-a-model-and-parameter-file). `--config` loads a parameter file into **Config**; **Configure** runs CMake, and **Build** compiles the program. The [build guide](docs/guides/Build.md#build-and-launch-the-desktop) also covers adding Studio to a manually configured build.
+To enable Studio in an existing Core build, follow [Build and launch the desktop](docs/guides/Build.md#build-and-launch-the-desktop). You can also [open the Sedov model and its parameter file directly](docs/guides/Studio.md#launch-with-a-model-and-parameter-file). Studio uses the selected executable and its CPU or CUDA capabilities.
 
 ## Extended models
 

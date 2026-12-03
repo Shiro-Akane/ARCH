@@ -393,7 +393,7 @@ void run_store_lifecycle(int device_count)
     const amr::AmrPlanScope incomplete_scope{1, {1}, {2}};
     const amr::BlockHandle incomplete_handle{{1002}, {2}};
     const auto incomplete_storage = storage_issuer.issue();
-    const std::array incomplete_bindings{arch::cuda::CudaBlockBinding{
+    const std::array incomplete_bindings{arch::backend::BackendTopologyBinding{
         &incomplete_block, incomplete_handle, incomplete_storage,
         &boundary}};
     select_device_probe(device_count);
@@ -428,7 +428,7 @@ void run_store_lifecycle(int device_count)
     const amr::BlockHandle abandoned_handle{{1003}, {2}};
     const auto abandoned_storage = storage_issuer.issue();
     {
-        const std::array abandoned_bindings{arch::cuda::CudaBlockBinding{
+        const std::array abandoned_bindings{arch::backend::BackendTopologyBinding{
             &abandoned_block, abandoned_handle, abandoned_storage,
             &boundary}};
         select_device_probe(device_count);
@@ -452,7 +452,7 @@ void run_store_lifecycle(int device_count)
     const amr::AmrPlanScope publish_scope{3, {1}, {2}};
     const amr::BlockHandle published_handle{{1004}, {2}};
     const auto published_storage = storage_issuer.issue();
-    const std::array publish_bindings{arch::cuda::CudaBlockBinding{
+    const std::array publish_bindings{arch::backend::BackendTopologyBinding{
         &published_block, published_handle, published_storage, &boundary}};
     select_device_probe(device_count);
     auto published = backend->begin_store_transaction(
@@ -542,7 +542,7 @@ void run_store_lifecycle(int device_count)
     const amr::AmrPlanScope failed_scope{4, {2}, {3}};
     const amr::BlockHandle failed_handle{{1005}, {3}};
     const auto failed_storage = storage_issuer.issue();
-    const std::array failed_bindings{arch::cuda::CudaBlockBinding{
+    const std::array failed_bindings{arch::backend::BackendTopologyBinding{
         &failed_block, failed_handle, failed_storage,
         &mismatched_boundary}};
     select_device_probe(device_count);
@@ -562,7 +562,7 @@ void run_store_lifecycle(int device_count)
     const amr::AmrPlanScope recovered_scope{5, {2}, {3}};
     const amr::BlockHandle recovered_handle{{1006}, {3}};
     const auto recovered_storage = storage_issuer.issue();
-    const std::array recovered_bindings{arch::cuda::CudaBlockBinding{
+    const std::array recovered_bindings{arch::backend::BackendTopologyBinding{
         &recovered_block, recovered_handle, recovered_storage, &boundary}};
     select_device_probe(device_count);
     auto recovered = backend->begin_store_transaction(
@@ -581,7 +581,7 @@ void run_store_lifecycle(int device_count)
             old_block, old_handle,
             arch::backend::StorageGeneration{2001}, kBackendDevice,
             make_launch_config(), species, boundary, eos);
-        const std::array lifetime_bindings{arch::cuda::CudaBlockBinding{
+        const std::array lifetime_bindings{arch::backend::BackendTopologyBinding{
             &incomplete_block, incomplete_handle,
             arch::backend::StorageGeneration{2002}, &boundary}};
         auto lifetime_transaction =
@@ -637,8 +637,8 @@ void run_resident_controls_and_rotations(int device_count)
                 ++slot;
             }
         }
-        const std::array bindings{cuda::CudaBlockBinding{&blocks[0],handles[0],storage[0],&boundary},
-            cuda::CudaBlockBinding{&blocks[1],handles[1],storage[1],&boundary}};
+        const std::array bindings{arch::backend::BackendTopologyBinding{&blocks[0],handles[0],storage[0],&boundary},
+            arch::backend::BackendTopologyBinding{&blocks[1],handles[1],storage[1],&boundary}};
         auto backend=cuda::make_cuda_backend(bindings,kBackendDevice,launch,species,eos);
         const auto upload=[&](int b,StateSlot slot,FluidState& field) {
             auto access=accesses[b];access.slot=slot;
@@ -762,7 +762,7 @@ void run_resident_diffusion_activity()
         }}
         const std::array handles{amr::BlockHandle{{3201},{32}},amr::BlockHandle{{3202},{32}}};
         const std::array storage{backend::StorageGeneration{3201},backend::StorageGeneration{3202}};
-        const std::array bindings{cuda::CudaBlockBinding{&blocks[0],handles[0],storage[0],&boundary},cuda::CudaBlockBinding{&blocks[1],handles[1],storage[1],&boundary}};
+        const std::array bindings{arch::backend::BackendTopologyBinding{&blocks[0],handles[0],storage[0],&boundary},arch::backend::BackendTopologyBinding{&blocks[1],handles[1],storage[1],&boundary}};
         auto backend=cuda::make_cuda_backend(bindings,kBackendDevice,make_launch_config(),species,eos);
         const std::array accesses{current(handles[0],storage[0]),current(handles[1],storage[1])};
         const auto upload=[&](int b,StateSlot slot,FluidState& field){auto access=accesses[b];access.slot=slot;

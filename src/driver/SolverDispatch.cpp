@@ -38,21 +38,15 @@
 // Integrator-specific translation units expose these narrow dispatch entries.
 void Dispatch_Euler(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
                     const RunState&,
-                    const arch::dispatch::ResolvedExecutionPlan&,
-                    const arch::dispatch::ExecutionRequirements&,
-                    const arch::dispatch::BackendResolution&,
+                    const arch::dispatch::ExecutionPreflight&,
                     arch::dispatch::StartupOrder&);
 void Dispatch_RK2(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
                   const RunState&,
-                  const arch::dispatch::ResolvedExecutionPlan&,
-                  const arch::dispatch::ExecutionRequirements&,
-                  const arch::dispatch::BackendResolution&,
+                  const arch::dispatch::ExecutionPreflight&,
                   arch::dispatch::StartupOrder&);
 void Dispatch_RK3(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
                   const RunState&,
-                  const arch::dispatch::ResolvedExecutionPlan&,
-                  const arch::dispatch::ExecutionRequirements&,
-                  const arch::dispatch::BackendResolution&,
+                  const arch::dispatch::ExecutionPreflight&,
                   arch::dispatch::StartupOrder&);
 
 namespace
@@ -194,14 +188,8 @@ void DispatchSolver(ProblemGenerator &problem,
     // Own the effective configuration for the complete driver lifetime. Auto
     // selection must reach CPU and device views, initialisation and restart IO.
     SimConfig effective = requested_config;
-    auto resolved_boundaries = arch::boundary::ResolveCaseBoundaries(
-        problem.RegisteredName(), problem.SourceFile(), effective);
-    // Setup can feed callback-visible values. Include its compiled identity as
-    // well as sibling callback digests; output paths remain portable metadata.
-    if (resolved_boundaries.physical || resolved_boundaries.gravity)
-        resolved_boundaries.identity += ";case-sha=" + problem.SourceSha256();
     arch::boundary::ScopedUserBoundarySelection boundary_selection(
-        std::move(resolved_boundaries), effective, specs);
+        arch::dispatch::ResolveEvolutionBoundaries(problem, effective), effective, specs);
     std::cout << "[Dispatch] Initializing System..." << std::endl;
 
     using namespace arch::dispatch;
@@ -288,18 +276,15 @@ void DispatchSolver(ProblemGenerator &problem,
 
     if (plan.time_integrator == arch::dispatch::TimeIntegratorId::Rk2)
     {
-        Dispatch_RK2(amr_ctrl, runtime, run_state, plan, requirements,
-                     backend, startup_order);
+        Dispatch_RK2(amr_ctrl, runtime, run_state, preflight, startup_order);
     }
     else if (plan.time_integrator == arch::dispatch::TimeIntegratorId::Rk3)
     {
-        Dispatch_RK3(amr_ctrl, runtime, run_state, plan, requirements,
-                     backend, startup_order);
+        Dispatch_RK3(amr_ctrl, runtime, run_state, preflight, startup_order);
     }
     else if (plan.time_integrator == arch::dispatch::TimeIntegratorId::Euler)
     {
-        Dispatch_Euler(amr_ctrl, runtime, run_state, plan, requirements,
-                       backend, startup_order);
+        Dispatch_Euler(amr_ctrl, runtime, run_state, preflight, startup_order);
     }
     else
     {

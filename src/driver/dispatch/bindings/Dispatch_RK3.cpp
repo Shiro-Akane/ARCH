@@ -28,11 +28,11 @@
 void Dispatch_RK3(
     amr::AMRControl &amr_ctrl, const arch::config::RuntimeConfiguration &runtime,
     const RunState &run_state,
-    const arch::dispatch::ResolvedExecutionPlan& plan,
-    const arch::dispatch::ExecutionRequirements& requirements,
-    const arch::dispatch::BackendResolution& backend,
+    const arch::dispatch::ExecutionPreflight& preflight,
     arch::dispatch::StartupOrder& startup_order)
 {
+    const auto& plan = preflight.plan;
+    const auto& requirements = preflight.requirements;
     const auto& config = runtime.config();
     const auto& specs = runtime.species();
     EOSDispatcher::dispatch_eos(
@@ -48,7 +48,7 @@ void Dispatch_RK3(
             requirements.use_nse, loaded_table_sha256);
         using EosType = std::remove_cvref_t<decltype(eos)>;
         auto burn_handle = BurnDispatcher::make_host_handle<EosType>(
-            config, plan, backend);
+            config, plan, preflight.backend);
 
         auto grav_handle = Physical::Gravity::make_gravity(
             config, requirements.gravity);
@@ -59,7 +59,6 @@ void Dispatch_RK3(
 
         DispatchImpl::launch_resolved_run<SolverRK3>(
             amr_ctrl, eos, grav_handle.get(), burn_handle, runtime,
-            run_state, checkpoint_provenance, plan, requirements, backend,
-            startup_order);
+            run_state, checkpoint_provenance, preflight, startup_order);
     });
 }

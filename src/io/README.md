@@ -10,4 +10,4 @@ diagnostics and [IO.h](IO.h) declares plot/checkpoint operations.
 CPU and CUDA use the same schemas and writers. The driver makes required
 device fields host-visible at IO boundaries. Keep numerical state updates out
 of serialization, and accompany format changes with
-[restart validation](../../validation/restart/README.md).
+[restart validation](../../validation/README.md#io-and-restart).

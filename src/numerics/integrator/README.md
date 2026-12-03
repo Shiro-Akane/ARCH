@@ -31,5 +31,5 @@ select gravity models. Disabling gravity leaves geometry, EOS/boundary checks
 and AMR conservation active; an unknown active source is still rejected.
 
 See the [Reference](../../../docs/Reference.md),
-[hydro validation](../../../validation/hydro/README.md) and
-[AMR validation](../../../validation/amr/README.md).
+[hydro validation](../../../validation/README.md#hydrodynamics) and
+[AMR validation](../../../validation/README.md#adaptive-mesh-refinement).

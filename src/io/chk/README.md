@@ -14,7 +14,7 @@ and callback source digests, and scientific custom inputs. Absolute source paths
 and backend selection are excluded. Older formats or changed/missing identities
 are rejected explicitly; boundary budgets restart at process launch.
 
-Actual serialization is delegated entirely to the adjacent [HDF5 writer](../hdf5/README.md). Note that native composition, conserved species, controller states, and output phases are strict restart contracts, not opportunities for backend-specific state reconstruction. Refer to [restart validation](../../../validation/restart/README.md) for the exact recovery and forward-continuation checks, bearing in mind that these possess distinct acceptance criteria.
+Actual serialization is delegated entirely to the adjacent [HDF5 writer](../hdf5/README.md). Note that native composition, conserved species, controller states, and output phases are strict restart contracts, not opportunities for backend-specific state reconstruction. Refer to [restart validation](../../../validation/README.md#io-and-restart) for the exact recovery and forward-continuation checks, bearing in mind that these possess distinct acceptance criteria.
 
 Native cylindrical 2D checkpoints store PWC momenta `(rho*u_r,rho*u_z,rho*u_phi)`
 and require `geometry_semantics_revision=1`, `geometry_chart=cylindrical-rz-pwc`.

@@ -15,19 +15,17 @@ Our first example is a shock tube: two different gas states initially meet at a 
 
 ## 1. Run a small shock tube
 
-First, complete [Option A: CPU in the README](../../README.md#option-a-cpu). This will compile the `build-cpu/bin/ARCH` executable without the test suite. If you need more details on dependencies or optional CUDA builds, consult the [Build Guide](Build.md).
-The examples below use that CPU executable and run from the repository root.
-Then run the small one-dimensional Sod input:
+Build the executable using the [CPU quick start](../../README.md#build), then run the one-dimensional Sod input from the repository root.
 
 ```bash
 export OMP_NUM_THREADS=4
-./build-cpu/bin/ARCH Sod simulation/Sod/Sod_beginner.par
+./build/linux-core/bin/ARCH Sod simulation/Sod/Sod_beginner.par
 ```
 
 The command-line contract is always:
 
 ```text
-./build-cpu/bin/ARCH <registered-problem-name> <parameter-file>
+./build/linux-core/bin/ARCH <registered-problem-name> <parameter-file>
 ```
 
 `REGISTER_PROBLEM_CLASS` in `Sod.cpp` registers the runtime name `Sod`. The

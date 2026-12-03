@@ -368,9 +368,9 @@ struct CudaBackend::Impl {
     std::list<RetiredCudaResources> retired_resources;
 
     static std::vector<DeviceStoreEntry> make_initial_entries(
-        std::span<const CudaBlockBinding> bindings);
+        std::span<const backend::BackendTopologyBinding> bindings);
 
-    Impl(std::span<const CudaBlockBinding> bindings, int device,
+    Impl(std::span<const backend::BackendTopologyBinding> bindings, int device,
          const CudaLaunchConfig& launch_config,
          const SpeciesManager& species);
     ~Impl() noexcept;

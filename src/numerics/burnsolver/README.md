@@ -34,5 +34,5 @@ existing retry or line search can recover. Required initial and accepted-state
 queries keep strict failure propagation.
 
 See the [Reference](../../../docs/Reference.md),
-[burn validation](../../../validation/burn/README.md) and
-[network validation](../../../validation/network/README.md).
+[burn validation](../../../validation/README.md#burning-and-networks) and
+[network validation](../../../validation/README.md#burning-and-networks).

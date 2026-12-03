@@ -26,12 +26,6 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 message(STATUS "[OPT] Build Type: ${CMAKE_BUILD_TYPE}")
 
-# Optimization must preserve the shared physics library's ordered reductions,
-# finite-value checks, and CPU/device operation boundaries in every build type.
-if(NOT MSVC)
-    set(CMAKE_CXX_FLAGS_RELEASE "-O3 -march=native -DNDEBUG")
-endif()
-
 # Enable LTO only for optimized configurations.  Applying IPO globally also
 # adds -flto to Debug objects and makes the already template-heavy CUDA build
 # and final link consume substantially more memory without a runtime benefit.

@@ -1,1 +1,0 @@
-cpu: all 57 supplied inventory tests passed without skips

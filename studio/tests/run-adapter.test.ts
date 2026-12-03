@@ -6,7 +6,7 @@ import {PROTOCOL_VERSION} from '../src/host/contracts.ts';
 const id='11111111-1111-4111-8111-111111111111';
 const expected={projectId:'p',caseId:'Sod',mode:'run' as const,configRevision:'a'.repeat(64),configPath:'case.par',binaryPath:'bin/ARCH'};
 async function fixture(){
- const inspection=JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/sod-valid.json',import.meta.url),'utf8'));
+ const inspection=JSON.parse(await readFile(new URL('../../tests/api/fixtures/configuration/sod-valid.json',import.meta.url),'utf8'));
  inspection.identity={caseId:'Sod',configRevision:expected.configRevision,requestId:id};
  const fingerprint={sha256:expected.configRevision,size:4,modifiedTime:'2026-10-02T00:00:00Z'};
  return {protocolVersion:PROTOCOL_VERSION,projectId:'p',planId:id,caseId:'Sod',mode:'run',createdAt:'2026-10-02T00:00:00Z',

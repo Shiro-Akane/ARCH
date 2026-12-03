@@ -63,11 +63,11 @@ python3 tools/run_memory_guarded.py --min-available-mib 1536 \
 ctest --test-dir build-test-cuda --parallel 1 --no-tests=error --output-on-failure
 ```
 
-保留 CUDA 的 `RUN_SERIAL`、提供者条件、不可用设备退出码及编译池限制；跳过不能签收 GPU。生成包测试只在实际发现／配置包时出现；空选择表示全部可发现包，不是禁用。生成与独立弱反应／NSE 参考见[网络验证](../validation/network/README.zh-CN.md)。
+保留 CUDA 的 `RUN_SERIAL`、提供者条件、不可用设备退出码及编译池限制；跳过不能签收 GPU。生成包测试只在实际发现／配置包时出现；空选择表示全部可发现包，不是禁用。生成与独立弱反应／NSE 参考见[网络验证](../validation/README.zh-CN.md#燃烧与反应网络)。
 
 ## 完整程序与重启检查
 
-ARCH 与比较器须来自同一构建。[短测](smoke/README.md)、[重启](../validation/restart/README.zh-CN.md)和[引力](../validation/gravity/README.zh-CN.md)分别负责有界应用、新进程及可选场检查。清单定义真实终点、输入、字段和门槛；按步诊断不能替代要求的同物理时间比较。
+ARCH 与比较器须来自同一构建。[短测](smoke/README.md)、[重启](../validation/README.zh-CN.md#输入输出与续算)和[引力](../validation/README.zh-CN.md#引力)分别负责有界应用、新进程及可选场检查。清单定义真实终点、输入、字段和门槛；按步诊断不能替代要求的同物理时间比较。
 
 测量前冻结源码／配置，记录编译和运行墙钟、编译器／profile、线程、RAM／swap 与退出原因。纯注释复用适用科学证据。异常缓慢可由既有护栏停止并保留到达步数／时刻及证据，截断不能记 PASS。HDF 批次前检查实际宿主盘；本工作站约余 1 GiB 时预警，不能用 WSL 虚拟余量代替。
 

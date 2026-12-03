@@ -1,6 +1,6 @@
 # ARCH 与 FLASH 性能对照
 
-[English](README.md) · [引力验证](../README.zh-CN.md)
+[English](README.md) · [引力验证](../../README.zh-CN.md#引力)
 
 本页比较指定问题的完整模拟成本。参考程序来自带本地初值扩展的 FLASH 4.8
 Cellular 应用，输入和程序身份与 ARCH 一起记录。FLASH 为可选工具，ARCH 的构建、
@@ -20,7 +20,7 @@ CPU 测量使用 i7-10700 的八个物理核，ARCH OpenMP8 与 FLASH MPI8 使�
 
 ## CPU 成本
 
-下表对应 ARCH 源码 `51f982ab` 和[测量目录](results/o6-controls-20260927/final/)
+下表对应 ARCH 源码 `51f982ab` 和[测量目录](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation/gravity/flash/results/o6-controls-20260927/final)
 所标识的程序。FLASH 重复测量存在初始化波动，因此同时列出原参考与重复测量。
 
 | 模型 | ARCH 默认 s | 重复测量 FLASH s | 原 FLASH 参考 s | ARCH／原参考 |
@@ -68,7 +68,7 @@ CPU 测量使用 i7-10700 的八个物理核，ARCH OpenMP8 与 FLASH MPI8 使�
 耦合检查覆盖五步，包含活动燃烧、热扩散、自引力及 AMR 拓扑变化。
 
 这些计时对应各自记录的源码和几何。二维柱坐标极平面的测量不代表当前原生轴对称
-`(r,z)` 坐标图；相关能力见[原生坐标验证](../README.zh-CN.md#原生二维柱坐标)和
+`(r,z)` 坐标图；相关能力见[原生坐标验证](../../README.zh-CN.md#引力)和
 [平台支持](../../../docs/releases/PlatformSupport.zh-CN.md)。当前 Helmholtz
 恒星模型提供热传导。
 
@@ -105,9 +105,9 @@ python validation/gravity/flash/run_comparison.py --report-only \
 
 ## 数据与数值控制
 
-- [计时、场和工作量数据](results/o6-controls-20260927/final/)注明表格对应的源码、程序、输入及每次采样。
-- [控制与导数检查](results/o6-controls-20260927/checks/)包含 CPU/CUDA 契约和设备插桩。
-- [独立 CPU 测量](results/cpu-followup-20261003/README.md)分别记录 EOS 复用、表加载和多重网格调度的源码身份。
+- [计时、场和工作量数据](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation/gravity/flash/results/o6-controls-20260927/final)注明表格对应的源码、程序、输入及每次采样。
+- [控制与导数检查](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation/gravity/flash/results/o6-controls-20260927/checks)包含 CPU/CUDA 契约和设备插桩。
+- [独立 CPU 测量](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/gravity/flash/results/cpu-followup-20261003/README.md)分别记录 EOS 复用、表加载和多重网格调度的源码身份。
 - [完整的版本对应研究](https://github.com/Shiro-Akane/ARCH/blob/v1.4.0/validation/gravity/flash/O6ControlsAcceptanceReport.zh-CN.md)保留编译器比较、被否决的近似、精确预算及其他采样。
 
 被否决的面近似不是运行选项。生产实现使用完整面 EOS 查询与严格浮点编译。

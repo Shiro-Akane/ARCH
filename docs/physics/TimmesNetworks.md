@@ -42,7 +42,7 @@ The runtime contract is:
   identical states with the same EOS table.
 
 Section 5 preserves the original translation baseline. Current time-integration
-and thermodynamic acceptance are recorded in [burn validation](../../validation/burn/README.md).
+and thermodynamic acceptance are recorded in [burn validation](../../validation/README.md#burning-and-networks).
 
 ## 2. Networks and species order
 
@@ -253,7 +253,7 @@ state is preserved exactly, so repeated equilibrium projection does not create
 heat from roundoff. Changes in temperature, density or composition that violate
 the equilibrium residuals trigger the ordinary nonlinear solve.
 
-The current [NSE application validation](../../validation/burn/results/nse-application-native-20260907/release-890/evidence.json)
+The current [NSE application validation](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/burn/results/nse-application-native-20260907/release-890/evidence.json)
 passes sixteen one-zone cases across all four built-in networks, with
 thirty-two CPU/CUDA endpoints at the prescribed physical time. Each network
 exercises NSE through BE_NR, BD and ROS4, alongside an NSE-disabled BE_NR
@@ -343,7 +343,7 @@ constructs and factors `I - gamma*dt*J` once per internal step. In the
 Helmholtz/aprox13 one-zone comparison, ROS4 relative to an internally converged
 BE_NR run had species Linf `3.281e-11` and relative total-energy error
 `1.517e-11`, passing that record's `1e-8` criterion. Inputs, table identity, and
-metrics are recorded in the [burn validation](../../validation/burn/README.md).
+metrics are recorded in the [burn validation](../../validation/README.md#burning-and-networks).
 Section 12 describes current independent time-integration acceptance. New
 networks and production states require step-size and tolerance convergence
 with species and energy trajectory comparison.
@@ -389,7 +389,7 @@ Recognized weak networks remain ordinary-ODE cases and integrate their signed en
 source with the same ODE stages, error control and rollback as composition and
 temperature. Nuclear energy and that source integral enter the common
 accepted-energy accounting.
-The [network validation](../../validation/network/README.md) records distinguish
+The [network validation](../../validation/README.md#burning-and-networks) records distinguish
 generated math, solver compatibility, independent scientific trajectories and
 whole-application coverage. A model's scientific reliability depends on its
 isotope set, reaction data and range of applicability.
@@ -431,7 +431,7 @@ convergence on CPU and CUDA. The matched
 uses that RHS Jacobian. Independent DOP853/Radau trajectories provide a separate
 time-integration reference for the built-ins and the tabulated Urca network.
 
-The current [independent built-in review](../../validation/burn/results/independent-time-final-20260907/release-888/evidence.json)
+The current [independent built-in review](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/burn/results/independent-time-final-20260907/release-888/evidence.json)
 passes all four networks with both DOP853 and Radau, each at two maximum
 time-step sizes: sixteen independent trajectories in total. It queries the
 shared reaction/EOS RHS without using ARCH's ODE algorithm or Jacobian.
@@ -455,8 +455,8 @@ composition-energy definition or physical closure budgets. Generated-network
 energy now removes a common conserved baryon mass before summation, using only
 the emitted mass data and validated reaction stoichiometry. This changes the
 energy reference without changing the nuclear-mass convention. The
-[burn](../../validation/burn/README.md) and
-[network](../../validation/network/README.md) validation records distinguish
+[burn](../../validation/README.md#burning-and-networks) and
+[network](../../validation/README.md#burning-and-networks) validation records distinguish
 these scientific checks from application, sustained and sanitizer acceptance.
 
 Project-owned analytic EOS, transport and NSE constants use one SI/CODATA 2022

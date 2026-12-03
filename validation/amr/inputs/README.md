@@ -1,6 +1,6 @@
 # AMR input sets
 
-These parameter files are owned by [AMR validation](../README.md):
+These parameter files are owned by [AMR validation](../../README.md#adaptive-mesh-refinement):
 
 - [smooth_amr80_l1.par](smooth_amr80_l1.par),
   [smooth_uniform80.par](smooth_uniform80.par) and

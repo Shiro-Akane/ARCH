@@ -47,7 +47,7 @@ contract first. This limitation is distinct from the normalized free-energy
 table inversion, which explicitly checks root ambiguity.
 
 Start with the [tabular EOS guide](TabularEOS.md), configuration
-[Reference](../../../docs/Reference.md) and [EOS validation](../../../validation/eos/README.md).
+[Reference](../../../docs/Reference.md) and [EOS validation](../../../validation/README.md#equation-of-state).
 The Helmholtz implementation and table retain their
 [Timmes provenance](../../../THIRD_PARTY_NOTICES.md).
 

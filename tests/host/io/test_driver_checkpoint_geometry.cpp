@@ -4,6 +4,7 @@
 #include "driver/io/DriverIO.h"
 #include "math/io/PlotIdentityFixture.h"
 #include "driver/runtime/DriverRuntime.h"
+#include "physics/boundary/PhysicalBoundaryHandler.h"
 #include "driver/schedule/DriverControl.h"
 #include "io/chk/CheckpointCompatibility.h"
 #include "core/files/FileFingerprint.h"

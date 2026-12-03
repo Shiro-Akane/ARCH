@@ -255,7 +255,7 @@ cuDSS **0.8** 是可选依赖，`ARCH_ENABLE_CUDSS=ON` 时进行查找。用 `CU
 | 稀疏燃烧显式要求 CUDA 执行或 `cudss` 求解器 | 在 Run 准备时拒绝 |
 | 稀疏燃烧采用 `compute_backend = auto` 和自动求解器选择 | 对应编译路径可用时，可以选择 CPU KLU |
 
-Core 和 Studio 共用 Run 检查，显示实际后端和选择原因。CPU 稀疏燃烧需要保留 KLU，并编译相应 network/EOS 路径，见[生成网络](../../validation/network/README.md)。Linux 仅在所选路径需要时加载厂商库，无关 Preview 不预加载这些库。
+Core 和 Studio 共用 Run 检查，显示实际后端和选择原因。CPU 稀疏燃烧需要保留 KLU，并编译相应 network/EOS 路径，见[生成网络](../../validation/README.md#burning-and-networks)。Linux 仅在所选路径需要时加载厂商库，无关 Preview 不预加载这些库。
 
 若发布包承诺 cuDSS 支持，可要求该依赖并按原数值阈值执行四项 GPU 检查：
 
@@ -373,21 +373,31 @@ CUDA 使用对应构建目录。安装内容包括 ARCH、示例参数、EOS 表
 Linux／WSL2 可使用内存保护器，在持续内存压力下停止本次构建：
 
 ```bash
-python3 tools/run_memory_guarded.py --min-available-mib 1536 \
-  --max-swap-growth-mib 256 --pressure-guard -- \
+/usr/bin/python3 tools/run_memory_guarded.py --min-available-mib 2048 \
+  --max-swap-growth-mib 0 --pressure-guard -- \
   cmake --build build/linux-core-with-cuda --target ARCH --parallel 1
 ```
 
-保护器检查可用 RAM、swap 增量及 Linux PSI full-stall。默认条件是可用 RAM 少于 1.5 GiB、swap 比启动时增加超过 256 MiB，或内存／I/O full-stall 分别超过 20%／50% 持续 10 秒。它需要 `/proc`、PSI、Python `os.pidfd_open`／`signal.pidfd_send_signal` 和 Linux child-subreaper。在 `--` 前添加 `--log <新文件>` 保存测量；`Ctrl+C` 会停止本次构建及其子进程。
+在 WSL 内用 `free -h` 的 available 列确定构建可用的内存。先以单作业测到最终 LTO 链接。只有实测最低可用内存超过护栏下限的部分还能容纳同配置的一个重型作业时，再提高并发数。
+
+护栏检查可用 RAM、swap 增量和 Linux PSI 停顿。上例在可用 RAM 少于 2 GiB、swap 占用高于启动时，或内存／I/O full-stall 分别超过 20%／50% 持续 10 秒时停止。它需要 `/proc`、PSI、Python `os.pidfd_open`／`signal.pidfd_send_signal` 和 Linux child-subreaper。在 `--` 前添加 `--log <新文件>` 保存测量；`Ctrl+C` 会停止本次构建及其子进程。
 
 原生 Windows 使用保守任务数，并在任务管理器观察可用内存；Linux 保护器不在 Windows 上运行。有实际余量后再提高并行度。WSL 的 `free -h` 显示分配给 Linux 的内存，可能少于主机安装容量。
 
 <a id="optimization-compilers-and-target-gpus"></a>
 ## 优化、编译器与目标 GPU
 
-Release 使用所选编译器的优化及其支持的 LTO/IPO。GNU 构建使用 `-O3 -march=native`；MSVC 使用 Release 优化和 `/fp:strict`。共用浮点设置保留有限值检查、显式运算顺序和 CUDA 次正规数处理，关闭 fast-math 与隐式乘加融合。调整构建并行度无需改动这些设置。
+Release 使用工具链的默认优化，支持时启用 LTO/IPO。使用 GCC 和 NVCC 时，可以在配置阶段分别指定主机指令集和优化级别。每个值会替换对应语言的整组 Release 选项。若要沿用 Release 通常关闭断言的行为，请保留 `-DNDEBUG`。
 
-`CMAKE_CUDA_ARCHITECTURES=native` 选择配置时可见的 GPU。面向另一台机器时可指定工具包支持的代码映像列表，例如 `-DCMAKE_CUDA_ARCHITECTURES="80;86;90"`；ARCH 使用同一列表进行启动检查。映像越多，编译越慢。GNU CPU 代码也通过 `-march=native` 面向构建机器，换用其他 CPU 架构时应重新编译。
+```sh
+cmake --preset cuda-release \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O2 -march=x86-64-v2 -DNDEBUG" \
+  -DCMAKE_CUDA_FLAGS_RELEASE="-O1 -Xcompiler=-march=x86-64-v2 -DNDEBUG"
+```
+
+共用浮点设置保留有限值检查、显式运算顺序和 CUDA 次正规数，关闭 fast-math 与隐式乘加融合。MSVC 使用 `/fp:strict`。
+
+`CMAKE_CUDA_ARCHITECTURES=native` 选择配置时可见的 GPU。面向另一台机器时可指定工具包支持的代码映像列表，例如 `-DCMAKE_CUDA_ARCHITECTURES="80;86;90"`。ARCH 使用同一列表进行启动检查。映像越多，编译越慢。
 
 CMake 找到 `ccache` 后会使用它。已有缓存可缩短重复构建；修改广泛引用的头文件仍会影响许多翻译单元。
 

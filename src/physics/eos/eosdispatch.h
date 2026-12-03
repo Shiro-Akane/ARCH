@@ -16,6 +16,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -33,8 +34,8 @@
 
 #include "core/files/FileFingerprint.h"
 #include "core/files/InspectionSources.h"
-#include "core/config/RuntimeParams.h"
-#include "driver/dispatch/PolicyDescriptor.h"
+#include "data/GlobalDefs.h"
+#include "driver/dispatch/capability/ResolvedExecutionPlan.h"
 #include "physics/species/Species.h"
 
 int inspect_eos_table_rank(const std::string& path);
@@ -165,6 +166,10 @@ struct EOSDispatcher
         path.erase(std::remove(path.begin(),path.end(),'\''),path.end());
         return path.empty() ? default_tabular_helm_path : path;
     }
+
+    // Unknown names have no policy. A requested table with an invalid source
+    // raises the reader's diagnostic.
+    static std::optional<arch::dispatch::EosId> configured_eos(const SimConfig& config);
 
     // Source declarations constrain coupling before either backend is built.
     // Existing undeclared normalized-table behavior remains unchanged.
@@ -319,20 +324,9 @@ struct EOSDispatcher
     template <typename Func>
     static void dispatch_eos(const SimConfig &config, const SpeciesManager &specs, Func &&func)
     {
-        using namespace arch::dispatch;
-        EosId eos_id{};
-        if (registration_matches<Tabular3DPolicy>(config.physics.eos_type)) {
-            const int rank = inspect_eos_table_rank(
-                table_path(config, "Tabular"));
-            eos_id = rank == 4 ? EosId::Tabular4D : EosId::Tabular3D;
-        } else {
-            const auto parsed = parse_registered_policy<EosPolicies>(
-                config.physics.eos_type);
-            if (!parsed.ok)
-                throw std::runtime_error(
-                    "Unknown EOS Type: " + config.physics.eos_type);
-            eos_id = parsed.value;
-        }
-        dispatch_eos(eos_id, config, specs, std::forward<Func>(func));
+        const auto eos = configured_eos(config);
+        if (!eos)
+            throw std::runtime_error("Unknown EOS Type: " + config.physics.eos_type);
+        dispatch_eos(*eos, config, specs, std::forward<Func>(func));
     }
 };

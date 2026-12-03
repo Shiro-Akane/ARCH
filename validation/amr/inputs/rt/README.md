@@ -38,6 +38,6 @@ modes and the repository-owned validation tools are described in
 [tools/README.md](../../../../tools/README.md). Numerical receipts must be
 included when evaluating species mass changes.
 
-The [CPU/CUDA continuation results](../../../backend/results/release-readiness/REL4CudaDeviceAndIntegration-20261019.json)
+The [CPU/CUDA continuation results](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/REL4CudaDeviceAndIntegration-20261019.json)
 include these RT cases. Compare physical fields at the same time and account
 for any different mesh topology through a common spatial representation.

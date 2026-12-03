@@ -5,7 +5,7 @@
 with the respective ODE method. They use the production
 [BurnOneZone](../../../simulation/BurnOneZone/README.md) initializer and driver.
 
-[Burn validation](../README.md) owns the thermal reference, comparison intervals
+[Burn validation](../../README.md#burning-and-networks) owns the thermal reference, comparison intervals
 and acceptance budgets; [time_reference.py](../time_reference.py) provides the
 independent time-integration checks. The BE_NR reference is an internally converged trajectory; the Python checks
 provide the independent time-integration reference.

@@ -201,7 +201,7 @@ B(dt/2) -> D(dt/2) -> H(dt) -> D(dt/2) -> B(dt/2)
 
 ### 构建复现性与编译期妥协
 
-应用和 CPU dispatch 翻译单元共用 Release 优化设置：GNU/Clang 使用 `-O3 -march=native`，MSVC 使用 CMake 的 Release 设置。浮点契约在 GNU/Clang 上使用 `-fno-fast-math -fno-math-errno -ffp-contract=off`，在 MSVC 上使用 `/fp:strict`，在 NVIDIA CUDA 上使用 `--fmad=false --ftz=false --prec-div=true --prec-sqrt=true`。编译和链接共同保留补偿求和与求值顺序。跨机器结果不要求逐位相同；[验证记录](../validation/README.zh-CN.md)列出编译器、参数、线程数、硬件及数值容差。工具链支持时启用 Release LTO／IPO。`-fno-math-errno` 仅移除未使用的数学库 errno 副作用；ARCH 显式检查定义域和有限结果，继续禁止重结合、有限数假设及非正规数清零。编译内存通过任务并发限制控制。燃烧策略在进入完整通量矩阵前通过 `BurnerHandle` 类型擦除，减少各流体路径重复实例化网络和 ODE 的开销。CUDA 按同样的功能职责拆分，并单独控制后端编译任务的并发数。
+应用和 CPU dispatch 翻译单元使用工具链的 Release 设置或调用方指定的 `CMAKE_CXX_FLAGS_RELEASE`。CUDA 翻译单元使用 `CMAKE_CUDA_FLAGS_RELEASE`。浮点契约在 GNU/Clang 上使用 `-fno-fast-math -fno-math-errno -ffp-contract=off`，在 MSVC 上使用 `/fp:strict`，在 NVIDIA CUDA 上使用 `--fmad=false --ftz=false --prec-div=true --prec-sqrt=true`。编译和链接共同保留补偿求和与求值顺序。跨机器结果不要求逐位相同；[验证记录](../validation/README.zh-CN.md)列出编译器、参数、线程数、硬件及数值容差。工具链支持时启用 Release LTO／IPO。`-fno-math-errno` 仅移除未使用的数学库 errno 副作用；ARCH 显式检查定义域和有限结果，继续禁止重结合、有限数假设及非正规数清零。编译内存通过任务并发限制控制。燃烧策略在进入完整通量矩阵前通过 `BurnerHandle` 类型擦除，减少各流体路径重复实例化网络和 ODE 的开销。CUDA 按同样的功能职责拆分，并单独控制后端编译任务的并发数。
 
 ## 构建、注册和命令行
 
@@ -403,7 +403,7 @@ E/F 常数基准差，不拟合零点。打印的来源 E 保留为独立一致�
 `EOS_toolkit/tables/baryon/eos2.tab` 与 `eos4.tab` 是未修改、通过 LFS 管理的
 原作者数据，采用已识别归档的 CC BY 4.0 许可。加工 HShen HDF5 仅进行兼容性
 调查，不随附。格式兼容和抽样测试不代表任意表或其全域已合格；详见
-[EOS 验证记录](../validation/eos/README.zh-CN.md)和[表来源](../THIRD_PARTY_NOTICES.zh-CN.md)。
+[EOS 验证记录](../validation/README.zh-CN.md#状态方程)和[表来源](../THIRD_PARTY_NOTICES.zh-CN.md)。
 
 维护中的 Helmholtz 验证资源是从 [Timmes EOS 页面](https://cococubed.com/code_pages/eos.shtml)下载的 `helmholtz.tar.xz` 中的 `helm_table.dat`。它通过 Git LFS 实体化在 `EOS_toolkit/tables/helmholtz/helm_table.dat`，大小为 60,242,514 bytes，SHA-256 为 `c9a57c26c6fd2b2b378b9d5295ca1214022f6fec6289d038b47bf8c8938881a1`。原始表成员是验证权威。loader 使用固定 541×201 Timmes 布局并要求全部四个数据块；燃烧基线还要求上述精确 checksum。
 
@@ -443,7 +443,7 @@ Helmholtz 保留来源的 Coulomb 非正状态保护。在低温、强耦合状�
 
 `ROS4` 使用匹配的四 stage、四阶、L-stable tableau。每个内部步计算一次 Jacobian，分解一次 `I - gamma*dt*J` 并由全部 stage 复用。在 aprox13/Helmholtz 单区测试中，它通过当前 BE_NR 跨求解器容差。生产研究仍需给出子步/容差收敛序列，并比较核素和能量历史，尤其是在扩展网络或 EOS 耦合时。
 
-BE_NR 将非线性收敛与时间精度分开：Newton 修正量先满足 ODE 误差尺度的十分之一，再以 backward-Euler 与梯形端点更新之差估计二阶局部误差；接受的解仍是一阶 backward Euler。`ode_rtol`/`ode_atol` 控制该局部估计，不构成全局相对误差上界。三种 ODE 共用固定密度第一定律的 RHS 与 Jacobian，包含 EOS 内能的组分依赖和比热导数。具体方程与能量交接见[网络技术说明](physics/TimmesNetworks.zh-CN.md#4-温度方程jacobian-与-lhs-约定)，独立时间/能量检查见[燃烧验证](../validation/burn/README.zh-CN.md)。
+BE_NR 将非线性收敛与时间精度分开：Newton 修正量先满足 ODE 误差尺度的十分之一，再以 backward-Euler 与梯形端点更新之差估计二阶局部误差；接受的解仍是一阶 backward Euler。`ode_rtol`/`ode_atol` 控制该局部估计，不构成全局相对误差上界。三种 ODE 共用固定密度第一定律的 RHS 与 Jacobian，包含 EOS 内能的组分依赖和比热导数。具体方程与能量交接见[网络技术说明](physics/TimmesNetworks.zh-CN.md#4-温度方程jacobian-与-lhs-约定)，独立时间/能量检查见[燃烧验证](../validation/README.zh-CN.md#燃烧与反应网络)。
 
 `dt_init`、`dt_min`、`tstep_change_factor` 已登记为标准时间步控制项。`xc12` 等网络专用初始分数由所选网络的 setup 实现消费。
 
@@ -792,7 +792,7 @@ virtual void add_sources_on_patch(
 内计算的常逻辑向量。自重力由 `GravityStage` 在全域阶段输入上准备 `SelfGravity` 场，
 动量回调消费已发布的场；`add_flux_work_on_patch` 使用实际 Riemann 质量通量计算能量功。
 输出 `GPOT`（cm²/s²）和 `GACX/Y/Z`（cm/s²）匹配接受态。AMR 总能量按误差预算验收，
-不宣称机器精度守恒；见[引力验证](../validation/gravity/README.zh-CN.md)。
+不宣称机器精度守恒；见[引力验证](../validation/README.zh-CN.md#引力)。
 
 CPU/CUDA 求解器要求根轴单元数为二次幂、根网格间距比不超过 2、有效叶子保持
 2:1 平衡，最粗均匀层未知量不超过 64。拓扑变化会重建与流体存储分离的 Poisson
@@ -827,7 +827,7 @@ CMake 通过生成注册表发现多个共存网络包，一次运行用 `networ
 具体网络和 ODE 数学实现独立于这一步选择过程。
 
 本文的生成流程和验证配方使用 pynucastro 2.12.0。配套 Python 环境与
-构建命令见[网络准备步骤](../validation/network/README.zh-CN.md#复现这些记录)。
+构建命令见[网络准备步骤](../validation/README.zh-CN.md#燃烧与反应网络)。
 
 适配层将 pynucastro 的摩尔丰度 RHS/Jacobian 转为 ARCH 质量分数形式，把核能与
 弱中微子能量写入 ODE RHS，并隔离 SimpleCxx 头文件的命名空间。已识别的弱表
@@ -845,8 +845,8 @@ CMake 通过生成注册表发现多个共存网络包，一次运行用 `networ
 需要积分有符号弱反应损失的网络增加一个源项状态，使用同一套 BE_NR/BD/ROS4
 阶段、误差控制与回滚；接受步能量包含核能与该积分。受控 Urca 轨迹已在固定热容
 及 Helmholtz 闭合下通过独立参考检查；代表性的生成网络 Helmholtz 应用也已在
-两端通过。测试范围、原误差预算与复现命令见[网络验证](../validation/network/README.zh-CN.md)，
-AMR 与重启则有各自的[应用验收记录](../validation/amr/README.zh-CN.md)。
+两端通过。测试范围、原误差预算与复现命令见[网络验证](../validation/README.zh-CN.md#燃烧与反应网络)，
+AMR 与重启则有各自的[应用验收记录](../validation/README.zh-CN.md#自适应网格)。
 
 具备设备接口的生成包使用一个可移植数学头文件，供普通 C++ 适配层与 CUDA 实例化共用，
 保留生成的反应表达式及核数据约定。能量权重来自生成的核质量与转换因子，通过守恒
@@ -879,13 +879,13 @@ SparseKLU 要求构建时启用 KLU。CUDA cuDSS 要求实际链接可选的 0.8
 矩阵位置查询表。CPU `SparseWrap` 使用 CSC 数值及 `N*N` 整数查询表。
 内存需求取决于稀疏分解填充和实际工作负载。对于超大网络，模型的科学可靠性
 取决于核素集合、反应数据和适用范围；当前覆盖见
-[网络验证](../validation/network/README.zh-CN.md)。
+[网络验证](../validation/README.zh-CN.md#燃烧与反应网络)。
 
 生成或替换网络包后必须重新执行 CMake。写入前先用 `--check`；可用
 `-DARCH_CUSTOM_NETWORKS="id1;id2"` 限定本次构建的网络。通用源码扫描排除整个
 custom 子树，因此只编译所选网络的适配代码。pynucastro 只在生成时需要，ARCH
 运行时不依赖 Python。不同规模生成网络的检查记录统一见
-[validation/network](../validation/network/README.zh-CN.md)。
+[validation/network](../validation/README.zh-CN.md#燃烧与反应网络)。
 
 ### 扩散 — Source extension/Experimental
 
@@ -981,7 +981,7 @@ Species/name, Species/A, Species/Z, Species/gamma, Species/Cv
 
 - 验证结果对应[验证索引](../validation/README.zh-CN.md)注明的受测工作负载与配置；整体验收状态也由该索引统一记录。
 - CUDA 生成网络必须满足[设备数学包契约](../src/physics/network/custom/README.md)，包括声明 `device_callable_math=true`；通过检查的仅主机网络包在 CPU 上执行。生成网络 NSE 受平衡模型资格限制；正确的动力学网络不一定适合 NSE 旁路。
-- 自引力的几何、边界与根网格限制见[自引力计算域](#自引力计算域)；域外质量源尚未进入该能力范围。Jeans 场与细化的配置条件及受测范围见 [AMR 与 plot 变量词汇](#amr-与-plot-变量词汇)；具体耦合与性能见[引力验证](../validation/gravity/README.zh-CN.md)。
+- 自引力的几何、边界与根网格限制见[自引力计算域](#自引力计算域)；域外质量源尚未进入该能力范围。Jeans 场与细化的配置条件及受测范围见 [AMR 与 plot 变量词汇](#amr-与-plot-变量词汇)；具体耦合与性能见[引力验证](../validation/README.zh-CN.md#引力)。
 - 运行时选择基于字符串，多个策略表面是编译期或 duck-typed 契约，而不是稳定公共 ABI。
 - 状态修复与界面限制可能改变守恒量；生产运行应检查记录的修复量、解析后的配置与诊断。非法输入和未知策略在配置解析时明确报错。
 - 正式 Plotfile 内嵌发布完成标记、类型化配置／算例／构建／执行物／EOS 身份、字段单位及原生单元边界与测度。来源记录按已声明的执行物和构建范围解释，运行环境及外部依赖仍需另行记录；旧 candidate 的 `unknown` 字段表示来源证明不完整，其资格不能等同于正式发布。检查点内嵌重启关键的 EOS/表/网络/核素身份，但 Release flags 无法保证跨机器逐位复现。

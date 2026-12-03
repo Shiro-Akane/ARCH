@@ -28,7 +28,7 @@ test('failed selected-file refresh retains its fingerprint then recovers',async 
 test('actual selected-source owner returns typed 409 for wrong model, edited source and missing registration',async t=>{
  const root=await mkdtemp(path.join(os.tmpdir(),'arch-source-owner-'));t.after(()=>rm(root,{recursive:true,force:true}));
  const source='simulation/Sod/Sod.cpp',sourceText='frozen selected source';await mkdir(path.dirname(root+'/'+source),{recursive:true});await writeFile(root+'/'+source,sourceText);
- const registry=JSON.parse(await readFile(new URL('../../src/api/examples/local-workflow/registered-cases.json',import.meta.url),'utf8'));
+ const registry=JSON.parse(await readFile(new URL('../../tests/api/fixtures/workflow/registered-cases.json',import.meta.url),'utf8'));
  const entry=registry.cases.find((c:{caseId:string})=>c.caseId==='Sod');entry.inspection.sourceFile=root+'/'+source;entry.inspection.compiledSourceSha256=createHash('sha256').update(sourceText).digest('hex');
  await writeFile(root+'/registry.json',JSON.stringify(registry));
  await writeFile(root+'/ARCH','#!'+process.execPath+'\nconst fs=require("node:fs");if(process.argv[2]==="--list-cases")process.stdout.write(fs.readFileSync("registry.json"));else process.exit(99);\n',{mode:0o755});

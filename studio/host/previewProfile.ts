@@ -16,9 +16,8 @@ export function profilesFromModels(models:ModelCapability[],buildProfileId:strin
  return models.flatMap(model=>model.dimensions.map(dimension=>{
   const sampling=samplingForDimension(model,dimension);
   if(!sampling)throw new Error('Missing dimensional sampling capability.');
-  const id=model.caseId==='Sod'&&dimension===1?'sod-initial-cpu'
-   :model.caseId==='CellularDet'&&dimension===2?'cellular-initial-cpu'
-   :'initial-cpu-'+encodeURIComponent(model.caseId)+'-'+dimension+'d';
+  const bootstrap=PREVIEW_PROFILES.find(profile=>profile.caseId===model.caseId&&profile.dimension===dimension);
+  const id=bootstrap?.id??'initial-cpu-'+encodeURIComponent(model.caseId)+'-'+dimension+'d';
   return {id,displayName:model.caseId+' real '+dimension+'D initial state',buildProfileId,
    caseId:model.caseId,dimension:dimension as 1|2|3,
    defaultSampleCount:sampling.defaultShape.reduce((a,b)=>a*b,1),

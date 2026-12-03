@@ -1,119 +1,49 @@
-# ARCH 验证与确认
+# ARCH 验证与验收
 
-英文原文：[README.md](README.md)。
+[English](README.md) · [构建与测试选择](../docs/guides/Build.zh-CN.md) · [平台支持](../docs/releases/PlatformSupport.zh-CN.md)
 
-本目录说明流体、扩散、重力、燃烧、AMR、EOS、重启和生成网络的数值测试。
-各模块指南介绍参考解、误差预算、测量结果和复现输入。可先从
-[功能清单](../docs/Features.zh-CN.md)了解能力，从[参考手册](../docs/Reference.zh-CN.md)
-查看参数组合，从[平台支持](../docs/releases/PlatformSupport.zh-CN.md)查看 Linux 与
-Windows 的受测配置。
+以下各节列出现行验证入口、物理参考、验收界限和代表性实测值。文中的历史数值属于记录所标识的源码、构建、后端和输入。v1.4.1 源码标签保留原始身份、失败记录及对应版本的验收范围。[带版本的验证记录](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation)
 
-## 测试覆盖
+## 运行检测
 
-收敛检查衡量网格或时间步细化后误差的变化；守恒检查计入物理源项和边界输运。
-独立解析解或制造解用于检查数值精度，CPU/CUDA 对照用于检查执行后端的一致性。
-每份测量记录注明实际使用的源码、程序、输入和数据。
-
-<a id="发布候选版本已完成的结果"></a>
-
-| 区域 | 已记录的检查 | 记录 |
-| --- | --- | --- |
-| 原生二维柱坐标科学算例 | 15 个轴向案例、306 个方法／EOS 组合对、源项、耦合与新进程续算；按记录的表域和误差预算检查 | [科学结果](backend/results/release-readiness/Cyl6ComprehensiveAdmission-20261019.json) |
-| 光滑流体 | PCM/MUSCL/PPM 在 64/128/256 单元上的空间收敛；独立 Euler/RK2/RK3 时间精度；1,016 步周期平流 | [hydro](hydro/README.zh-CN.md) |
-| Riemann 与强激波 | Sod 和平面 Sedov 解析剖面、三档分辨率收敛与激波位置 | [hydro](hydro/README.zh-CN.md#sod-激波管) |
-| 组分扩散 | 三档分辨率的 RKL1/RKL2 应用；RKL2 二阶空间收敛 | [diffusion](diffusion/README.zh-CN.md) |
-| 外部重力 | RK2/RK3 解析源项平衡，含 AMR 和 RKL2 组分扩散耦合 | [gravity](gravity/README.zh-CN.md) |
-| 内置燃烧 | 六次 aprox13 应用、十二个 Host 网络/ODE 时间精度控制及单独的 CUDA 策略检查 | [burn](burn/README.zh-CN.md) |
-| 动态 AMR | 十个笛卡尔与 24 个曲线坐标案例；守恒迁移及热／黏性／组分耦合，以及笛卡尔三维、圆柱／球坐标二维的完整运行期细化／粗化循环 | [AMR](amr/README.zh-CN.md) |
-| 三维 AMR 插桩 | memcheck 与 racecheck 各通过七次 CUDA 执行，覆盖完整八子块细化／粗化／再次细化；报告完整且无报错，原有场与守恒检查通过 | [AMR 设备检查](amr/README.zh-CN.md) |
-| 曲线耦合 AMR 插桩 | memcheck 与 racecheck 各通过两次混合层级网格上的三维球坐标热／黏性／组分 CUDA 运行；报告完整且无报错，原有五阶段 RKL2、场与物理体积守恒检查通过 | [AMR 设备检查](amr/README.zh-CN.md) |
-| EOS | 十二个规范化表应用案例和 24 个物理终点，以及独立 Helmholtz 和制造热力学参考 | [EOS](eos/README.zh-CN.md) |
-| HDF5/restart | 从中间和终态检查点恢复的四个后端方向；原始组分、控制器与输出连续性 | [restart](restart/README.zh-CN.md) |
-| 燃烧／AMR 重启插桩 | memcheck 与 racecheck 各通过六次实际 CUDA 运行及全部九次严格比较；安全报告完整且无报错，原生场、控制器和输出阶段检查通过 | [重启安全记录](restart/README.zh-CN.md#发布候选版本已完成的检查) |
-| 生成网络与稀疏燃烧 | 六个真实生成／弱反应应用路径、三种 ODE 的 KLU/cuDSS 轨迹及独立弱反应参考 | [network](network/README.zh-CN.md) |
-| 内置 NSE | 十六个应用案例与 32 个物理终点，包含独立平衡态及源项能量检查 | [burn](burn/README.zh-CN.md) |
-| 几何 | 十二组高精度度量参考；热／组分／黏性空间收敛与径向原点稳定性 | [AMR](amr/README.zh-CN.md#独立几何与扩散检查) |
-| 持续运行 | 500 步流体、100 步扩散 AMR；各重启链十二个循环；72 次精确原生燃烧状态回放及七次固定时刻燃烧比较 | [AMR](amr/README.zh-CN.md#持续重网格与续算)、[restart](restart/README.zh-CN.md#持续原生状态恢复) |
-
-原生二维柱坐标使用轴对称 `cylindrical-rz-pwc` 坐标图和三个物理动量分量。
-对应记录包含轴向算例和坐标壁面检查；较早的柱坐标极平面记录使用不同坐标图，
-其结果仍对应记录中的受测源码。
-
-[CPU/CUDA 集成结果](backend/results/release-readiness/REL4CudaDeviceAndIntegration-20261019.json)
-覆盖 17 项资源／批次契约、九种合法坐标壁面组合、公共应用终点、重网格和输入拒绝。
-其中 24 步 Cellular 轨迹的全部 25 个检查点通过 ENUC 的 `5e-9` 相对加 `5e-12`
-绝对误差预算，数值逐位一致。三对旋转 AMR 通过 `1e-12` 预算，两后端也通过新进程
-续算。[燃烧指南](burn/README.zh-CN.md)说明 ENUC 对应的能量诊断含义。
-
-## 运行测试
-
-按[构建指南](../docs/guides/Build.zh-CN.md#build-tests-only-when-you-need-them)配置
-测试构建，查看该构建注册的测试并运行所选完整套件：
+按构建指南启用测试。用 `ctest --test-dir build-cpu -N` 查看实际注册项，用 `ctest --test-dir build-cpu -R '^shared_stage_scheduler$' --output-on-failure` 运行指定检测。按本机构建替换目录。CPU/CUDA 应用对照使用同一次 CUDA 构建的 ARCH 与 checkpoint 比较器，各次运行使用独立的新输出目录。科学验证脚本使用 NumPy 和 h5py。[应用矩阵与运行参数](backend/README.md) · [数值验收标准](../docs/development/CudaReleaseStandard.md)
 
 ```sh
-ctest --test-dir build -N
-ctest --test-dir build --output-on-failure
+python3 tools/validate_backend_results.py --manifest validation/backend/cases.json \
+  --arch build-cuda/bin/ARCH --checkpoint-validator build-cuda/arch_cuda_single_level_validation \
+  --source-root . --build-dir build-cuda --output-root build/validation/backend
 ```
 
-各模块指南提供应用级命令和输入。Python 验证工具使用 NumPy 与 h5py；独立 ODE 或
-平衡态参考需要的其他依赖在对应测试中列出。CPU/CUDA 对照需要两个程序和相同的
-物理输入，每次测量使用新的输出目录。[后端验证指南](backend/README.md)说明案例组
-选择、耦合运行和计时插桩；托管检查见 [CI 说明](../.github/workflows/README.md)。
+记录源码版本与工作树身份、二进制、工具链、后端、输入及物理表哈希、网格、物理时间或接受步数、参考解和误差定义。保留退出状态、修复次数、未覆盖范围及失败对照。各模块的 CSV 可直接核对代表性测量。标准参数文件的溯源注释对应 v1.4.1 标签中的原模块说明，运行输入保留原字节。[单个验证案例模板](CASE_TEMPLATE.zh-CN.md)
 
-## 误差约定
+## 流体动力学
 
-数值验证将实现与解析解、制造解或独立收敛解比较；针对实验或已发表物理数据的确认
-会单独标识。FLASH 比较属于可选的性能研究，ARCH 测试无需安装 FLASH。
+周期熵波在 $t=0.1$ 的精确平移有限体积均值用于检验 PCM、MUSCL 和 PPM 在 64、128、256 网格上的空间精度。256 网格 PPM 的 CPU、CUDA 密度 L1 误差均为 `9.73123e-10`。Sod 使用 Euler 精确 Riemann 解。平面 Sedov 在 $t=0.1$ 对照自相似解，要求密度和压力为正、激波位置误差至多三个网格，末两级 L1 收敛阶至少 0.5。守恒量和参考积分误差界为 `1e-10`。[输入](hydro/inputs) · [实测指标](hydro/metrics.csv) · [Sedov 参考](hydro/sedov_reference.py) · [独立时间积分参考](hydro/time_reference.py) · [Roe 通量参考](hydro/roe_reference.py)
 
-对按单元体积加权的场误差，
+## 扩散
 
-$$
-L_1(q)=\frac{\sum_i V_i\lvert q_i-q_i^{ref}\rvert}{\sum_i V_i},
-\qquad
-L_2(q)=\sqrt{\frac{\sum_i V_i(q_i-q_i^{ref})^2}{\sum_i V_i}}.
-$$
+周期示踪组分的解析衰减解给出 $t=0.1$ 的组分扩散参考。RKL1、RKL2 输入均覆盖 64、128、256 网格。RKL2 在 256 网格的 CPU、CUDA L1 误差约为 `3.03238e-7`，末两级观测阶约 2.00005。两组均要求组分有界于 [0, 1]、L1 误差至多 `1e-5`、相对均值漂移至多 `1e-12`。RKL1 另要求 L∞ 误差至多 `1e-5`。RKL2 要求末两级 L1 收敛阶至少 1.8。CPU/CUDA 场对照的相对、绝对限差分别为 `5e-10`、`2e-12`。主机 `rkl_repair_weights` 检查阶段修复权重。设备构建注册的 `diffusion_rkl_parity` 检查设备执行。[输入](diffusion/inputs) · [实测指标](diffusion/metrics.csv) · [运行矩阵](backend/cases.json)
 
-分辨率 $N$ 与 $2N$ 间的观测阶数为 $p=\log_2(E_N/E_{2N})$。
-记录会注明其他范数或归一化方式。AMR 比较把数值场和参考场映射到公共网格，并使用
-物理单元体积；轨迹对照采用相同的指定物理时刻。检查点精确恢复另行比较原生状态、
-拓扑和控制器元数据。
+## 状态方程
 
-## 添加或复现结果
+在各表的有效区间内，以独立参考检验导数和反演，并记录表身份、坐标轴和闭合项。EOS 指标也保留未过线的原生 HShen 重构，例如该次采样有 32,514 处重构声速平方非正。已通过的归一化表及 Helmholtz 控制应按各自数据域解释。[EOS 指标](eos/metrics.csv) · [Helmholtz 参考](eos/helm_reference.py) · [表资源](../EOS_toolkit/README.zh-CN.md)
 
-使用 [CASE_TEMPLATE.zh-CN.md](CASE_TEMPLATE.zh-CN.md) 记录：
+## 燃烧与反应网络
 
-1. 方程、模块、维度、几何和受测性质；
-2. 源码提交、程序、编译选项、后端、线程数和硬件；
-3. 输入文件，以及外部 EOS／参考数据的校验和；
-4. 配置、构建和运行命令，参考来源与采样规则；
-5. 场误差、残差或不变量，验收容差及通过／失败结果；
-6. CSV/JSON 指标、有用的图，以及保护机制触发或适用范围限制。
+aprox13 单区燃烧以 BE-NR、BD、ROS4 比较独立能量收支与终态丰度。六个 CPU/CUDA 运行的丰度和残差最大为 `2.221e-16`。ODE 时间收敛和 NSE 平衡组成各有独立参考。24 步 Cellular 检查的 25 个 checkpoint 全部满足 ENUC 相对 `5e-9` 加绝对 `5e-12` 的限差。生成网络须保留各自物理终点及弱反应、平衡数据。弱网络宽容差对照误差 `3.3556e-6`，超过原定 `1e-7`。v1.4.1 的 audit31 稀疏求解实测中，memcheck 达到 `1e-10 s`，racecheck 观察到 `1e-12 s`。两次实测均采用场值误差界 `2e-10` 和限幅器误差界 `2e-8`。[该次实测的 sanitizer 配置](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/final-first-law-20260907/run_sanitizers.py) · [运行输入](burn/inputs) · [实测指标](burn/metrics.csv) · [第一定律验证](burn/replay_first_law.py) · [NSE 验证](burn/replay_nse.py) · [时间积分参考](burn/time_reference.py) · [弱反应参考](network/weak_reference.py) · [稀疏验证](network/run_sparse_validation.py) · [网络矩阵](network/runtime_cases.json)
 
-各模块把摘要、`inputs/`、指标和可选 `figures/` 放在一起。教学算例归入
-`simulation/`，运行表归入 `EOS_toolkit/`。修改结果定义时，一起更新对应输入、指标和
-摘要；已标识源码的测量通过其提交和数据校验和复现。
+## 自适应网格
 
-Git 保存紧凑指标、参考采样、参数文件和复现脚本。大体积检查点、Plotfile 与完整
-运行轨迹单独索引，见[数据可用性](archive/README.zh-CN.md)。
+按物理体积检查限制、延拓、回流校正前后的守恒量。三维 Cartesian replay 读取标准 Sedov 输入，在第 1、5、10、20、40、41、80 步观察八子块细化、粗化和再次细化。运行 `python3 validation/amr/replay_dynamic_3d.py --self-test` 检查负例，改用 `--build-dir build-cuda --output-dir build/validation/dynamic-3d` 可启动 CPU/CUDA 应用对照。柱坐标与球坐标须核对坐标图及壁面定义。曲线坐标应用矩阵对积分量要求相对/绝对限差 `2e-12`/`2e-11`，场值对照为 `1e-8`/`5e-12`。参考算子要求网格间距减半时标量误差及大于 `1e-10` 的黏性误差至少缩小 3.5 倍。历史旋转 AMR 三组后端对照均满足原定 `1e-12`。[Cartesian 矩阵](amr/gpu_cases.json) · [曲线坐标矩阵](amr/gpu_curvilinear_cases.json) · [几何参考](amr/geometry_reference.py) · [黏性收敛核查](../tests/math/geometry/ViscousGeometryCases.h) · [AMR 指标](amr/metrics.csv)
 
-## 如何理解结果
+## 引力
 
-组件测试覆盖其实际执行的组合。[EOS 指南](eos/README.zh-CN.md)区分规范化表应用与
-原生表加载、分量补齐和反演的专项检查；[网络指南](network/README.zh-CN.md)区分
-代表性生成／弱反应网络与大网络轨迹、资源测量。GPU 性能可参阅
-[CUDA 指南](../docs/CudaBackendStatus.zh-CN.md)，并在自己的硬件上比较代表性输入的
-完整运行时间。
+均匀外加速度的解析速度为 $v=gt$。RK2、RK3 在 $t=0.1$ 的历史测量中，各场原定 L∞ 界限为 `1e-12`。密度与速度误差为零，能量最大误差 `4.44089e-16`。Jeans 生命周期涵盖三个维数与三种输出/细化方式，演化至 $t=0.02$，各从 $t=0.01$ 的 checkpoint 续算。冻结输入要求相对质量及总能量漂移不大于 `1e-12`、修复次数为零，并保留原 Poisson 残差目标。运行 `python3 validation/gravity/gravity_box.py --jeans-uniform-lifecycle --arch build-cpu/bin/ARCH --backend cpu --output build/validation/jeans-cpu`。[Jeans 输入](gravity/inputs/jens-short-contract.json) · [Jeans 场核查](gravity/check_jeans_plot.py) · [引力指标](gravity/metrics.csv) · [耦合矩阵](gravity/coupled_cases.json)
 
-<a id="最终候选版本复验"></a>
+## 输入输出与续算
 
-## 详细复核记录
+在独立进程达到同一物理终点时对照 checkpoint，核对场、拓扑、时间控制器、修复状态和续算步长。已记录的平滑平流第 25→50 步与 aprox13 BE-NR 第 10→20 步对照中，场差异为零，拓扑、属性和步长均无不一致。Plotfile 验证另行检查可视化读取的内容。[续算指标](restart/metrics.csv) · [续算程序](../tools/validate_cuda_amr_restart.py) · [Plotfile 契约](backend/plotfile_contract.py)
 
-以下记录保留实际受测源码与误差预算：
+## 平台与版本验收
 
-- [均匀应用矩阵](backend/results/uniform-native-20260907/release-874/backend-validation-evidence.json)：22 个案例、180 次执行和 90 次比较。
-- [生成网络矩阵](network/results/runtime-native-20260907/release-875/backend-validation-evidence.json)：六个案例、48 次执行和 24 次比较，包含 audit31 的 32 方程系统上的 CPU KLU 与 GPU cuDSS。
-- [设备插桩](backend/results/final-first-law-20260907/README.md)：memcheck 与 racecheck 各覆盖 23 条路径，包含三种 ODE、两种稀疏存储规模与四段推进。科学运行和 memcheck 使用 `1e-10 s`，racecheck 使用单独的 `1e-12 s` 观察区间。
-- [三维 AMR 循环](amr/results/dynamic-3d-final-20260907/release-919/evidence.json)与[曲线坐标 AMR 循环](amr/results/dynamic-curved-final-20260907/release-923/evidence.json)。
-- [构建测量](backend/results/cold-core-first-law-20260907/release-909/README.md)：冷构建、增量及无改动构建，包含重型任务上限 2、总并发上限 4 的对照。
-- [内存容量](backend/results/device-memory-first-law-20260907/README.md)：重网格迁移、16,384 行 cuDSS 矩阵、生成燃烧与 AMR；观测到的动态分配均已释放。
-- [GPU 性能测量](backend/results/hpc-cuda-optimization/README.md)与 [ARCH/FLASH 对照](gravity/flash/README.zh-CN.md)。
+按所选构建的 CTest 清单区分 CPU 契约、须有真机 CUDA 的验收、特定提供方的测试。Host/Device 使用相同物理输入与原有限差。引用结果时注明 sanitizer 跳过、cuDSS 能力及坐标图、EOS、反应网络的适用范围。v1.4.1 发布说明记录 Linux 和 Windows 的 Run API、Studio、cuDSS 测试，真实 Sod 与 DenseLU 演化，以及大网络覆盖边界。SNIaCoupled 的联合验收保留重复 AMR 主案例失败及热过程覆盖空缺。热点功能终点仅覆盖相应的演化过程，点火机制需独立证据。[平台支持](../docs/releases/PlatformSupport.zh-CN.md) · [v1.4.1](../docs/releases/V1.4.1.zh-CN.md) · [CI 入口](../.github/workflows/README.md) · [低密度验收](low_density/README.md)

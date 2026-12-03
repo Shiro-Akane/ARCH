@@ -256,8 +256,8 @@ Accepted repairs accumulate changes to conserved quantities with physical cell v
 
 ### Build reproducibility and compile-time compromise
 
-Application and CPU dispatch targets share their Release optimization settings:
-`-O3 -march=native` for GNU/Clang, and CMake's Release settings for MSVC.
+Application and CPU dispatch targets use the toolchain's Release settings or the
+caller's `CMAKE_CXX_FLAGS_RELEASE`. CUDA translation units use `CMAKE_CUDA_FLAGS_RELEASE`.
 The floating-point contract uses `-fno-fast-math -fno-math-errno -ffp-contract=off`
 on GNU/Clang, `/fp:strict` on MSVC, and
 `--fmad=false --ftz=false --prec-div=true --prec-sqrt=true` on NVIDIA CUDA.
@@ -540,7 +540,7 @@ The original `EOS_toolkit/tables/baryon/eos2.tab` and `eos4.tab` assets are
 unmodified, LFS-managed author data under the identified CC BY 4.0 deposit.
 Processed HShen HDF5 is investigated for compatibility but not bundled.
 Format compatibility and sampled tests do not qualify an arbitrary table or
-its full domain; see the [EOS validation record](../validation/eos/README.md)
+its full domain; see the [EOS validation record](../validation/README.md#equation-of-state)
 and [table provenance](../THIRD_PARTY_NOTICES.md#external-shen-eos-tables-and-eosdriver-compatible-formats).
 
 The maintained Helmholtz validation asset is the `helm_table.dat` member of the
@@ -605,7 +605,7 @@ solve; it is not a promised global relative-error bound. All three ODEs share
 the fixed-density first-law RHS and Jacobian assembly, including composition-
 dependent EOS energy and heat-capacity derivatives. The equations and energy
 handoff are described in the [network technical note](physics/TimmesNetworks.md#4-temperature-equation-jacobian-and-lhs-conventions).
-Independent time/energy checks are recorded in [burn validation](../validation/burn/README.md).
+Independent time/energy checks are recorded in [burn validation](../validation/README.md#burning-and-networks).
 
 The last three are registered standard time-step controls.
 Network-specific initial fractions such as `xc12` are consumed by the selected
@@ -1062,7 +1062,7 @@ vector evaluated inside every hydro RK stage. Self gravity prepares one composit
 Poisson solve from the actual density input of each RK stage. Momentum uses cell
 acceleration; energy work uses the actual Riemann mass flux and compatible face
 acceleration. This basic coupling has convergent total-energy error, not exact
-conservation of gas plus gravitational energy. See [gravity validation](../validation/gravity/README.md).
+conservation of gas plus gravitational energy. See [gravity validation](../validation/README.md#gravity).
 
 The CPU/CUDA solver requires dyadic root cell extents, native spacing ratio
 at most two, 2:1 leaf balance and at most 64 unknowns at its smallest uniform
@@ -1112,7 +1112,7 @@ configuration strings. The concrete network and ODE mathematical bodies remain
 independent of that selection step.
 
 The documented generator and validation recipes use pynucastro 2.12.0. See
-the [network setup](../validation/network/README.md#reproduce-the-records) for
+the [network setup](../validation/README.md#burning-and-networks) for
 the matching Python environment and build commands.
 
 The adapter converts pynucastro molar RHS/Jacobian entries to ARCH mass-fraction
@@ -1141,8 +1141,8 @@ rollback; accepted energy includes both nuclear energy and that integral.
 Controlled Urca trajectories pass independent reference checks with both
 constant-cv and Helmholtz closure. Representative generated-network Helmholtz
 applications also pass on both backends; their workload scope, original error
-budgets and reproduction commands are in [network validation](../validation/network/README.md).
-AMR and restart have their own [application acceptance records](../validation/amr/README.md).
+budgets and reproduction commands are in [network validation](../validation/README.md#burning-and-networks).
+AMR and restart have their own [application acceptance records](../validation/README.md#adaptive-mesh-refinement).
 
 Device-capable packages use one portable math header shared by the
 ordinary C++ adapter and CUDA instantiations. It preserves the generated
@@ -1189,7 +1189,7 @@ stores CSC values and an `N*N` integer lookup. Memory
 requirements depend on sparse fill-in and the active workload. For very large
 networks, model reliability depends on the isotope set, reaction data and their
 range of applicability; current coverage is recorded in
-[network validation](../validation/network/README.md).
+[network validation](../validation/README.md#burning-and-networks).
 
 After generating or replacing a package, rerun CMake. Use `--check` before
 writing, and use `-DARCH_CUSTOM_NETWORKS="id1;id2"` to restrict expensive builds.
@@ -1197,7 +1197,7 @@ The generic source scan excludes the custom subtree, so only selected adapter
 sources are compiled. The generator itself needs pynucastro only at generation
 time; ARCH has no runtime Python dependency. Generated-network checks across
 network sizes are centralized in
-[validation/network](../validation/network/README.md).
+[validation/network](../validation/README.md#burning-and-networks).
 
 ### Diffusion — Source extension/Experimental
 
@@ -1337,7 +1337,7 @@ State-control identity includes state bounds, timestep controls, Coulomb fractio
   CPU execution only.
   Generated NSE requires the documented equilibrium-model eligibility; it is not
   a promise that every correct kinetic network admits an NSE bypass.
-- See [self-gravity domains](#self-gravity-domains) for geometry, boundary and root-grid constraints. External mass sources remain outside this capability. [AMR and plot variable vocabulary](#amr-and-plot-variable-vocabulary) gives Jeans field/refinement conditions and tested scope; [gravity validation](../validation/gravity/README.md) records coupled and performance scope.
+- See [self-gravity domains](#self-gravity-domains) for geometry, boundary and root-grid constraints. External mass sources remain outside this capability. [AMR and plot variable vocabulary](#amr-and-plot-variable-vocabulary) gives Jeans field/refinement conditions and tested scope; [gravity validation](../validation/README.md#gravity) records coupled and performance scope.
 - Runtime selection is string based, and several policy surfaces are compile-time
   or duck-typed contracts rather than a stable public ABI.
 - State repair and interface limiting can change conserved quantities; inspect

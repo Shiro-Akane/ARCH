@@ -37,6 +37,4 @@ if(BUILD_TESTING)
     arch_register_io_regression_tests()
 endif()
 
-# Runtime output directories are not part of the source-delivery archive.
-file(MAKE_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/output)
 include(cmake/project/CapabilitySummary.cmake)

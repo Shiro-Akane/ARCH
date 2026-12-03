@@ -18,7 +18,7 @@
 #include "amr/storage/Block.h"
 #include "driver/schedule/StageScheduler.h"
 #include "numerics/diffusion/DiffusionTypes.h"
-#include "numerics/diffusion/RKL2TimeIntegrator.h"
+#include "numerics/diffusion/DiffusionAMRStages.h"
 #include "physics/eos/IdealGas.h"
 
 namespace ThermalFiveDecayCases {
@@ -104,7 +104,8 @@ inline Result trajectory(int macrosteps) {
         context.boundary_start_time=context.step_start_time;context.boundary_step_dt=dt;
         const auto seed_energy=block.fluid_state.eng;
         const auto* seed_allocation=block.fluid_state.eng.data();
-        RKL2TimeIntegrator::integrate(block,eos,grid,config,dt,dt_fe,boundary);
+        Numerics::Diffusion::advance_single_rkl(
+            block, eos, grid, config, dt, dt_fe, boundary, arch::scheduler::RklMethod::RKL2);
         // Read the actual retained input from the producer's sole rotation plan.
         const auto plan=make_rkl_plan(RklMethod::RKL2,3);
         std::optional<StateSlot> seed_slot;

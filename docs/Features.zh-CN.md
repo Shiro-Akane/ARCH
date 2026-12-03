@@ -38,6 +38,6 @@
 | 三维柱／球坐标 | 完整方位角孤立域；CPU／CUDA | 柱坐标 `(r,z,phi)`、球坐标 `(r,theta,phi)`；轴线／极点使用对应的反射接合 |
 | 三类几何一至三维的支持范围 | 指定势／外法向梯度／线性 Robin 及用户边界 | 非周期域、环域或扇区域；周期方向匹配 AMR 拓扑，纯 Neumann 条件要求 Gauss 相容性；后端范围沿用各几何行 |
 
-域外质量源尚未纳入自引力计算。流体、热扩散、燃烧、自引力与 AMR 已有代表性 CPU／CUDA 耦合运行；模型与方法的具体组合条件见[方法与物理模块的组合](Reference.zh-CN.md#方法与物理模块的组合)。边界接口说明见[用户边界](guides/UserBoundaries.zh-CN.md)，受测配置、误差预算与处理后的证据见[引力验证](../validation/gravity/README.zh-CN.md)。
+域外质量源尚未纳入自引力计算。流体、热扩散、燃烧、自引力与 AMR 已有代表性 CPU／CUDA 耦合运行；模型与方法的具体组合条件见[方法与物理模块的组合](Reference.zh-CN.md#方法与物理模块的组合)。边界接口说明见[用户边界](guides/UserBoundaries.zh-CN.md)，受测配置、误差预算与处理后的证据见[引力验证](../validation/README.zh-CN.md#引力)。
 
 Jeans 场与细化指标 `JENS` 在 CPU 上支持受测的恒比热 IdealGas 均匀周期背景演化／续算。笛卡尔及原生二维柱坐标的 CUDA 当前状态／候选父块事务已受测，完整 GPU 科学演化／续算仍须独立验收；一般 EOS 与非均匀引力耦合的适用范围也待验证。配置条件和 `jeans_cells` 见[AMR 与 plot 变量词汇](Reference.zh-CN.md#amr-与-plot-变量词汇)。

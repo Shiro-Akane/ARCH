@@ -50,7 +50,11 @@ class FullInitialPreview(unittest.TestCase):
         registry = json.loads(subprocess.check_output([str(ARCH), "--list-cases"], cwd=self.cwd, env=ENV))
         caps = json.loads(subprocess.check_output([str(ARCH), "--preview-capabilities"], cwd=self.cwd, env=ENV))
         rows = {v["caseId"]: v for v in registry["cases"]}
-        self.assertEqual(set(rows), set(CASES), "new models need maintained coverage inputs")
+        self.assertEqual({name for name, row in rows.items() if row["initialFieldPreview"]},
+                         set(CASES), "approved models need maintained coverage inputs")
+        for name in rows.keys() - CASES.keys():
+            self.assertEqual(rows[name]["previewDimensions"], [])
+            self.assertFalse(rows[name]["initialAmrPreview"])
         self.assertEqual({v["caseId"] for v in caps["modelCapabilities"]}, set(CASES))
         for case, (_, text) in CASES.items():
             with self.subTest(case=case):
@@ -200,11 +204,16 @@ class FullInitialPreview(unittest.TestCase):
                                                              rel_tol=2e-13,abs_tol=1e-14), (geometry,key,index))
 
     def test_curved_inactive_coordinates_and_mesh_units(self):
+        caps = json.loads(subprocess.check_output([str(ARCH), "--preview-capabilities"], cwd=self.cwd, env=ENV))
+        sampling = caps["extensions"]["initialSampling"]
+        self.assertEqual(sampling["fieldCountByDimension"], [6, 7, 8])
+        self.assertEqual(sampling["fieldCountByGeometry"]["cartesian"], sampling["fieldCountByDimension"])
         for geometry in ("spherical", "cylindrical"):
             for dim in (1,2):
                 text = self.gaussian(geometry,dim)
                 options = ["--samples","3"] if dim == 1 else ["--samples-x1","3","--samples-x2","2"]
                 result = self.call("Gaussian",text,*options)
+                self.assertEqual(len(result["data"]["fields"]), sampling["fieldCountByGeometry"][geometry][dim-1])
                 fixed = {v["name"]:v for v in result["data"]["sampling"]["fixedCoordinates"]}
                 if geometry == "spherical":
                     self.assertEqual(fixed["theta"]["unit"],"rad")

@@ -12,7 +12,7 @@ import unittest
 
 ARCH = Path(sys.argv.pop(1)).resolve()
 ROOT = Path(sys.argv.pop(1)).resolve()
-BASE = (ROOT / "src/api/examples/configuration-v3-candidate/sod-valid.par").read_text()
+BASE = (ROOT / "tests/api/fixtures/configuration/sod-valid.par").read_text()
 ENV = dict(os.environ, OMP_NUM_THREADS="1", CUDA_VISIBLE_DEVICES="")
 
 def edit(text, key, value=None):
@@ -69,7 +69,7 @@ class ConfigurationV3(unittest.TestCase):
                          {"nblockx1", "nblockx2", "nblockx3", "lrefinemin", "lrefinemax"})
         text = "nblockx1=4\nnblockx2=0\nnblockx3=0\nlrefinemin=0\nlrefinemax=3\nmax_blocks=128\n"
         data = self.resources(text)["data"]
-        reference = json.loads((ROOT / "src/api/examples/local-workflow/sod-resources.json").read_text())["data"]
+        reference = json.loads((ROOT / "tests/api/fixtures/workflow/sod-resources.json").read_text())["data"]
         for key in ["rootBlocks", "dimension", "paddedCellsPerBlock", "configuredPoolCapacity",
                     "poolPreallocatedBaseBytes", "levels", "speciesCount", "oomPrediction"]:
             self.assertEqual(data[key], reference[key], key)

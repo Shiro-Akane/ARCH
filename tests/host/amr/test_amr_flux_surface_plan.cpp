@@ -807,8 +807,8 @@ void test_spherical_polar_real_mixed_rkl2()
         if(active_momentum&&active_energy)++nonzero_cf_stages;
     };
     expect(!control.RequireRefluxTopologyPlan(1).operations.empty(),"ordinary polar real RKL2 has no CF correction plan");
-    dispatch::ResolvedExecutionPlan plan{};plan.diffusion_integrator=dispatch::DiffusionIntegratorId::Rkl2;
-    const auto candidate=driver::calculate_timestep_candidates(runtime,workspace,eos,&plan);
+    const auto method = scheduler::RklMethod::RKL2;
+    const auto candidate=driver::calculate_timestep_candidates(runtime,workspace,eos,method);
     const double dt=8.*candidate.diffusion_forward_euler*diffusion.diff_cfl;
     const int stages=DiffFunction::compute_stages(DiffFunction::RKLOrder::Second,dt,
         candidate.diffusion_forward_euler,diffusion.diff_cfl,diffusion.max_stages);
@@ -843,7 +843,7 @@ void test_spherical_polar_real_mixed_rkl2()
         }
         {
             scheduler::ScopedStageBinding binding(context,runtime.handles());
-            driver::advance_diffusion(runtime,workspace,context,eos,&plan,macro,dt,candidate.diffusion_forward_euler);
+            driver::advance_diffusion(runtime,workspace,context,eos,method,macro,dt,candidate.diffusion_forward_euler);
         }
         validate_eos(StateSlot::Current);
         const auto after=totals();const auto& outward=runtime.diffusion_boundary_budget();
