@@ -2,24 +2,20 @@
 
 英文原文：[SimulationCase.md](SimulationCase.md)。英文版是唯一规范文本；若中英文内容不一致，以英文版为准。
 
-本文提供完成第一个 ARCH 算例的连续学习路径，建议按顺序阅读。完整参数目录和框架扩展接口集中在可搜索的[研究与 API 参考](../Reference.zh-CN.md)中。
+从 Sod 激波管开始。管内两侧的气体初始压力不同，计算开始后，激波会沿管道传播。你可以在输出中看到它的位置随时间变化。这个算例使用理想气体，无需额外的物理数据表。
 
-下方命令采用推荐的 Linux／WSL2 Bash。原生 Windows11 x64 共用同一 CPU 算例和 `.par` 格式；PowerShell、`ARCH.exe`、DLL 依赖及路径差异见并列的[构建说明](Build.zh-CN.md)和[路径说明](Studio.zh-CN.md#linux-与-windows-的路径)。复制来的 Linux `.par` 若含绝对路径，须先适配再原生执行。
-
-你不需要具备 CFD 背景也能快速上手。ARCH 会将流体离散为由网格单元组成的计算域，并在连续的时间步中不断更新它们的平均密度、动量和能量。一个“算例”定义了流体的初始状态、计算域边界以及底层的物理模型，而它配套的参数文件则负责指挥计算的具体执行方式。
-
-我们的第一个示例是激波管：两种不同状态的气体最初在一个清晰的界面相遇，随着它们的相互作用，会逐渐演化出传播的波。运行这个示例可以向你展示整个计算工作流，而且不需要任何核反应网络或外部的 EOS 状态方程表。在随后的章节中，我们会将你的输入选项与底层的物理方程联系起来，并教你如何编写自定义的初始条件。
+一个算例定义流体的初始状态和边界；配套的 `.par` 文件设置网格大小、输出目录等选项。完成第一次计算后，可以调整参数、比较结果，再尝试编写自己的初始条件。
 
 ## 1. 运行小型激波管
 
-先按照[根目录的 CPU 构建命令](../../README.zh-CN.md#构建)生成程序，再从仓库根目录运行一维 Sod 输入。
+先按[首页的 CPU 构建步骤](../../README.zh-CN.md#构建)生成程序。下面的命令用于 Linux 或 WSL2 的 Bash；原生 Windows 可用[命令提示符示例](../../README.zh-CN.md#首次运行)运行同一份 Sod 输入。从仓库根目录启动，这样输入文件里的相对路径会指向预期位置。
 
 ```bash
 export OMP_NUM_THREADS=4
 ./build/linux-core/bin/ARCH Sod simulation/Sod/Sod_beginner.par
 ```
 
-命令行契约始终为：
+换一个算例时，依次写出程序名、已注册的算例名和参数文件：
 
 ```text
 ./build/linux-core/bin/ARCH <registered-problem-name> <parameter-file>
@@ -27,7 +23,7 @@ export OMP_NUM_THREADS=4
 
 `Sod.cpp` 中的 `REGISTER_PROBLEM_CLASS` 将运行时名称注册为 `Sod`，目录负责组织源码和输入。成功运行后，日志、plot 文件和 checkpoint 会写入 `output/first_sod/`。
 
-这个教学输入使用了 64 个单元、HLLC 通量、MUSCL-MC 重构、SSPRK2 时间积分以及理想气体状态方程。它刻意关闭了 AMR、核燃烧、重力和扩散，因为它的主要目的是教学和基础的冒烟测试 (smoke testing)。
+这个教学输入使用了 64 个单元、HLLC 通量、MUSCL-MC 重构、SSPRK2 时间积分以及理想气体状态方程。这里关闭了 AMR、核燃烧、重力和扩散，方便在固定网格上观察气体运动。
 
 ## 2. 将问题理解为 CFD 计算
 

@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md) · [Build and select tests](../docs/guides/Build.md) · [Supported platforms](../docs/releases/PlatformSupport.md)
 
-The chapters below identify the executable checks, inputs and numerical references maintained in this tree. The quoted measurements belong to the historical configurations recorded with them. The v1.4.1 source tag preserves the original input identities, failures, logs and release qualifications. [Tagged validation records](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation)
+To check a result, find the section for the physics you ran. Each section points to an input, a reference and the error or physical quantity used for comparison. The quoted measurements apply to the recorded source, build, backend and input. The v1.4.1 tag preserves the previous run records, including failed checks. [Versioned validation records](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation)
 
 ## Running a check
 

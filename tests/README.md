@@ -2,23 +2,23 @@
 
 [中文](README.zh-CN.md) · [Build](../docs/guides/Build.md) · [Scientific validation](../validation/README.md)
 
-Engineering tests check mathematical leaves, interfaces, lifecycle and failure handling. Validation adds independent references and actual application endpoints. Tests do not require FLASH or another simulation program. Reuse accepted evidence only within its source/input/binary scope; rerun the owners affected by a change.
+Use the table below to pick a test for the part of ARCH you changed. Engineering tests exercise individual calculations, interfaces, resource handling and failure paths. Scientific validation compares a simulation with an independent reference. You can run the tests without installing FLASH or another simulation code. When using previous results, check which source, input and executable they covered.
 
 ## Choose the smallest meaningful check
 
 | Change | Entry | What it establishes |
 | --- | --- | --- |
-| Validation/build/report tooling or docs | `python3 -B tests/tooling`; architecture/documentation audits below | Complete runner/identity/resource and documentation contracts, not physical accuracy |
+| Validation/build/report tooling or docs | `python3 -B tests/tooling`; architecture/documentation audits below | Test discovery, report completeness, process limits and documentation links |
 | CPU mathematics, configuration, API, AMR or IO | Existing [Host](host/README.md) / API target and CTest | Its independent mathematical or interface assertions |
 | CUDA indexing, launches, allocation or residency | Existing [Device](cuda/README.md) target and applicable full-program short check | Actual device execution for that scope; Host results do not substitute |
 | Studio/Host | [Studio checks](../studio/tests/README.md) | Typed responses, request association, owned lifecycle and rendering/build contracts |
 | Scientific endpoint, convergence or coupled evolution | Owning [Validation](../validation/README.md) manifest/reference | Original error, conservation, topology and fresh-continuation requirements |
 
-Extend an existing assertion owner before creating another executable or probe. Keep independent references independent of production mathematics. Failure diagnosis uses a small reproducer; a larger matrix cannot explain an unresolved small failure. Long-run, sanitizer and fair CPU/GPU cost campaigns stay outside every-PR testing.
+Add new checks to the test that already covers the behavior. Use an independent calculation for a numerical reference so a mistake in the solver cannot also produce the expected answer. If a test fails, start with the smallest case that reproduces it. Run long simulations, sanitizer checks and controlled CPU/GPU timing comparisons separately from routine pull-request tests.
 
 ## Tooling and current documentation
 
-Use Python 3.10+ with NumPy/h5py, Git and CMake. Linux resource tests need `/proc`, pidfd and child-process support. This workstation uses the existing `work` environment for scientific Python; the resource suite uses the system Python that provides pidfd. A missing facility or skipped control is not complete verification.
+Use Python 3.10+ with NumPy/h5py, Git and CMake. Linux resource tests need `/proc`, pidfd and child-process support. For those tests, choose a Python interpreter that provides `os.pidfd_open` and record any checks skipped because a facility is missing.
 
 ```bash
 python3 tools/audit_architecture.py .

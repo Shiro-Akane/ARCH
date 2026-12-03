@@ -2,40 +2,7 @@
 
 [中文](Build.zh-CN.md) · [Quick start](../../README.md#build) · [Studio](Studio.md)
 
-ARCH uses one CMake project for Linux, WSL2 and native Windows 11 x64. **Linux is recommended for scientific work.** Windows provides the same CPU, CUDA and Studio features within the documented [feature scope](../Features.md), with newer platform support that may still have instability or bugs.
-
-## From source to CUDA and Studio
-
-With the [platform tools](#tools-and-dependencies) installed, run these four commands from the repository root.
-
-Linux / WSL2:
-
-```bash
-cmake -DARCH_PROFILE=linux-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
-cmake --preset linux-desktop-with-cuda
-cmake --build --preset linux-desktop-with-cuda
-build/linux-desktop-with-cuda/bin/arch-studio
-```
-
-Windows, in an **MSVC 14.44 x64 Developer Command Prompt** with native Node 24+ and GNU objdump available:
-
-```bat
-cmake -DARCH_PROFILE=windows-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
-cmake --preset windows-desktop-with-cuda
-cmake --build --preset windows-desktop-with-cuda
-build\windows-desktop-with-cuda\bin\arch-studio.cmd
-```
-
-Studio opens an empty project-selection page. Select your project, its build and executable, then a registered model and `.par`; see the [illustrated guide](Studio.md). Both builds provide CPU and CUDA execution. The parameter file's `compute_backend = cpu`, `cuda` or `auto` chooses the backend at runtime.
-
-| Step | What it does | When to repeat it |
-| --- | --- | --- |
-| Prepare | Selects native tools, validates an existing HDF5 C++/HL installation or builds matching HDF5, and records local choices | First setup or when changing tools/dependency locations |
-| Configure | Reads the selected profile, supplies HighFive/KLU through the existing dependency setup and generates build instructions | After changing CMake options |
-| Build | Compiles Core and, for a desktop profile, Studio and its native helpers | After source changes |
-| Launch | Opens Studio; Core can also run directly from `bin/ARCH` or `bin/ARCH.exe` | Each session |
-
-The initial preparation/configuration downloads dependencies when needed. Repeated builds reuse them. Build directories and compiler ABIs stay separate; source-checkout Studio dependencies also belong to their host OS.
+Choose what you want to build: the command-line program, GPU support, or the Studio desktop. The table below gives the name to use for each combination. For a first CPU build, the [quick start](../../README.md#build) takes you from installing the tools to running Sod. Linux is recommended for scientific work. The [platform guide](../releases/PlatformSupport.md) lists the tested Windows configurations.
 
 <a id="cpu-build"></a>
 <a id="cuda-build"></a>
@@ -94,7 +61,7 @@ pacman -Syu
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
 ```
 
-Reopen UCRT64 if the update requests it. Install native Git, then use **PowerShell** for the ARCH commands. Add the UCRT64 tools to that terminal before preparation, configuration and compilation:
+If the update closes the terminal, reopen UCRT64 and repeat the update before installing the packages. With Git for Windows installed, use Command Prompt as in the [quick start](../../README.md#build). If you prefer **PowerShell**, select the UCRT64 tools in that window before running the same CMake commands:
 
 ```powershell
 $env:Path = 'C:/msys64/ucrt64/bin;' + $env:Path
@@ -117,6 +84,39 @@ Make CMake, Ninja, Git and NVCC available in that terminal, then run the Windows
 MSVC 14.38 fails an existing NaN contract check. NVIDIA's [CUDA 12.9 compiler table](https://docs.nvidia.com/cuda/archive/12.9.1/cuda-installation-guide-microsoft-windows/index.html) lists the 193x family; the 14.44 configuration above is ARCH's separately tested combination. Select another toolkit/toolset only after checking compatibility, without `--allow-unsupported-compiler`.
 
 ARCH uses `/openmp:llvm /openmp:experimental` on MSVC. CMake locates `libomp140.x86_64.dll` during configuration under the selected toolset's `Microsoft.VC143.OpenMP.LLVM` directory. This [Microsoft runtime](https://learn.microsoft.com/en-us/cpp/build/reference/openmp-enable-openmp-2-0-support?view=msvc-170) is nonredistributable and remains in the installed toolchain.
+
+## From source to CUDA and Studio
+
+With the [platform tools](#tools-and-dependencies) installed, run these four commands from the repository root.
+
+Linux / WSL2:
+
+```bash
+cmake -DARCH_PROFILE=linux-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-desktop-with-cuda
+cmake --build --preset linux-desktop-with-cuda
+build/linux-desktop-with-cuda/bin/arch-studio
+```
+
+Windows, in an **MSVC 14.44 x64 Developer Command Prompt** with native Node 24+ and GNU objdump available:
+
+```bat
+cmake -DARCH_PROFILE=windows-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
+cmake --preset windows-desktop-with-cuda
+cmake --build --preset windows-desktop-with-cuda
+build\windows-desktop-with-cuda\bin\arch-studio.cmd
+```
+
+Studio opens an empty project-selection page. Select your project, its build and executable, then a registered model and `.par`; see the [illustrated guide](Studio.md). Both builds provide CPU and CUDA execution. The parameter file's `compute_backend = cpu`, `cuda` or `auto` chooses the backend at runtime.
+
+| Step | What it does | When to repeat it |
+| --- | --- | --- |
+| Prepare | Selects native tools, validates an existing HDF5 C++/HL installation or builds matching HDF5, and records local choices | First setup or when changing tools/dependency locations |
+| Configure | Reads the selected profile, supplies HighFive/KLU through the existing dependency setup and generates build instructions | After changing CMake options |
+| Build | Compiles Core and, for a desktop profile, Studio and its native helpers | After source changes |
+| Launch | Opens Studio; Core can also run directly from `bin/ARCH` or `bin/ARCH.exe` | Each session |
+
+The initial preparation/configuration downloads dependencies when needed. Repeated builds reuse them. Build directories and compiler ABIs stay separate; source-checkout Studio dependencies also belong to their host OS.
 
 ## Run and select paths
 

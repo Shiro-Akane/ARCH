@@ -1,8 +1,6 @@
 # Physics model notes
 
-For supported models and runtime choices, read the [Reference](../Reference.md).
-For measured accuracy, use the [Validation index](../../validation/README.md).
-This directory explains model origins and links the maintained model contracts.
+Use this directory to find the sources of the physical models and data tables used by ARCH. The [Reference](../Reference.md) lists model settings, and the [validation guide](../../validation/README.md) gives measured errors for the published test cases.
 
 ## Model provenance
 

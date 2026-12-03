@@ -3,26 +3,20 @@
 Chinese translation: [SimulationCase.zh-CN.md](SimulationCase.zh-CN.md). The English file
 is the authoritative source text.
 
-This guide is the continuous learning path for a first ARCH case. Complete it in
-order; the exact parameter catalogue and framework extension interfaces are kept
-in the searchable [Research and API Reference](../Reference.md).
+Start by running Sod. Two gases at different pressures meet in a tube. As the calculation advances, a shock travels down the tube. You can follow its motion in the output. This example uses an ideal gas and needs no external physics tables.
 
-Command examples below use Linux/WSL2 Bash, the recommended route. Native Windows11 x64 uses the same CPU case and `.par` format; follow the paired [build instructions](Build.md) and [path notes](Studio.md#paths-on-linux-and-windows) for PowerShell, `ARCH.exe`, DLL dependencies and host-specific input paths. Linux absolute paths inside a copied `.par` must be adapted before native Windows execution.
-
-You don't need a CFD background to get started. ARCH represents the fluid as a mesh of discrete cells, updating their average density, momentum, and energy over successive time steps. A 'case' defines the initial fluid state, the domain boundaries, and the underlying physical models, while its accompanying parameter file dictates exactly how the calculation is executed.
-
-Our first example is a shock tube: two different gas states initially meet at a sharp interface, and waves develop as they interact. Running this example demonstrates the complete workflow without requiring a nuclear reaction network or an external EOS table. Later sections will connect your input choices to the underlying equations and show you how to write your own custom initializer.
+A case defines the initial state and boundaries. Its `.par` file sets options such as the grid size and output directory. After the first run you can change those options, compare the results and write initial conditions for your own case.
 
 ## 1. Run a small shock tube
 
-Build the executable using the [CPU quick start](../../README.md#build), then run the one-dimensional Sod input from the repository root.
+Build ARCH using the [CPU quick start](../../README.md#build). The command below uses Linux or WSL2 Bash. On native Windows, use the [Command Prompt example](../../README.md#first-run) with the same Sod input. Start in the repository root so relative paths in the input resolve correctly.
 
 ```bash
 export OMP_NUM_THREADS=4
 ./build/linux-core/bin/ARCH Sod simulation/Sod/Sod_beginner.par
 ```
 
-The command-line contract is always:
+To run another case, supply its registered name followed by its parameter file:
 
 ```text
 ./build/linux-core/bin/ARCH <registered-problem-name> <parameter-file>
@@ -32,7 +26,7 @@ The command-line contract is always:
 directory organizes its source and inputs. A successful run writes its log,
 plot files, and checkpoints to `output/first_sod/`.
 
-This teaching input uses 64 cells, HLLC fluxes, MUSCL-MC reconstruction, SSPRK2 time integration, and an ideal gas equation of state. It intentionally disables AMR, nuclear burning, gravity, and diffusion, as its primary purpose is teaching and basic smoke testing.
+This teaching input uses 64 cells, HLLC fluxes, MUSCL-MC reconstruction, SSPRK2 time integration, and an ideal gas equation of state. AMR, nuclear burning, gravity and diffusion are turned off so you can follow the motion of the gas on a fixed grid.
 
 ## 2. Read the problem as a CFD calculation
 

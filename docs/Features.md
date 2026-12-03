@@ -1,8 +1,8 @@
 # ARCH feature list
 
-[中文](Features.zh-CN.md) · [Case guide](guides/SimulationCase.md) · [Parameter and API reference](Reference.md) · [Validation scope](../validation/README.md)
+[中文](Features.zh-CN.md) · [Case guide](guides/SimulationCase.md)
 
-Use this page to choose the capabilities needed for a simulation. The reference defines configuration and combination rules; validation records identify the tested scientific scope. Inputs, outputs and physical constants use CGS units.
+Use the table to choose a physical model, grid or solver for your case. For settings that work together, see the [parameter reference](Reference.md). For accuracy measurements and the cases tested, see [validation](../validation/README.md). Inputs, outputs and physical constants use centimetre–gram–second (CGS) units.
 
 Linux is recommended. Native Windows 11 x64 provides the CPU/CUDA and Studio functionality listed below, with possible platform-specific instability or bugs. See [Platform support](releases/PlatformSupport.md) for toolchains and limitations, and [Build](guides/Build.md) for installation.
 

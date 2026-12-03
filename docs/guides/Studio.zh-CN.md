@@ -2,7 +2,7 @@
 
 [English](Studio.md) · [构建与安装](Build.zh-CN.md) · [参数参考](../Reference.zh-CN.md)
 
-Studio 是用于准备计算、预览初始状态、运行算例和查看 HDF5 输出的桌面工作台。Linux 与 Windows 使用相同的界面。推荐使用 Linux 进行科学计算；原生 Windows 11 提供对应的 CPU／CUDA 工作流，但适配较新，可能仍有平台相关 bug。具体要求见[平台支持](../releases/PlatformSupport.zh-CN.md)。
+准备好项目和编译出的 ARCH 程序后，就可以用 Studio 编辑参数、预览初始状态、启动计算，再查看输出的 HDF5 文件。以下步骤在 Linux 和原生 Windows 11 上使用同一套界面。已测试的配置与 Windows 平台限制见[平台说明](../releases/PlatformSupport.zh-CN.md)。
 
 ## 打开项目
 

@@ -1,14 +1,10 @@
 # Simulation problems and example inputs
 
-Each directory owns a problem's initialization and any reusable example `.par`
-files. Problems register a runtime name and hand their initial state to the
-common driver; backend selection and physics algorithms remain outside the
-problem definition.
+Each directory contains the initial conditions for a problem and any example `.par` files that go with it. The name you pass to ARCH is the problem’s registered name. The catalogue below lists it alongside the source and inputs.
 
 Start with the [simulation guide](../docs/guides/SimulationCase.md)
 ([Chinese](../docs/guides/SimulationCase.zh-CN.md)) and the small
-[Sod input](Sod/Sod_beginner.par). A directory name need not equal its registered
-runtime name; the catalogue below gives the actual names.
+[Sod input](Sod/Sod_beginner.par).
 
 | Directory | Runtime name | Purpose |
 |---|---|---|

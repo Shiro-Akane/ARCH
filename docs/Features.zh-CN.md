@@ -1,8 +1,8 @@
 # ARCH 功能清单
 
-[English](Features.md) · [算例指南](guides/SimulationCase.zh-CN.md) · [参数与接口参考](Reference.zh-CN.md) · [验证范围](../validation/README.zh-CN.md)
+[English](Features.md) · [算例指南](guides/SimulationCase.zh-CN.md)
 
-本页用于选择算例所需的能力。表中列的是现行实现；具体参数、可组合条件和科学验收范围分别见参考手册与验证记录。输入、输出和物理常数统一使用 CGS。
+可以从表中选择算例所需的物理模型、网格和求解方法。哪些参数能搭配使用，见[参数参考](Reference.zh-CN.md)；哪些算例已做过对照、误差有多大，见[验证记录](../validation/README.zh-CN.md)。输入、输出和物理常数统一使用厘米－克－秒制（CGS）。
 
 推荐 Linux；原生 Windows 11 x64 提供下表中的 CPU／CUDA 与 Studio 功能，但可能仍有平台相关的不稳定性和缺陷。工具链与限制见[平台支持](releases/PlatformSupport.zh-CN.md)，安装见[构建指南](guides/Build.zh-CN.md)。
 

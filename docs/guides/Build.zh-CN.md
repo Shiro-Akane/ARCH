@@ -2,46 +2,12 @@
 
 [English](Build.md) · [快速开始](../../README.zh-CN.md#构建) · [Studio](Studio.zh-CN.md)
 
-ARCH 在 Linux、WSL2 和原生 Windows 11 x64 上使用同一个 CMake 项目。**科学计算推荐使用 Linux。** Windows 在[功能清单](../Features.zh-CN.md)所列范围内提供相同的 CPU、CUDA 和 Studio 功能，但较新的平台支持可能仍有不稳定性和缺陷。
-
-<a id="from-source-to-cuda-and-studio"></a>
-## 从源码构建 CUDA 与 Studio
-
-安装[对应平台的工具](#tools-and-dependencies)后，从仓库根目录执行四条命令。
-
-Linux／WSL2：
-
-```bash
-cmake -DARCH_PROFILE=linux-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
-cmake --preset linux-desktop-with-cuda
-cmake --build --preset linux-desktop-with-cuda
-build/linux-desktop-with-cuda/bin/arch-studio
-```
-
-Windows，在可用原生 Node 24+ 和 GNU objdump 的 **MSVC 14.44 x64 Developer Command Prompt** 中执行：
-
-```bat
-cmake -DARCH_PROFILE=windows-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
-cmake --preset windows-desktop-with-cuda
-cmake --build --preset windows-desktop-with-cuda
-build\windows-desktop-with-cuda\bin\arch-studio.cmd
-```
-
-Studio 打开空白的项目选择页。选择项目、构建目录与执行物，再选择已注册模型和 `.par`；界面用法见[图解指南](Studio.zh-CN.md)。两种构建都具备 CPU 和 CUDA 执行能力，通过参数文件的 `compute_backend = cpu`、`cuda` 或 `auto` 在运行时选择后端。
-
-| 步骤 | 作用 | 何时重复 |
-| --- | --- | --- |
-| Prepare：准备 | 选择原生工具，验证现有 HDF5 C++/HL 或构建同 ABI 的 HDF5，记录本机配置 | 首次设置，或更换工具／依赖位置时 |
-| Configure：配置 | 读取 profile，通过已有依赖入口提供 HighFive/KLU，生成编译规则 | 修改 CMake 选项后 |
-| Build：编译 | 编译 Core；desktop profile 同时编译 Studio 和所需原生辅助程序 | 修改源码后 |
-| Launch：启动 | 打开 Studio；也可直接运行 `bin/ARCH` 或 `bin/ARCH.exe` | 每次使用时 |
-
-首次准备和配置会按需下载依赖，之后的构建会复用它们。各操作系统和编译器 ABI 使用独立的构建目录；源码目录内的 Studio 依赖也分别属于所在的操作系统。
+先选要安装的功能：命令行程序、GPU 支持或 Studio 桌面。下表列出每种组合对应的构建名称。首次使用 CPU 时，可以按[首页步骤](../../README.zh-CN.md#构建)从安装工具一直做到运行 Sod。科学计算推荐 Linux；原生 Windows 的已测试配置见[平台说明](../releases/PlatformSupport.zh-CN.md)。
 
 <a id="cpu-build"></a>
 <a id="cuda-build"></a>
-<a id="native-windows-cpu-and-cuda"></a>
 <a id="choose-a-profile"></a>
+<a id="native-windows-cpu-and-cuda"></a>
 ## 选择构建 profile
 
 准备、配置和编译三步使用同一个 profile 名。构建目录统一为 `build/<profile>/`，执行物位于其 `bin/` 下。
@@ -99,7 +65,7 @@ pacman -Syu
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
 ```
 
-若更新要求关闭终端，重新打开 UCRT64 后继续。安装原生 Git，再用 **PowerShell** 执行 ARCH 命令。准备、配置和编译前，将 UCRT64 工具加入该终端的 PATH：
+若更新时终端关闭，重新打开 UCRT64 并再次运行更新，再安装软件包。安装 Git for Windows 后，可以像[首页示例](../../README.zh-CN.md#构建)那样使用命令提示符。如果习惯用 **PowerShell**，先在该窗口设置工具路径，再执行相同的 CMake 命令：
 
 ```powershell
 $env:Path = 'C:/msys64/ucrt64/bin;' + $env:Path
@@ -123,6 +89,40 @@ call "C:\Tools\VS2022\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 -vcva
 MSVC 14.38 无法通过已有的 NaN 契约检查。NVIDIA 的 [CUDA 12.9 编译器表](https://docs.nvidia.com/cuda/archive/12.9.1/cuda-installation-guide-microsoft-windows/index.html)列出 193x 系列；上述 14.44 是 ARCH 独立测试的组合。选择其他 Toolkit／toolset 时需确认兼容性，不使用 `--allow-unsupported-compiler` 绕过检查。
 
 ARCH 在 MSVC 上使用 `/openmp:llvm /openmp:experimental`。CMake 配置阶段从所选 toolset 的 `Microsoft.VC143.OpenMP.LLVM` 目录定位 `libomp140.x86_64.dll`。该 [Microsoft 运行库](https://learn.microsoft.com/en-us/cpp/build/reference/openmp-enable-openmp-2-0-support?view=msvc-170)不可再分发，保留在本机工具链安装中。
+
+<a id="from-source-to-cuda-and-studio"></a>
+## 从源码构建 CUDA 与 Studio
+
+安装[对应平台的工具](#tools-and-dependencies)后，从仓库根目录执行四条命令。
+
+Linux／WSL2：
+
+```bash
+cmake -DARCH_PROFILE=linux-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-desktop-with-cuda
+cmake --build --preset linux-desktop-with-cuda
+build/linux-desktop-with-cuda/bin/arch-studio
+```
+
+Windows，在可用原生 Node 24+ 和 GNU objdump 的 **MSVC 14.44 x64 Developer Command Prompt** 中执行：
+
+```bat
+cmake -DARCH_PROFILE=windows-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
+cmake --preset windows-desktop-with-cuda
+cmake --build --preset windows-desktop-with-cuda
+build\windows-desktop-with-cuda\bin\arch-studio.cmd
+```
+
+Studio 打开空白的项目选择页。选择项目、构建目录与执行物，再选择已注册模型和 `.par`；界面用法见[图解指南](Studio.zh-CN.md)。两种构建都具备 CPU 和 CUDA 执行能力，通过参数文件的 `compute_backend = cpu`、`cuda` 或 `auto` 在运行时选择后端。
+
+| 步骤 | 作用 | 何时重复 |
+| --- | --- | --- |
+| Prepare：准备 | 选择原生工具，验证现有 HDF5 C++/HL 或构建同 ABI 的 HDF5，记录本机配置 | 首次设置，或更换工具／依赖位置时 |
+| Configure：配置 | 读取 profile，通过已有依赖入口提供 HighFive/KLU，生成编译规则 | 修改 CMake 选项后 |
+| Build：编译 | 编译 Core；desktop profile 同时编译 Studio 和所需原生辅助程序 | 修改源码后 |
+| Launch：启动 | 打开 Studio；也可直接运行 `bin/ARCH` 或 `bin/ARCH.exe` | 每次使用时 |
+
+首次准备和配置会按需下载依赖，之后的构建会复用它们。各操作系统和编译器 ABI 使用独立的构建目录；源码目录内的 Studio 依赖也分别属于所在的操作系统。
 
 <a id="run-and-select-paths"></a>
 ## 运行与路径

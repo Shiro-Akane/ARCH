@@ -2,7 +2,7 @@
 
 [中文](Studio.zh-CN.md) · [Build and installation](Build.md) · [Parameter reference](../Reference.md)
 
-Studio is a desktop workbench for preparing a calculation, previewing its initial state, running it and inspecting HDF5 output. Linux and Windows use the same workspaces. Linux is recommended for scientific runs; native Windows 11 supports the corresponding CPU/CUDA workflow, with newer platform support that may still have bugs. See [platform requirements](../releases/PlatformSupport.md).
+Start with a project and an ARCH executable. In Studio you can edit a parameter, preview the initial conditions, start a simulation and inspect the resulting HDF5 files. The steps below use the same interface on Linux and native Windows 11. The [platform guide](../releases/PlatformSupport.md) lists the tested configurations and Windows limitations.
 
 ## Open a project
 

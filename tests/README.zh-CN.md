@@ -2,23 +2,23 @@
 
 [English](README.md) · [构建](../docs/guides/Build.zh-CN.md) · [科学验证](../validation/README.zh-CN.md)
 
-工程测试检查数学叶、接口、生命周期和失败处理；科学验证补充独立参考与实际程序终点。不需要安装 FLASH 或其他模拟软件。旧证据只在其源码、输入、执行物及适用范围内复用，修改后运行受影响的原测试所有者。
+改了 ARCH 的哪一部分，就从下表找到对应的测试。工程测试检查单项计算、接口、资源释放和出错时的行为。科学验证把实际模拟的结果与独立参考解或参考数据比较。运行这些测试无需安装 FLASH 等其他模拟程序。引用已有结果时，请核对当时所用的源码、输入和可执行程序。
 
 ## 选择最小有效检查
 
 | 改动 | 入口 | 能证明什么 |
 | --- | --- | --- |
-| 验证／构建／报告工具或文档 | `python3 -B tests/tooling`，以及下方架构／链接审查 | 运行器、身份、资源和当前文档契约，不是物理精度 |
+| 验证／构建／报告工具或文档 | `python3 -B tests/tooling`，以及下方架构／链接审查 | 测试发现、报告完整性、进程资源限制和文档链接 |
 | CPU 数学、配置、API、AMR 或 IO | 既有 [Host](host/README.md)／API 目标及 CTest | 对应独立数学或接口断言 |
 | CUDA 索引、launch、分配或驻留 | 既有 [Device](cuda/README.md) 目标及适用整程序短测 | 对应范围的真实设备执行，不能由 Host 结果代签 |
 | Studio／Host | [Studio 检查](../studio/tests/README.md) | 类型响应、请求身份、进程生命周期、渲染及构建契约 |
 | 科学终点、收敛或耦合演化 | 对应 [Validation](../validation/README.zh-CN.md) 清单／参考 | 原误差、守恒、拓扑和新进程续算要求 |
 
-优先扩展既有断言所有者，不为每个参数新建程序或探针。独立参考不能调用生产算法制造共同错误。失败先用最小复现定位，不以更大矩阵掩盖尚未解释的失败。长程、sanitizer 和公平 CPU/GPU 成本对照不进入每次 PR。
+新增检查时，先找到已覆盖这项行为的测试。数值参考解应独立计算，避免求解器和预期结果出现同一个错误。测试失败时，先找到能复现问题的最小算例。长时间演化、内存错误检测和控制条件下的 CPU/GPU 耗时对比分别安排。
 
 ## 不需要 GPU 的工具检查
 
-使用 Python 3.10+、NumPy/h5py、Git 和 CMake。Linux 资源检查需要 `/proc`、pidfd 和子进程支持。本工作站科学 Python 使用已有 `work` 环境；资源套件使用提供 pidfd 的系统 Python。设施缺失或跳过不表示完整验证。
+使用 Python 3.10+、NumPy/h5py、Git 和 CMake。Linux 资源检查需要 `/proc`、pidfd 和子进程支持。运行资源测试时，选用提供 `os.pidfd_open` 的 Python，并记录因缺少环境支持而跳过的检查。
 
 ```bash
 python3 tools/audit_architecture.py .

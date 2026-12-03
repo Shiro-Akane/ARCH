@@ -2,7 +2,7 @@
 
 [English](README.md) · [构建与测试选择](../docs/guides/Build.zh-CN.md) · [平台支持](../docs/releases/PlatformSupport.zh-CN.md)
 
-以下各节列出现行验证入口、物理参考、验收界限和代表性实测值。文中的历史数值属于记录所标识的源码、构建、后端和输入。v1.4.1 源码标签保留原始身份、失败记录及对应版本的验收范围。[带版本的验证记录](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation)
+核对计算结果时，先找到对应的物理问题。每节都给出可用的输入、参考解或参考数据，以及用来比较的物理量或误差。文中的实测值对应当时的源码、构建、计算后端和输入。v1.4.1 标签中保留了原始运行记录，包括未通过的检查。[按版本查看验证记录](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation)
 
 ## 运行检测
 

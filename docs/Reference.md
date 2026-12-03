@@ -4,15 +4,12 @@ Chinese translation: [Reference.zh-CN.md](Reference.zh-CN.md). The English file
 is the authoritative source text; interface and behavior changes must be made
 here first.
 
-This searchable reference follows the declarations and dispatch paths in the
-current source tree. The student workflow is in
-[`docs/guides/SimulationCase.md`](guides/SimulationCase.md).
+Use this reference when you want to change a parameter or write a case. A *case* defines the initial state, a *policy* selects a numerical method or physical model, and a *backend* runs the calculation on the CPU or GPU. An API contract describes the inputs a call accepts, the results it returns and the assumptions it makes. For a worked example, follow the [Sod case guide](guides/SimulationCase.md).
 
-Think of this document as a lookup guide for use after your first successful run. In ARCH terminology, a *case* defines the initial fluid state, a *policy* represents a swappable numerical method or physical model, and a *backend* dictates whether execution happens on the CPU or GPU. Additionally, an API defines the exact functions and data types available to you, and its corresponding *contract* spells out the inputs, outputs, and assumptions you can safely rely on.
+These terms follow a calculation from the grid to the updated fluid state:
 
-Our primary numerical terminology mirrors the physical flow of the calculation:
 - A **mesh** divides the continuous space into discrete cells.
-- **Reconstruction** estimates values exactly at cell faces.
+- **Reconstruction** estimates the fluid state at cell faces.
 - A **flux** quantifies the physical transport across each of those faces.
 - A **time integrator** then steps the overall cell state forward in time.
 - The **equation of state (EOS)** closes the system by relating thermodynamic quantities like pressure, density, and internal energy.

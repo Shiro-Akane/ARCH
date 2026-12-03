@@ -5,4 +5,4 @@ custom reaction network. Examples illustrate extension interfaces; reusable
 simulation problems and their parameter files live in
 [simulation/](../simulation/README.md).
 
-For detailed build and runtime choices, always refer to the [documentation index](../docs/README.md). Measured scientific cases and their formal acceptance budgets rigorously belong in the [Validation](../validation/README.md) module.
+For a first calculation, follow the [build and run instructions](../README.md#build). To compare a result with a reference solution, see [Validation](../validation/README.md).
