@@ -104,6 +104,8 @@ ARCH 统一使用 **CGS 单位**：长度 cm、时间 s、密度 g/cm³、压力
 
 Studio 将参数编辑、Configure/Build、初始场与初始 AMR 预览、Run/Restart 和只读 Plotfile 查看放在同一桌面工作台中。
 
+Core 在集群上时，一套桌面即可轮流访问已登记的构建。[只安装 GUI](docs/guides/Build.zh-CN.md#package-the-desktop) · [连接并核对目标](docs/guides/Studio.zh-CN.md#在集群上运行)
+
 ![ARCH Studio 中的二维 Sedov 密度场和自适应网格结构](docs/guides/images/studio-overview.png)
 
 *查看演化后的密度场、显示自适应网格，并查询实际存储的单元值。[图解 Studio 指南](docs/guides/Studio.zh-CN.md)介绍配置、预览和结果查看。*

@@ -90,6 +90,47 @@ MSVC 14.38 无法通过已有的 NaN 契约检查。NVIDIA 的 [CUDA 12.9 编译
 
 ARCH 在 MSVC 上使用 `/openmp:llvm /openmp:experimental`。CMake 配置阶段从所选 toolset 的 `Microsoft.VC143.OpenMP.LLVM` 目录定位 `libomp140.x86_64.dll`。该 [Microsoft 运行库](https://learn.microsoft.com/en-us/cpp/build/reference/openmp-enable-openmp-2-0-support?view=msvc-170)不可再分发，保留在本机工具链安装中。
 
+<a id="studio-deployment"></a>
+## 按用途部署 Studio
+
+| 你的用法 | 本机准备 | 集群端准备 |
+| --- | --- | --- |
+| 桌面只连接远端 | 安装同系统的 x64 桌面包和系统 OpenSSH。已有包可直接复制；自行打包见[打包桌面](#package-the-desktop)。 | Linux Studio Host 和一个已登记的 Core 构建。 |
+| 在本机编辑并计算 | 选择 `linux-desktop` 或 `windows-desktop` 一起构建 CPU Core 和 Studio。要用本机 GPU，选择对应的 `*-desktop-with-cuda`。这个桌面也能连接远端。 | 只在使用 SSH 时需要。 |
+| 为集群提供计算 | 可在工作站打包 Host。 | 准备同一工程的 Ninja 构建、科学运行库和 Linux Node 24+。已有合用的 Core 可直接登记。 |
+
+**本机完整安装。** 准备好对应平台的工具后，从仓库根目录执行以下 CPU 构建命令。[工具与依赖](#tools-and-dependencies)
+
+Linux／WSL2
+
+```bash
+cmake -DARCH_PROFILE=linux-desktop -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-desktop
+cmake --build --preset linux-desktop --target arch-studio --parallel 1
+build/linux-desktop/bin/arch-studio
+```
+
+Windows PowerShell（已准备好 UCRT64、Node 和 GNU objdump）
+
+```powershell
+cmake -DARCH_PROFILE=windows-desktop -P cmake/dependencies/Prepare.cmake
+cmake --preset windows-desktop
+cmake --build --preset windows-desktop --target arch-studio --parallel 1
+& .\build\windows-desktop\bin\arch-studio.cmd
+```
+
+已有本地 Core 构建的用户也可[在原目录中启用 Studio](#build-and-launch-the-desktop)。需要本地 CUDA 时，使用[两种平台的完整 CUDA 桌面命令](#from-source-to-cuda-and-studio)。
+
+**部署远端。** 若站点已有合用的 ARCH 执行物和原 Ninja 构建目录，保留其路径并在 Host 中登记即可。首次编译时，在站点准许的构建环境中选择 `linux-core` 或 `linux-core-with-cuda`。以下命令构建 CPU 版本。
+
+```bash
+cmake -DARCH_PROFILE=linux-core -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-core
+cmake --build --preset linux-core --target ARCH --parallel 1
+```
+
+工作站在 `studio/` 中执行 `npm ci`，再执行 `npm run ssh:package-host -- --workbench`。将 `.local/ssh-workbench/` 的完整内容放入站点准许的目录，配置固定 SSH 入口和站点的工程、构建名。远端使用 Linux Node 24+，无需安装 npm 或 Electron。仅需只读查询时可改用 `npm run ssh:package-host`。[站点部署示例](../../studio/desktop/README.md#inspect-an-existing-build-over-ssh) · [连接并核对目标](Studio.zh-CN.md#在集群上运行)
+
 <a id="from-source-to-cuda-and-studio"></a>
 ## 从源码构建 CUDA 与 Studio
 
@@ -199,9 +240,17 @@ Core profile 已保留 GNU 构建输入证据。给任意手工 GNU 构建目录
 <a id="package-the-desktop"></a>
 ### 打包桌面
 
-如果 Core 在集群上，本机只用 GUI，可以在另一台相同操作系统的 x64 机器上制作 Studio 桌面包。在 `studio/` 依次执行 `npm ci` 和 `npm run desktop:package`，把生成的整个平台目录复制到本机，即可从启动器选择 SSH 工程。本机无需编译科学 Core。[桌面包与运行要求](../../studio/desktop/README.md#package-layout)
+如果手头已经有与客户端系统相同的 x64 桌面包，直接复制下表中的整个平台目录，按对应入口启动。自行制作时，在同系统、同架构的打包机上准备带许可证的官方 Node 24+，从仓库根目录执行以下命令。
 
-如果也需要本机 Core，可在目标操作系统中使用已配置的桌面构建目录一起构建：
+```text
+cd studio
+npm ci
+npm run desktop:package
+```
+
+在 Windows PowerShell 中也可用 `npm.cmd` 执行这两条 npm 命令。这条路径只构建 GUI。使用桌面包的客户端需要图形环境、Electron 系统库和系统 OpenSSH，本地原生 Core 的编译量为零。[桌面包与运行要求](../../studio/desktop/README.md#package-layout)
+
+已通过 CMake 构建完整 Studio 的用户，也可以从相应构建目录生成桌面包。
 
 ```text
 cmake --build build/linux-desktop-with-cuda --target arch-studio-package --parallel 1

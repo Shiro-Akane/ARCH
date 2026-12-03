@@ -104,6 +104,8 @@ ARCH uses **CGS units**: length in cm, time in s, density in g/cm³, pressure an
 
 Studio brings parameter editing, Configure/Build, initial-field and initial-AMR Preview, Run/Restart and read-only Plotfile viewing into one desktop workbench.
 
+If Core runs on a cluster, a single desktop can visit your registered builds in turn. [GUI-only installation](docs/guides/Build.md#package-the-desktop) · [Connect and check the target](docs/guides/Studio.md#run-on-a-cluster)
+
 ![ARCH Studio displaying a two-dimensional Sedov density field with adaptive mesh structure](docs/guides/images/studio-overview.png)
 
 *Inspect an evolved density field, display the adaptive mesh and query stored cell values. The [illustrated Studio guide](docs/guides/Studio.md) walks through configuration, preview and output inspection.*

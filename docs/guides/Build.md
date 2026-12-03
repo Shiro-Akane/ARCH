@@ -85,6 +85,45 @@ MSVC 14.38 fails an existing NaN contract check. NVIDIA's [CUDA 12.9 compiler ta
 
 ARCH uses `/openmp:llvm /openmp:experimental` on MSVC. CMake locates `libomp140.x86_64.dll` during configuration under the selected toolset's `Microsoft.VC143.OpenMP.LLVM` directory. This [Microsoft runtime](https://learn.microsoft.com/en-us/cpp/build/reference/openmp-enable-openmp-2-0-support?view=msvc-170) is nonredistributable and remains in the installed toolchain.
 
+<a id="studio-deployment"></a>
+## Where to build Studio and Core
+
+| What you want to do | On the client | On the cluster |
+| --- | --- | --- |
+| Use the desktop only for SSH | Install a native x64 desktop package and system OpenSSH. Copy an existing package or [make one](#package-the-desktop). | A Linux Studio Host and a registered Core build. |
+| Edit and compute locally | Build CPU Core and Studio together with `linux-desktop` or `windows-desktop`. For a local GPU, choose the corresponding `*-desktop-with-cuda` profile. The same desktop can also connect over SSH. | Required only when using SSH. |
+| Provide a cluster installation | Package the Host on a workstation. | Provide the project’s Ninja build, scientific runtime libraries and Linux Node 24+. You can register a suitable existing Core. |
+
+**Full local installation.** Install the [tools for your platform](#tools-and-dependencies), then start from the repository root. For a Linux or WSL2 CPU build, run the following commands.
+
+```bash
+cmake -DARCH_PROFILE=linux-desktop -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-desktop
+cmake --build --preset linux-desktop --target arch-studio --parallel 1
+build/linux-desktop/bin/arch-studio
+```
+
+On Windows, use PowerShell with UCRT64, Node and GNU objdump available.
+
+```powershell
+cmake -DARCH_PROFILE=windows-desktop -P cmake/dependencies/Prepare.cmake
+cmake --preset windows-desktop
+cmake --build --preset windows-desktop --target arch-studio --parallel 1
+& .\build\windows-desktop\bin\arch-studio.cmd
+```
+
+If you already have a local Core build, you can [enable Studio in that build tree](#build-and-launch-the-desktop). For local GPU computing, follow the [full CUDA desktop commands for both platforms](#from-source-to-cuda-and-studio).
+
+**Remote installation.** If the site already has a suitable ARCH executable and its original Ninja tree, keep their paths and register the build with the Host. For a first build, use `linux-core` or `linux-core-with-cuda` in the site-approved build environment. These commands build CPU Core.
+
+```bash
+cmake -DARCH_PROFILE=linux-core -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-core
+cmake --build --preset linux-core --target ARCH --parallel 1
+```
+
+On the workstation, run `npm ci` in `studio/`, followed by `npm run ssh:package-host -- --workbench`. Deploy the complete contents of `.local/ssh-workbench/` to an approved site directory and configure the fixed SSH entry and registered project and build names. The remote Host uses Linux Node 24+ and needs no npm or Electron installation. For read-only queries, use `npm run ssh:package-host` instead. [Site deployment example](../../studio/desktop/README.md#inspect-an-existing-build-over-ssh) · [Connect and verify the target](Studio.md#run-on-a-cluster)
+
 ## From source to CUDA and Studio
 
 With the [platform tools](#tools-and-dependencies) installed, run these four commands from the repository root.
@@ -188,9 +227,17 @@ For a custom setup or portable package, set `ARCH_STUDIO_WINDOWS_TOOLS_FILE` to 
 
 ### Package the desktop
 
-If Core runs on a cluster and you only need the GUI, use a Studio package for your OS and x64 architecture. You can make it on another machine of the same platform with `npm ci` and `npm run desktop:package` in `studio/`. Copy the whole package to the client and open the SSH project from the launcher. [Desktop packaging and requirements](../../studio/desktop/README.md#package-layout)
+If you already have an x64 package for the client’s OS, copy the entire platform directory in the table below and start its launcher. To make one, use the official Node 24+ distribution with its license on a packaging machine of the same OS and architecture. Run these commands from the repository root.
 
-To build both local Core and Studio, use the configured desktop tree on the target OS:
+```text
+cd studio
+npm ci
+npm run desktop:package
+```
+
+On Windows PowerShell, you can use `npm.cmd` for the two npm commands. This route builds only the GUI. The client running the package needs a graphical session, Electron system libraries and system OpenSSH. It can skip compiling the native Core entirely. [Desktop packaging and requirements](../../studio/desktop/README.md#package-layout)
+
+If you built the full Studio with CMake, you can also produce a desktop package from that build tree.
 
 ```text
 cmake --build build/linux-desktop-with-cuda --target arch-studio-package --parallel 1
