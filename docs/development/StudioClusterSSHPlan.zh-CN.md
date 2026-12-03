@@ -1,6 +1,6 @@
 # Studio 集群 SSH 实施计划
 
-**状态：设计草案。** 基线为 `docGUI/optimSSHverfi` 的 `0133d3723`。首个可交付结果是在本机 Studio 中选择**已获分配的 Linux 计算节点**上的工程和已有构建，运行一次短 CPU 算例，断开桌面后还能辨认并观察原作业。远端构建、GPU 和排队提交分别验收。
+**状态：功能分支实施计划，最终合并不包含本文。** 基线为 `docGUI/optimSSHverfi` 的 `0133d3723`。首个可交付结果是在本机 Studio 中选择**已获分配的 Linux 计算节点**上的工程和已有构建，运行一次短 CPU 算例，断开桌面后还能辨认并观察原作业。远端构建、GPU 和排队提交分别验收。
 
 `main` 的历史交付记录将 SSH、集群和调度器列为延期需求。当时交付的队列服务于本机 Preview。现有 Studio 的工程文件、构建和进程管理均位于 Host；这使 SSH 可以接在桌面与 Host 之间，Core 继续接受现有 CLI 和 API 请求。[历史需求记录，第 23 行](https://github.com/Shiro-Akane/ARCH/blob/8b7080a63d234fbc3977fdf79b91632b7f4bca4e/studio/ORIGINAL_REQUIREMENT_CLOSURE_REPORT.md#L23) · [当前 Studio 结构](../../studio/README.md#source-layout)
 
@@ -59,3 +59,9 @@
 - **资源和大文件属于执行站点。** 预检和 worker 都要保留站点授予的设备可见性、CPU/线程与必需运行库环境；当前 Linux worker 构造了很小的环境，须在第 3、4 阶段分别验证。输出锁和 checkpoint 身份在实际文件系统检查。首期要求工程及资产预先可见；Plotfile 使用已有远端只读查询，按需返回元数据、采样或切片。全目录同步、多节点 MPI 和第二种调度器各有独立需求，待有实际站点再决定。[输出预留](../../studio/host/runOutput.ts) · [Plotfile 查询](../../studio/host/projectPlotfileMetadata.ts) · [MPI 计划](MpiInfrastructurePlan.zh-CN.md)
 
 第 2 阶段中的 Preview 可独立推进；第 3 阶段依赖已保存配置和 Run 准备通过。第 4 阶段的构建与 GPU 也可分别签收。一条有预编译 CPU 程序的路径即可先完成端到端 Run。每阶段只在职责发生变化的入口补测试。现有本地 Host/worker 用例继续覆盖共享逻辑；SSH 夹具只检验传输、身份、断线和进程交接。真实站点的验收记录保留执行版本、构建和输入身份、分配资源、终态及 CLI 对照，记录中省略账户、密钥和站点私有路径。规划时在上述基线以 Node 24.21.0 定向运行项目选择及 Run 准备、worker、supervisor、输出五个现有测试文件，39 项全部通过、零跳过。这是本地对照，SSH 与站点各阶段均待实施。[Studio 测试入口](../../studio/tests/README.md) · [数值验收标准](CudaReleaseStandard.md)
+
+## 完成后的 v1.4.2 更新与合并验收
+
+1. SSH 实施完成后，将实际交付的功能、适用的站点和分配方式、断线与停止语义、代表性实测和已知限制，整理成中英文 v1.4.2 更新说明。区分已验收与延期的阶段；例如只验证已有分配中的 CPU Run 时，不把远端 GPU、构建或调度器写为已支持。[中文更新说明](../releases/V1.4.2.zh-CN.md) · [English release notes](../releases/V1.4.2.md)
+2. 最终合并只交付已验收的实现、测试与维护文档。本计划仅在功能分支用于实施和 review。提交合并候选前，将本文移出该候选的 Git 树，并清除对它的导航和链接。使用说明与更新说明应能独立阅读。
+3. 以实际目标分支和最终候选提交核对 Git diff 和结果树，确认本计划路径无交付差异、候选树中查不到该文件。对该候选做干净检出，运行文档链接检查，并核对两种语言的 SSH 更新与相应实测范围一致，作为合并验收。
