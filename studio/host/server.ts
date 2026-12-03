@@ -47,6 +47,7 @@ export interface ProjectReader {
 }
 export function createHostServer(reader: ProjectReader, origin: string, desktop?: {
     token: string;
+    readOnly?: boolean;
 }): Server {
     const configureSnapshot = () => ({ protocolVersion: PROTOCOL_VERSION, projectId: reader.snapshot().session.projectId, ...(reader.configure?.snapshot() ?? { active: false, available: false }) });
     const allowed = new URL(origin);
@@ -65,6 +66,11 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
         }
         res.setHeader('Access-Control-Allow-Origin', origin);
         res.setHeader('Vary', 'Origin');
+        if (desktop?.readOnly && (req.method !== 'GET' || !['/api/health', '/api/project', '/api/build/profile', '/api/cases'].includes(req.url ?? ''))) {
+            req.resume();
+            send(403, { error: 'This SSH session permits read-only project, build and case queries.' });
+            return;
+        }
         const previewCancel = /^\/api\/preview\/([a-f0-9-]{36})\/cancel$/.exec(req.url ?? '');
         const plotfileAudit = req.url === '/api/plotfile/audit-metadata' || req.url === '/api/plotfile/audit-slice' || req.url === '/api/plotfile/audit-overview' || req.url === '/api/plotfile/audit-point';
         const previewStart = req.url === '/api/preview';
@@ -140,7 +146,7 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
             if (req.url === '/api/cases') {
                 if (!reader.workflow && !reader.configuration)
                     throw new BuildError('Case discovery unavailable', 404);
-                send(200, await (reader.workflow && (!reader.configuration || (await reader.preview?.readiness())?.ready) ? reader.workflow.discovery() : reader.configuration!.discovery()));
+                send(200, await (reader.workflow && !desktop?.readOnly && (!reader.configuration || (await reader.preview?.readiness())?.ready) ? reader.workflow.discovery() : reader.configuration!.discovery()));
                 return;
             }
             if (req.url === '/api/workflow/status') {
@@ -353,7 +359,9 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
             }
             const result = refresh ? await reader.refresh() : reader.snapshot();
             if (req.url === '/api/health')
-                send(200, { protocolVersion: result.host.protocolVersion, status: 'ready', ...(desktop ? { desktopToken: desktop.token } : {}) });
+                send(200, { protocolVersion: result.host.protocolVersion, status: 'ready', ...(desktop?.readOnly ? { projectId: result.session.projectId } : {}), ...(desktop && req.headers['x-arch-public-health'] !== '1' ? { desktopToken: desktop.token } : {}) });
+            else if (desktop?.readOnly && req.url === '/api/project')
+                send(200, { ...result, host: { ...result.host, capabilities: { readProject: true, writeConfig: false, build: false, preview: false, watchFiles: false } } });
             else if (req.url === '/api/host')
                 send(200, result.host);
             else if (req.url === '/api/project/files')

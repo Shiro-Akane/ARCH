@@ -31,9 +31,10 @@ async function discoverRoot(start:string){
  * An absent executable keeps every Core operation behind its existing validation.
  * Existing executable registration remains authoritative and is never fabricated.
  */
-export async function openDesktopProject(launch:DesktopProjectLaunch,context:{windowsTools?:WindowsHostTools}={}){
+export async function openDesktopProject(launch:DesktopProjectLaunch,context:{windowsTools?:WindowsHostTools;registryOnly?:boolean}={}){
  if(process.platform==='win32'&&!context.windowsTools)throw new Error('Trusted Windows desktop tools are required.');
  const root=await discoverRoot(launch.project??launch.source??launch.cwd);
+ if(context.registryOnly&&root!==launch.project)throw new Error('The registered directory is not an ARCH project root.');
  function relative(input:string){
   const rel=path.relative(root,path.resolve(launch.cwd,input));
   if(rel==='..'||rel.startsWith('..'+path.sep)||path.isAbsolute(rel))throw new Error('Selected file is outside the managed project.');
@@ -67,7 +68,7 @@ export async function openDesktopProject(launch:DesktopProjectLaunch,context:{wi
     caseId=registeredSourceCase(registry.cases,root,selectedSource,launch.caseId);
     registrationPending=matches[0].inspection.compiledSourceSha256!==(await fingerprint(root,selectedSource,'case-source')).sha256;
    }else registrationPending=true;
-  }else if(!registry.cases.some(c=>c.caseId===caseId))throw new Error('Selected case is not registered by this binary.');
+  }else if(context.registryOnly){caseId=registry.cases[0]?.caseId??'';}else if(!registry.cases.some(c=>c.caseId===caseId))throw new Error('Selected case is not registered by this binary.');
  }else registrationPending=true;
  return {root,reader,caseId,config,selectedSource,registrationPending};
 }

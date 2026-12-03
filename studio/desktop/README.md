@@ -33,3 +33,29 @@ The package contains Electron, production renderer/Host sources, standalone Host
 `package.mjs` reads the Electron version from `package.json` and verifies it against the lockfile and installed package. `EnsureElectron.cmake` prepares that runtime. `ARCH_STUDIO_VERSION` sets the package version; its development default is `0.0.0`.
 
 Preserve `LICENSE.arch`, Electron's `LICENSE` and `LICENSES.chromium.html`, `resources/app/runtime/LICENSE.node`, and the dependency notices. Package contents and native startup are checked independently on Linux and Windows.
+
+## Inspect an existing build over SSH
+
+In the launcher, enter the registered **Site**, **Project** and **Existing build** names, then select **Connect read-only**. Studio shows the remote project directory, executable, SHA-256 and compiled case list. If the SSH connection ends, Studio clears the selection. Reconnecting opens a fresh project session.
+
+The desktop uses the system OpenSSH client. Configure a dedicated SSH alias for the approved node, with the verified host key and an identity usable without an interactive prompt. The alias should have no extra port forwards. The desktop reads `ssh-sites.json` in Electron’s user data directory, or the file selected by `ARCH_STUDIO_SSH_SITES`. `ARCH_STUDIO_SSH_CONFIG` optionally selects a specific OpenSSH client configuration. For example, these settings offer one preconfigured build.
+
+```json
+{"lab":{"host":"lab-compute","user":"scientist","node":"compute01","projects":{"demo":["cpu"]}}}
+```
+
+On the approved Linux node, provision the matching Studio Host, its dependencies and Node 24+. The fixed executable `~/.local/bin/arch-studio-ssh-host` starts the Host with the site's policy. An installation with Studio under `/opt/arch/studio` could use this script.
+
+```sh
+#!/bin/sh
+export ARCH_STUDIO_SSH_POLICY=/opt/arch/site/ssh-policy.json
+exec /opt/node24/bin/node /opt/arch/studio/host/ssh.ts
+```
+
+The site policy maps project and build names to canonical paths. Keep it with the deployment. The Host checks the operating-system user and node before opening the existing Ninja build. This example describes a dedicated lab machine.
+
+```json
+{"site":"lab","user":"scientist","node":"compute01","projects":{"demo":{"root":"/work/ARCH","builds":{"cpu":"build-cpu"}}}}
+```
+
+On a scheduled cluster, use the site's approved launch and forwarding procedure inside the allocation. For a site that exports the granted job ID in `SLURM_JOB_ID`, add `"allocation":{"variable":"SLURM_JOB_ID","value":"<granted ID>"}` to the site policy and `"allocation":"<granted ID>"` to the desktop site entry. The Host checks the value in its execution environment. The launcher opens one SSH session with a loopback forward. A refused forward or a changed host key ends the connection attempt.

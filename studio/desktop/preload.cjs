@@ -7,6 +7,8 @@ const {contextBridge,ipcRenderer}=require('electron');
 const bootstrap=JSON.parse(process.argv.find(x=>x.startsWith('--arch-bootstrap='))?.slice(17)||'{}');
 contextBridge.exposeInMainWorld('archDesktop',{
  ...bootstrap,
+ closeSsh:()=>ipcRenderer.invoke('desktop:ssh-close'),
+ onSshLost:callback=>ipcRenderer.on('desktop:ssh-lost',()=>callback()),
  pickProject:()=>ipcRenderer.invoke('desktop:pick-project'),
  launch:options=>ipcRenderer.invoke('desktop:launch',options),
  ...(bootstrap.nativeHost?{openPath:()=>ipcRenderer.invoke('desktop:open-path')}:{}),

@@ -64,7 +64,29 @@ XD2000 是本计划首选的真实集群。先在本地 SSH 环境验证连接�
 - **断线与结束是两件事。** 当前 Host 收到 stdin EOF 时关闭 Configure 与 Preview，等候活动 Build 排空。Build 的实时事件、Preview 的会话帧只对仍存活的原 Host 有效；重新启动后分别重读 manifest、重建 Preview 会话。Run 的记录可跨 Host 打开；活动状态必须由拥有该进程的节点或调度器证明。断线不能触发 Stop。本地十秒等待衡量终端交接，SSH 回包迟到和调度器排队应单独计时。恢复观察先核对站点、用户、分配及作业身份；同节点活动进程另核 boot ID 和启动时刻。共享文件系统上出现同名运行目录不足以授权另一节点按 PID 停止。[Host 关闭顺序](../../studio/host/desktop.ts) · [Build 状态](../../studio/host/buildRunner.ts) · [运行记录](../../studio/host/runController.ts)
 - **资源和大文件属于执行站点。** 预检和 worker 都要保留站点授予的设备可见性、CPU/线程与必需运行库环境；当前 Linux worker 构造了很小的环境，须在第 3、4 阶段分别验证。输出锁和 checkpoint 身份在实际文件系统检查。首期要求工程及资产预先可见；Plotfile 使用已有远端只读查询，按需返回元数据、采样或切片。全目录同步、多节点 MPI 和第二种调度器各有独立需求，待有实际站点再决定。[输出预留](../../studio/host/runOutput.ts) · [Plotfile 查询](../../studio/host/projectPlotfileMetadata.ts) · [MPI 计划](MpiInfrastructurePlan.zh-CN.md)
 
-第 2 阶段中的 Preview 可独立推进；第 3 阶段依赖已保存配置和 Run 准备通过。第 4 阶段的构建与 GPU 也可分别签收。一条有预编译 CPU 程序的路径即可先完成端到端 Run。每阶段只在职责发生变化的入口补测试。现有本地 Host/worker 用例继续覆盖共享逻辑；SSH 夹具只检验传输、身份、断线和进程交接。真实站点的验收记录保留执行版本、构建和输入身份、分配资源、终态及 CLI 对照，记录中省略账户、密钥和站点私有路径。规划时在上述基线以 Node 24.21.0 定向运行项目选择及 Run 准备、worker、supervisor、输出五个现有测试文件，39 项全部通过、零跳过。这是本地对照，SSH 与站点各阶段均待实施。[Studio 测试入口](../../studio/tests/README.md) · [数值验收标准](CudaReleaseStandard.md)
+第 2 阶段中的 Preview 可独立推进；第 3 阶段依赖已保存配置和 Run 准备通过。第 4 阶段的构建与 GPU 也可分别签收。一条有预编译 CPU 程序的路径即可先完成端到端 Run。每阶段只在职责发生变化的入口补测试。现有本地 Host/worker 用例继续覆盖共享逻辑；SSH 夹具只检验传输、身份、断线和进程交接。真实站点的验收记录保留执行版本、构建和输入身份、分配资源、终态及 CLI 对照，记录中省略账户、密钥和站点私有路径。规划时在上述基线以 Node 24.21.0 定向运行项目选择及 Run 准备、worker、supervisor、输出五个现有测试文件，39 项全部通过、零跳过。这是规划时的本地对照。本轮实现后的验收见下节。[Studio 测试入口](../../studio/tests/README.md) · [数值验收标准](CudaReleaseStandard.md)
+
+## 阶段 0、1 验收记录（2026-12-03）
+
+**阶段 0 已通过。** 在主工作树的 `733e07887` 选定已有 Ninja 目录 `build-cuda`，可执行文件为 `build-cuda/bin/ARCH`，SHA-256 为 `5cc3240e6983beb3ed3c6e8c048654732f7a03c7d65289269793fdab4470d566`。使用 `simulation/Sod/Sod_beginner.par` 的 CPU 设置，仅改为独立输出目录并启用末次 checkpoint（`chk_dt = 0.15`）。Studio 保存输入的 SHA-256 为 `87c31de1a205aaa8e4e9e1438175cc4b821efc0352ae2867d0dc9e4e1c812155`；CLI 在另一工作目录读取相同字节。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 选构建、准备与确认 | Studio 通过现有项目选择入口打开构建。Run 准备通过后输出目录尚不存在；显式确认后由终端 worker 启动，退出码 0。复制的 Cache 与根目录不匹配、显式指定的程序与配置输出不匹配，均被拒绝。 |
+| CLI 与 Studio 的 Sod | 两者均在第 104 步到达 `t=0.15`。对四份 Plotfile 和两份 checkpoint 逐数据集比较，154 组数组值相等，含 DENS、PRES、VELX、ENER。 |
+| 从 checkpoint 续算 | 在新的保存输入中选定上述末次 checkpoint，设 `restart=true`、`tmax=0.16` 和独立输出目录。重新准备并确认 Restart，新 worker 在第 112 步到达 `t=0.16`，退出码 0。 |
+| 回归范围 | Node 24.21.0 定向运行本地项目选择、桌面启动参数、Run 准备、worker、supervisor 和桌面关闭六个现有测试文件，44 项通过、零跳过。本轮复用了已有程序，无需重新编译物理库。 |
+
+**阶段 1 的本地 SSH 验收已通过；XD2000 计算节点待验。** 在 WSL 内，以普通用户启动仅监听回环的临时 OpenSSH 服务。Electron 44.4.3 从启动器经 preload、Main 和系统 SSH 打开同一已有构建，实际列出 16 个已注册算例，其中含 Sod。只读入口复用 Host 的构建绑定、二进制检查和算例发现。部署设置、固定入口和断开后的操作见 [桌面维护说明](../../studio/desktop/README.md)。
+
+| 检查 | 实测结果 |
+| --- | --- |
+| 握手与只读范围 | 末轮本地转发端口为 46097，远端 Host 监听端口为 64313；ready、私有 health、项目、构建和算例响应的会话身份一致，二进制散列与阶段 0 一致。Renderer 的 health 响应不含私有令牌。保存、编译、运行请求在远端 Host 返回 403。 |
+| 错误归属与连接失败 | 错误节点、主机密钥改变、SSH 服务禁止转发和 Cache 归属错误均阻止打开工程。使用本地端口作为远端 HTTP authority 返回 403；不兼容的 SSH 引导版本在监听前被拒，不兼容的 HTTP 协议版本返回 426。 |
+| 断线、重连和关闭 | 主动终止测试用远端 Host 后，实际桌面显示断线并清空算例和构建信息。旧连接不可用；重连生成新的项目 ID 和令牌，旧会话请求在 Main、旧令牌在 Host 均被拒。连接准备期间取消，SSH 子进程在会话发布前退出。显式断开后桌面正常关闭。 |
+| XD2000 登录诊断 | 使用 VS Code 已有的 Windows OpenSSH 配置，严格校验主机密钥，登录成功。Slurm 查询本人运行中作业返回空列表；登录环境中未部署固定 Host 入口。待有分配、站点认可的转发方式及预置 Host 和构建后，在计算节点重做只读选构建。此次站点操作仅为登录和只读查询。现行[站点使用手册](https://www.cfca.nao.ac.jp/content/xd2000_manual)需通过 CfCA Web 账户查阅。 |
+
+本轮定向回归共 66 项通过、零跳过，覆盖共享 Host HTTP 边界、SSH 引导、桌面启动与打包清单，以及阶段 0 的本地用例。Studio 类型检查、ESLint 和文档链接检查均通过。Windows OpenSSH 9.5p2 已核对启动选项并实际完成站点登录；桌面经 SSH 选构建的端到端验证环境为 WSL/Linux。
 
 ## 完成后的 v1.4.2 更新与合并验收
 
