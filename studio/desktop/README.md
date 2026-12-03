@@ -44,13 +44,24 @@ The desktop uses the system OpenSSH client. Configure a dedicated SSH alias for 
 {"lab":{"host":"lab-compute","user":"scientist","node":"compute01","projects":{"demo":["cpu"]}}}
 ```
 
-On the approved Linux node, provision the matching Studio Host, its dependencies and Node 24+. The fixed executable `~/.local/bin/arch-studio-ssh-host` starts the Host with the site's policy. An installation with Studio under `/opt/arch/studio` could use this script.
+Build the SSH Host **on your workstation** using the Studio dependencies from the lockfile. Run these commands from `studio/`.
+
+```sh
+npm ci
+npm run ssh:package-host
+```
+
+Copy `.local/ssh-host/arch-studio-ssh-host.mjs` to the approved deployment directory. You can also select the output directory with `npm run ssh:package-host -- <directory>`. The packager checks that the single file imports only Node built-ins. Electron, npm and the renderer dependencies stay on the workstation.
+
+The compute node needs a compatible Linux **Node 24+** executable, the selected ARCH binary and its runtime libraries. Use a site-provided or user-owned Node by absolute path. If the node has no suitable runtime, stage a Linux Node distribution for its architecture and libc in a user-owned directory and check its version inside the allocation. The example below uses that layout. Set up the fixed entry only where the site permits it.
 
 ```sh
 #!/bin/sh
-export ARCH_STUDIO_SSH_POLICY=/opt/arch/site/ssh-policy.json
-exec /opt/node24/bin/node /opt/arch/studio/host/ssh.ts
+export ARCH_STUDIO_SSH_POLICY="$HOME/.config/arch-studio/site-policy.json"
+exec "$HOME/opt/node24/bin/node" "$HOME/opt/arch-studio/arch-studio-ssh-host.mjs"
 ```
+
+Keep the existing Ninja build tree at its original project path. The Host checks its cache, target and output before discovering cases. Creating that tree needs the project's C++ toolchain, CMake, Ninja and HDF5 development files. Opening it runs the selected Core's static case query. The site can supply libraries and build tools through its usual modules; Slurm itself only grants and schedules the resources.
 
 The site policy maps project and build names to canonical paths. Keep it with the deployment. The Host checks the operating-system user and node before opening the existing Ninja build. This example describes a dedicated lab machine.
 
@@ -59,3 +70,10 @@ The site policy maps project and build names to canonical paths. Keep it with th
 ```
 
 On a scheduled cluster, use the site's approved launch and forwarding procedure inside the allocation. For a site that exports the granted job ID in `SLURM_JOB_ID`, add `"allocation":{"variable":"SLURM_JOB_ID","value":"<granted ID>"}` to the site policy and `"allocation":"<granted ID>"` to the desktop site entry. The Host checks the value in its execution environment. The launcher opens one SSH session with a loopback forward. A refused forward or a changed host key ends the connection attempt.
+
+
+### Choosing a host on a cluster
+
+Start with the site's rules for the selected account, machine and filesystem. The same site settings support a named interactive host that permits the read-only service, or a compute node with a verified allocation. Use a separate site entry for each approved endpoint. Keep the scheduler's job ID check on endpoints that require an allocation.
+
+Analysis servers may expose a compute filesystem under a different name or mount it read-only. For an existing build, its canonical project and build paths must agree with the paths recorded by CMake, and the binary's runtime libraries must be available on that host. A different mount path is sufficient for reading files, but it cannot authorize adopting or rebuilding a cached tree. For output inspection, use the site's file-transfer procedure to copy the selected Plotfile to a local project, compare its SHA-256 with the producer's copy, and open it with the existing Studio Plotfile reader. This workflow keeps HDF5 inspection on the workstation.

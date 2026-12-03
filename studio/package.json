@@ -12,6 +12,7 @@
     "test": "node tests/run-platform.mjs",
     "local-host": "node host/cli.ts",
     "test:host": "node --test tests/host-*.test.ts",
+    "ssh:package-host": "node desktop/package-ssh-host.mjs",
     "desktop:package": "npm run build && node desktop/package.mjs"
   },
   "dependencies": {
