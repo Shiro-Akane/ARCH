@@ -45,6 +45,7 @@ export function ConfigPanel({ onEdit, onInspect, active, onWorkingCopy }: {
     const [pending, setPending] = useState<'project' | 'reload' | 'browser' | null>(null);
     const [busy, setBusy] = useState(false);
     const [conflict, setConflict] = useState(false);
+    const [remotePath,setRemotePath] = useState<string|null>(null);
     const [saveAsOpen, setSaveAsOpen] = useState(false);
     const [destination, setDestination] = useState('');
     const history = useRef(new EditHistory<ParState>());
@@ -169,16 +170,17 @@ export function ConfigPanel({ onEdit, onInspect, active, onWorkingCopy }: {
     finally {
         setBusy(false);
     } }
-    async function openDesktop() {
-        if (busy || !desktop?.openPath || !host.connected || !host.snapshot)
+    async function openDesktop(remote?: string) {
+        if (busy || (!remote && !desktop?.openPath) || !host.connected || !host.snapshot)
             return;
         const projectId = host.snapshot.session.projectId;
         setBusy(true);
         try {
-            const relativePath = await desktop.openPath();
-            if (relativePath === null)
+            const relativePath = remote ?? await desktop?.openPath?.();
+            if (!relativePath)
                 return;
             const result = await api.current.open({ projectId, relativePath });
+            setRemotePath(null);
             loaded(result, true);
             host.update(result.project);
             setMessage('Project configuration loaded');
@@ -191,7 +193,8 @@ export function ConfigPanel({ onEdit, onInspect, active, onWorkingCopy }: {
         }
     }
     function executeReplace(action: 'project' | 'reload' | 'browser') { setPending(null); if (action === 'browser') {
-        if (desktop?.openPath && host.connected)
+        if (desktop?.sshSite) setRemotePath(host.snapshot?.session.parameterFile?.relativePath ?? '');
+        else if (desktop?.openPath && host.connected)
             void openDesktop();
         else
             fileInput.current?.click();
@@ -205,7 +208,7 @@ export function ConfigPanel({ onEdit, onInspect, active, onWorkingCopy }: {
     function downloadCopy() { if (!state)
         return; const result = exportDraft(state); const url = URL.createObjectURL(new Blob([result.text], { type: 'text/plain;charset=utf-8' })); const link = document.createElement('a'); link.href = url; link.download = result.filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 60000); setMessage('Download copy requested'); }
     async function beginSaveAs() { if (!state)
-        return; const name = state.filename.replace(/\.par$/i, '') + '_copy.par'; if (desktop) {
+        return; const name = state.filename.replace(/\.par$/i, '') + '_copy.par'; if (desktop?.savePath) {
         try {
             const chosen = await desktop.savePath(name);
             if (chosen)
@@ -288,6 +291,10 @@ export function ConfigPanel({ onEdit, onInspect, active, onWorkingCopy }: {
       <div className="config-notification" role="status">{message}</div>
       <p role="status">{inspection ? core.inspectionMessage : (host.connected ? 'Configuration inspection pending or unavailable' : 'Configuration inspection unavailable · Host disconnected') + (!schema ? ' · Core parameter classification pending' : '')}</p>
       {warning && <p className="pairing-warning">{warning}</p>}
+      {remotePath!==null && <form onSubmit={e=>{e.preventDefault();void openDesktop(remotePath);}}>
+        <label>Remote project-relative parameter file<input value={remotePath} onChange={e=>setRemotePath(e.target.value)} required /></label>
+        <button disabled={busy||!host.connected}>Open file</button><button type="button" onClick={()=>setRemotePath(null)}>Cancel</button>
+      </form>}
       {overwrite && <div role="dialog" aria-label="Confirm parameter overwrite" className="config-conflict"><p>Current Model: {core.model}</p><p>Overwrite target: {hostPath}</p><p>Preview confirmation does not authorize overwriting this file.</p><button onClick={() => { setOverwrite(null); beginSaveAs(); }}>Save As…</button><button disabled={!state} onClick={async () => { if (await save(true) && pending)
         executeReplace(pending); }}>Overwrite {state?.filename}</button><button onClick={() => setOverwrite(null)}>Cancel overwrite</button></div>}
       {associated && <p aria-label="Disk status">Disk: {disk}</p>}

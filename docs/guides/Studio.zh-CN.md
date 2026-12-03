@@ -4,6 +4,12 @@
 
 准备好项目和编译出的 ARCH 程序后，就可以用 Studio 编辑参数、预览初始状态、启动计算，再查看输出的 HDF5 文件。以下步骤在 Linux 和原生 Windows 11 上使用同一套界面。已测试的配置与 Windows 平台限制见[平台说明](../releases/PlatformSupport.zh-CN.md)。
 
+## 在集群上运行
+
+Core 安装在集群时，本机只需要 Studio 桌面包和系统 OpenSSH。启动 Studio，在 SSH 区域填写站点配置里的站点、工程和已有构建名称。选择 **Connect read-only** 可先核对执行物散列和算例；需要修改参数或运行时，选择 **Open remote workbench**。参数文件路径相对于远端工程。
+
+在工作台中保存输入，查看 Run 准备结果，核对执行物、后端和输出目录后再确认。站点配置决定是在已有分配里启动，还是提交到指定的 Slurm 队列。关闭桌面后，可重连并打开 **Saved run history** 查看原作业。排队作业可在这里手动刷新调度器状态或取消。[站点部署与权限设置](../../studio/desktop/README.md#enable-remote-operations)
+
 ## 打开项目
 
 按[构建指南](Build.zh-CN.md)安装可选桌面组件。以下示例使用已启用 Studio 的 `linux-core`／`windows-core` 构建目录；若选择其他 profile，替换成实际目录。从项目根目录运行不带参数的命令，即可打开空白启动页：

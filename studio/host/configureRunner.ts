@@ -13,6 +13,9 @@ import { StringDecoder } from 'node:string_decoder';
 import { randomUUID, createHash } from 'node:crypto';
 import { checkedPath, selectedPath } from './files.ts';
 import { BuildLog } from './buildLog.ts';
+import {lockSiteBuild} from './buildAttempt.ts';
+import type {FileHandle} from 'node:fs/promises';
+import {siteBuildEnvironment,type SiteBuildTools} from './buildEnvironment.ts';
 import { CMAKE } from './buildProfile.ts';
 import { readCMakeConfigurationEvidence, sameCMakePath } from './cmakeEvidence.ts';
 import type { CMakeConfigurationEvidence } from './cmakeEvidence.ts';
@@ -25,6 +28,7 @@ export interface ConfigureProfile {
     definitions: Readonly<Record<string, string>>;
     /** Explicit trusted Host setup. Browser requests cannot select tools/env. */
     windowsTools?: WindowsHostTools;
+    siteBuildTools?: SiteBuildTools;
 }
 export interface ConfigureResult {
     id: string;
@@ -108,6 +112,7 @@ export class ConfigureRunner {
         this.completed = new Promise(resolve => { this.resolveCompleted = resolve; });
         const id = randomUUID(), result: ConfigureResult = { id, profileId, state: 'failed', exitCode: null };
         this.log = new BuildLog(projectId, id);
+        let lease: FileHandle | undefined;
         try {
             await this.beforeStart?.();
             const p = this.profile;
@@ -119,6 +124,7 @@ export class ConfigureRunner {
             if (definitions.some(([key, value]) => !/^[_A-Za-z][_A-Za-z0-9]*$/.test(key) || typeof value !== 'string' || value.includes('\0')))
                 throw new Error('Invalid Host Configure definition.');
             const build = await directory(p.sourceRoot, p.buildDirRelative);
+            if(p.siteBuildTools)lease=await lockSiteBuild(build);
             const ownershipFile = p.buildDirRelative + '/.arch-studio-configure-owner.json';
             const ownership = JSON.stringify({ sourceRoot: p.sourceRoot, buildDirectory: build, profileId: p.id,
                 profileSha256: createHash('sha256').update(JSON.stringify(p)).digest('hex') });
@@ -181,7 +187,7 @@ export class ConfigureRunner {
                 throw new Error('Configure cancelled.');
             const args = ['-S', p.sourceRoot, '-B', build, '-G', p.generator, ...definitions.map(([k, v]) => '-D' + k + '=' + v)];
             await new Promise<void>((resolve, reject) => {
-                const child = spawnOwned(p.windowsTools?.cmake ?? CMAKE, args, { cwd: p.sourceRoot, shell: false, env: { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME, LANG: 'C.UTF-8' }, stdio: ['ignore', 'pipe', 'pipe'] }, p.windowsTools);
+                const child = spawnOwned(p.windowsTools?.cmake ?? p.siteBuildTools?.cmake ?? CMAKE, args, { cwd: p.sourceRoot, shell: false, env: p.siteBuildTools ? siteBuildEnvironment() : { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME, LANG: 'C.UTF-8' }, stdio: lease ? ['ignore', 'pipe', 'pipe', lease.fd] : ['ignore', 'pipe', 'pipe'] }, p.windowsTools);
                 this.child = child;
                 for (const [stream, kind] of [[child.stdout, 'stdout'], [child.stderr, 'stderr']] as const) {
                     const decoder = new StringDecoder('utf8');
@@ -224,6 +230,7 @@ export class ConfigureRunner {
             this.log.append('stderr', result.error);
         }
         finally {
+            await lease?.close();
             this.latest = structuredClone(result);
             if (this.killTimer)
                 clearTimeout(this.killTimer);

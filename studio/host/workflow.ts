@@ -5,7 +5,7 @@
  * separate Core contracts; a displayed initial mesh is not an evolved solution.
  */
 import { execFile } from 'node:child_process';
-import {captureOwned} from './hostProcess.ts';
+import {linuxCoreEnvironment,captureOwned} from './hostProcess.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import { BuildError } from './buildRunner.ts';
 import { checkedPath } from './files.ts';
@@ -43,7 +43,7 @@ export class WorkflowRunner {
             try{return JSON.parse(response.stdout) as unknown;}
             catch{throw new BuildError('Malformed binary discovery response.',502);}
         }
-        return new Promise<unknown>((resolve, reject) => execFile(binary, [command], { cwd: b.root, shell: false, encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024, env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', OMP_NUM_THREADS: '1', CUDA_VISIBLE_DEVICES: '' } }, (error, stdout) => {
+        return new Promise<unknown>((resolve, reject) => execFile(binary, [command], { cwd: b.root, shell: false, encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024, env: linuxCoreEnvironment() }, (error, stdout) => {
             if (error) {
                 reject(new BuildError('Binary discovery failed or exceeded its limits.', 502));
                 return;

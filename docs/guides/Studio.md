@@ -4,6 +4,12 @@
 
 Start with a project and an ARCH executable. In Studio you can edit a parameter, preview the initial conditions, start a simulation and inspect the resulting HDF5 files. The steps below use the same interface on Linux and native Windows 11. The [platform guide](../releases/PlatformSupport.md) lists the tested configurations and Windows limitations.
 
+## Run on a cluster
+
+When Core is installed on a cluster, the client needs the Studio desktop package and system OpenSSH. In the launcher, enter the configured SSH site, project and existing build names. Choose **Connect read-only** to check the executable hash and available cases, or **Open remote workbench** to edit and run. Parameter paths are relative to the remote project.
+
+Save the input and prepare a Run. Check the executable, backend and output directory before confirming. Site settings select the existing allocation or a named Slurm queue. After closing the desktop, reconnect and open **Saved run history** to find the original job. You can refresh its scheduler status or cancel it there. [Site deployment and permissions](../../studio/desktop/README.md#enable-remote-operations)
+
 ## Open a project
 
 Install the optional desktop using the [build guide](Build.md). These examples use the `linux-core` / `windows-core` tree with Studio enabled; substitute your actual build directory if different. From the project root, run the launcher without arguments to open the empty start page:

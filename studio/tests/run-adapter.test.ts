@@ -42,8 +42,11 @@ test('client handoff/status keeps exact run ownership and verified completion se
  const accepted={protocolVersion:PROTOCOL_VERSION,projectId:'p',runId:id,terminalPid:9,state};
  assert.equal(validateRunAcceptance(accepted,'p').runId,id);
  assert.equal(validateRunStatus({...state,protocolVersion:PROTOCOL_VERSION,projectId:'p'},'p',id).exitCode,0);
+ const headless={protocolVersion:PROTOCOL_VERSION,projectId:'p',runId:id,workerPid:10,headless:true,state:{...state,state:'running',finishedAt:undefined,exitCode:undefined}};
+ assert.equal(validateRunAcceptance(headless,'p').workerPid,10);
  for(const bad of [{...accepted,projectId:'other'},{...accepted,state:{...state,runId:'other'}},
-  {...accepted,state:{...state,exitCode:1}},{...accepted,state:{...state,finishedAt:undefined}}])
+  {...accepted,state:{...state,exitCode:1}},{...accepted,state:{...state,finishedAt:undefined}},
+  {...accepted,terminalPid:undefined},{...headless,workerPid:undefined},{...headless,terminalPid:9}])
   assert.throws(()=>validateRunAcceptance(bad,'p'));
 });
 

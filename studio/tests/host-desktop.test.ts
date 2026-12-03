@@ -95,6 +95,15 @@ test('existing build rejects wrong binding, generator, target, output, ambiguity
   cache.replace('OUTPUT_DIRECTORY:PATH='+root+'/chosen/bin','OUTPUT_DIRECTORY:PATH=/tmp')]){
   await writeFile(root+'/chosen/CMakeCache.txt',replacement);await assert.rejects(existingBuildProfile(root,'chosen'));
  }
+ const tools={cmake:'/opt/site/bin/cmake',ninja:'/opt/site/bin/ninja'};
+ const siteCache=cache+'CMAKE_COMMAND:INTERNAL='+tools.cmake+'\nCMAKE_MAKE_PROGRAM:FILEPATH='+tools.ninja+'\n';
+ await writeFile(root+'/chosen/CMakeCache.txt',siteCache);
+ const selected=await existingBuildProfile(root,'chosen',undefined,undefined,tools);
+ const larger=await existingBuildProfile(root,'chosen',undefined,undefined,{...tools,maxJobs:4,memoryPerJobMiB:2300});
+ assert.deepEqual(larger.build,selected.build,'resource grants cannot change the selected build recipe');
+ await validateExistingBuildProfile(root,selected.build,undefined,{...tools,maxJobs:4,memoryPerJobMiB:2300});
+ await writeFile(root+'/chosen/CMakeCache.txt',siteCache.replace(tools.ninja,'/untrusted/ninja'));
+ await assert.rejects(validateExistingBuildProfile(root,selected.build,undefined,tools),/differs from the site tools/);
  await writeFile(root+'/chosen/CMakeCache.txt',cache);
  await assert.rejects(existingBuildProfile(root,'chosen','other/ARCH'),/configured ARCH output/);
  await writeFile(root+'/chosen/CMakeFiles/TargetDirectories.txt','');await assert.rejects(existingBuildProfile(root,'chosen'),/ARCH target/);

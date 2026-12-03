@@ -6,6 +6,14 @@ import type {WindowsProcessTools} from './windows-tools.mjs';
 export {windowsExecutable} from './windows-tools.mjs';
 export type {WindowsProcessTools,WindowsHostTools} from './windows-tools.mjs';
 
+export function linuxCoreEnvironment(execution = false): NodeJS.ProcessEnv {
+ const env:NodeJS.ProcessEnv={PATH:'/usr/bin:/bin',HOME:process.env.HOME??'',LANG:'C.UTF-8',OMP_NUM_THREADS:'1'};
+ if(process.env.LD_LIBRARY_PATH!==undefined)env.LD_LIBRARY_PATH=process.env.LD_LIBRARY_PATH;
+ if(!execution)env.CUDA_VISIBLE_DEVICES='';
+ else if(process.env.CUDA_VISIBLE_DEVICES!==undefined)env.CUDA_VISIBLE_DEVICES=process.env.CUDA_VISIBLE_DEVICES;
+ return env;
+}
+
 export interface ProcessIdentity {pid:number;creationTime:string;alive:boolean}
 const executable=windowsExecutable;
 export function windowsEnvironment(tools:WindowsProcessTools):NodeJS.ProcessEnv {
@@ -78,8 +86,8 @@ export async function captureOwned(program:string,args:string[],text:string,cwd:
   throw new Error('Capture bounds may only tighten the existing command limits.');
  if(limits.signal?.aborted)throw new Error('Core command cancelled.');
  const started=performance.now();
- const env:NodeJS.ProcessEnv={OMP_NUM_THREADS:'1',...(execution?{}:{CUDA_VISIBLE_DEVICES:''})};
- if(process.platform==='linux')Object.assign(env,{PATH:'/usr/bin:/bin',HOME:process.env.HOME??'',LANG:'C.UTF-8'});
+ const env:NodeJS.ProcessEnv=process.platform==='linux'?linuxCoreEnvironment(execution):
+  {OMP_NUM_THREADS:'1',...(execution?{}:{CUDA_VISIBLE_DEVICES:''})};
  const child=spawnOwned(program,args,{cwd,shell:false,stdio:['pipe','pipe','pipe'],env},tools);
  return new Promise<{stdout:string;code:number|null}>((resolve,reject)=>{
   const output:Buffer[]=[];let bytes=0,errors=0,failure:Error|undefined;

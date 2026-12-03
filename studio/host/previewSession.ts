@@ -6,7 +6,7 @@
  */
 import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import {spawnOwned,terminateOwned} from './hostProcess.ts';
+import {linuxCoreEnvironment,spawnOwned,terminateOwned} from './hostProcess.ts';
 import {windowsPreviewResourcePolicy} from '../src/host/workflowValidation.ts';
 export {windowsPreviewResourcePolicy} from '../src/host/workflowValidation.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
@@ -146,7 +146,7 @@ export class PreviewSession {
         this.closed = new Promise(resolve => { this.closedResolve = resolve; });
         const spawnOptions={
             cwd: options.cwd, shell: false, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
-            env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME ?? '/home/arch', LANG: 'C.UTF-8', OMP_NUM_THREADS: '1', CUDA_VISIBLE_DEVICES: '' },
+            env: linuxCoreEnvironment(),
         } as const;
         this.child = (options.spawn?options.spawn(options.binary,['--preview-session'],{...spawnOptions,stdio:['pipe','pipe','pipe']}):
             spawnOwned(options.binary,['--preview-session'],{...spawnOptions,stdio:['pipe','pipe','pipe']},options.windowsTools)) as ChildProcessWithoutNullStreams;

@@ -31,7 +31,7 @@ const sshStatus=document.getElementById('ssh-status'),details=document.getElemen
 let connectionAttempt=0;
 function clearRemote(message){
  connectionAttempt++;details.textContent='';sshStatus.textContent=message;
- sshForm.hidden=false;disconnect.hidden=true;document.getElementById('ssh-connect').disabled=false;
+ sshForm.hidden=false;disconnect.hidden=true;document.getElementById('ssh-connect').disabled=false;document.getElementById('ssh-workbench').disabled=false;
 }
 api.onSshLost(()=>clearRemote('SSH connection lost. Reconnect to inspect the build again.'));
 disconnect.onclick=async()=>{await api.closeSsh();clearRemote('Disconnected.');};
@@ -39,11 +39,19 @@ sshForm.onsubmit=async event=>{
  event.preventDefault();
  const attempt=++connectionAttempt;
  const selection=Object.fromEntries(['site','project','build'].map(key=>[key,document.getElementById('ssh-'+key).value.trim()]));
+ const workbench=event.submitter?.id==='ssh-workbench';
+ if(workbench){
+  selection.access='workbench';
+  const config=document.getElementById('ssh-config').value.trim();
+  if(config)selection.config=config;
+ }
+ document.getElementById('ssh-workbench').disabled=true;
  document.getElementById('ssh-connect').disabled=true;sshStatus.textContent='Opening the selected SSH build…';
  try{
   const session=await api.launch(selection);
   if(attempt!==connectionAttempt)return;
   if(session.error)throw new Error(session.error);
+  if(workbench)return;
   const headers={'X-ARCH-Studio':'1','X-ARCH-Protocol':'1.3','X-ARCH-Session':session.projectId};
   async function read(route){
    const res=await fetch('/api/'+route,{headers});if(!res.ok)throw new Error('Could not read '+route+' ('+res.status+').');return res.json();

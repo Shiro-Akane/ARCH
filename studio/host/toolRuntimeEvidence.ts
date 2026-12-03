@@ -5,6 +5,7 @@
  */
 import path from 'node:path';
 import {windowsEnvironment} from './hostProcess.ts';
+import type {SiteBuildTools} from './buildEnvironment.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
 import {open,realpath} from 'node:fs/promises';
 import {constants} from 'node:fs';
@@ -70,7 +71,8 @@ export function parseRuntimeCache(text:string){
  return cache;
 }
 /** Hooks are module-only negative-test seams; HTTP never supplies commands/paths. */
-export async function readToolRuntimeEvidence(roots:string[],probe:Capture=capture,tools?:WindowsHostTools):Promise<ToolRuntimeEvidence>{
+export async function readToolRuntimeEvidence(roots:string[],probe:Capture=capture,tools?:WindowsHostTools,site?:SiteBuildTools):Promise<ToolRuntimeEvidence>{
+ if(site&&process.env.LD_LIBRARY_PATH)throw new Error('Site compiler modules set LD_LIBRARY_PATH; the system loader cache alone cannot establish their runtime libraries.');
  if(process.platform==='win32')return readWindowsToolRuntimeEvidence(roots,tools,probe===capture?undefined:probe);
  roots=[...new Set(roots)].sort();if(!roots.length||roots.length>32||roots.some(s=>!absolute(s)))throw new Error('Runtime root budget or path invalid.');
  const inspectors=await Promise.all([READELF,LDCONFIG].map(runtimeFingerprint)),loaderCache=await runtimeFingerprint('/etc/ld.so.cache');

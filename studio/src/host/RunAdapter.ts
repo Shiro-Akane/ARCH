@@ -7,7 +7,7 @@ import type {FileFingerprint} from './contracts.ts';
 import {PROTOCOL_VERSION} from './contracts.ts';
 import {record} from './previewValidation.ts';
 import {validateConfigurationInspection} from './configurationValidation.ts';
-import type {PrepareRunRequest,RunPreparation,RunState,RunAcceptance,ExecutionPreflight} from './runContracts.ts';
+import type {SchedulerObservation,PrepareRunRequest,RunPreparation,RunState,RunAcceptance,ExecutionPreflight} from './runContracts.ts';
 const uuid=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(v);
 const text=(v:unknown)=>typeof v==='string'&&v.length>0;
 const fingerprint=(v:unknown):v is FileFingerprint=>record(v)&&typeof v.sha256==='string'&&/^[a-f0-9]{64}$/.test(v.sha256)&&Number.isSafeInteger(v.size)&&Number(v.size)>=0&&typeof v.modifiedTime==='string'&&Number.isFinite(Date.parse(v.modifiedTime));
@@ -77,12 +77,29 @@ export function validateRunState(v:unknown,runId:string):RunState{
 }
 export function validateRunAcceptance(v:unknown,projectId:string):RunAcceptance{
  scope(v,projectId);
- if(!record(v)||!uuid(v.runId)||!Number.isInteger(v.terminalPid)||Number(v.terminalPid)<1)throw new Error('Invalid terminal Run handoff.');
+ if(!record(v)||!uuid(v.runId)||(v.headless!==undefined&&typeof v.headless!=='boolean'))throw new Error('Invalid Run handoff.');
+ const terminal=Number.isInteger(v.terminalPid)&&Number(v.terminalPid)>=1;
+ const worker=Number.isInteger(v.workerPid)&&Number(v.workerPid)>=1;
+ if(v.terminalPid!==undefined&&!terminal)throw new Error('Invalid terminal Run handoff.');
+ if(v.workerPid!==undefined&&!worker)throw new Error('Invalid headless Run handoff.');
+ if(v.headless===true?( !worker||v.terminalPid!==undefined ):!terminal)throw new Error('Run handoff identity is incomplete.');
  validateRunState(v.state,String(v.runId));return v as unknown as RunAcceptance;
 }
 export function validateRunStatus(v:unknown,projectId:string,runId:string){scope(v,projectId);return validateRunState(v,runId);}
 
-export interface RunHistoryRecord {runId:string;caseId?:string;configPath?:string;configSha?:string;createdAt?:string;state:RunState|null;diagnostic:string|null}
+function scheduler(value:unknown):SchedulerObservation {
+ if(!record(value)||!['submitted','pending','running','succeeded','failed','cancelled','unknown'].includes(String(value.phase))||
+    !(typeof value.jobId==='string'&&/^\d+$/.test(value.jobId)||value.phase==='unknown'&&value.jobId===null)||
+    !text(value.detail))throw new Error('Invalid scheduler observation.');
+ return value as unknown as SchedulerObservation;
+}
+export function scheduledRun(value:unknown,projectId:string,expectedRunId?:string) {
+ if(!record(value)||!Object.hasOwn(value,'scheduled'))return;
+ scope(value,projectId);
+ if(!uuid(value.runId)||(expectedRunId!==undefined&&value.runId!==expectedRunId))throw new Error('Invalid scheduled run identity.');
+ return {runId:String(value.runId),scheduled:scheduler(value.scheduled)};
+}
+export interface RunHistoryRecord {scheduled?:SchedulerObservation;runId:string;caseId?:string;configPath?:string;configSha?:string;createdAt?:string;state:RunState|null;diagnostic:string|null}
 export function validateRunHistory(v:unknown,projectId:string):RunHistoryRecord[]{
  scope(v,projectId);
  if(!record(v)||!Array.isArray(v.records)||v.records.length>1000)throw new Error('Invalid Run history.');
@@ -91,6 +108,7 @@ export function validateRunHistory(v:unknown,projectId:string):RunHistoryRecord[
   if(!record(entry)||!uuid(entry.runId)||seen.has(String(entry.runId))||
    !(entry.diagnostic===null||text(entry.diagnostic)))throw new Error('Invalid Run history record.');
   seen.add(String(entry.runId));
+  if(entry.scheduled!==undefined)scheduler(entry.scheduled);
   if(entry.state!==null)validateRunState(entry.state,String(entry.runId));
   else if(!text(entry.diagnostic))throw new Error('Unknown Run status requires a diagnostic.');
   for(const key of ['caseId','configPath','createdAt'])if(entry[key]!==undefined&&!text(entry[key]))throw new Error('Invalid Run history identity.');

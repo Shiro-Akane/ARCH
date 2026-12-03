@@ -5,7 +5,7 @@
  * request generation. Cancellation and stale responses cannot replace current data.
  */
 import { spawn, execFile } from 'node:child_process';
-import {captureOwned,terminateOwned} from './hostProcess.ts';
+import {linuxCoreEnvironment,captureOwned,terminateOwned} from './hostProcess.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
 import { PreviewSession, sessionCapability } from './previewSession.ts';
 import type { SessionResult, SessionRequest, SessionCapability, SessionProgress } from './previewSession.ts';
@@ -110,7 +110,7 @@ export class PreviewRunner {
                     return value;
                 }).finally(()=>{this.capabilityQueries.delete(controller);finish();}) :
                 new Promise<unknown>((resolve, reject) => {
-                const query = execFile(binary, ['--preview-capabilities'], { cwd: this.build.root, timeout: 3000, killSignal: 'SIGKILL', signal: controller.signal, maxBuffer: 65536, encoding: 'utf8', env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', OMP_NUM_THREADS: '1', CUDA_VISIBLE_DEVICES: '' } }, (error, stdout) => {
+                const query = execFile(binary, ['--preview-capabilities'], { cwd: this.build.root, timeout: 3000, killSignal: 'SIGKILL', signal: controller.signal, maxBuffer: 65536, encoding: 'utf8', env: linuxCoreEnvironment() }, (error, stdout) => {
                     if (error) {
                         reject(new Error('Preview capability process could not start or query failed.'));
                         return;
@@ -386,7 +386,7 @@ export class PreviewRunner {
                     bytes: Buffer;
                     code: number | null;
                 }>((resolve, reject) => {
-                    const child = (this.hooks.spawn ?? spawn)(binary, ['--preview', identity.caseId, '--config-stdin', ...samplingArgs, '--request-id', identity.requestId], { cwd: this.build.root, shell: false, detached: true, env: { PATH: '/usr/bin:/bin', HOME: process.env.HOME ?? '/home/arch', LANG: 'C.UTF-8', OMP_NUM_THREADS: '1', CUDA_VISIBLE_DEVICES: '' }, stdio: ['pipe', 'pipe', 'pipe'] });
+                    const child = (this.hooks.spawn ?? spawn)(binary, ['--preview', identity.caseId, '--config-stdin', ...samplingArgs, '--request-id', identity.requestId], { cwd: this.build.root, shell: false, detached: true, env: linuxCoreEnvironment(), stdio: ['pipe', 'pipe', 'pipe'] });
                     this.child = child;
                     let size = 0, stderr = 0, failure = '';
                     const chunks: Buffer[] = [];

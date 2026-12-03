@@ -30,6 +30,22 @@ async function setup(script:string){
  await writeFile(directory+'/job.json',JSON.stringify(job));
  return {root,directory,job};
 }
+async function handoffFixture(script:string){
+ const root=await mkdtemp(path.join(os.tmpdir(),'ARCH headless ')),projectId=randomUUID(),planId=randomUUID();
+ await mkdir(root+'/studio',{recursive:true});
+ await writeFile(root+'/ARCH',script,{mode:0o755});
+ await writeFile(root+'/saved.par','exact raw bytes = 1\n');
+ const binary=await fingerprint(root,'ARCH','executable'),input=await readConfig(root,'saved.par',projectId);
+ const plan={planId,projectId,caseId:'Sod',mode:'run' as const,createdAt:new Date().toISOString(),
+  binary:{relativePath:'ARCH',fingerprint:{sha256:binary.sha256!,size:binary.size!,modifiedTime:binary.modifiedTime!},sourceClaim:'compiled-version-only'},
+  config:{relativePath:'saved.par',fingerprint:input.fingerprint},inspection:{},pathChecks:[],issues:[],backend:null,canConfirm:true,
+  simulationReadiness:'core-startup-pending',checkpointPath:null,pendingChecks:['Core startup']};
+ const preparing={root,projectId,consume:async()=>({plan,configText:'exact raw bytes = 1\n',outputDirectories:[]})};
+ return {root,projectId,planId,plan,preparing,request:{projectId,planId,confirmation:'run-saved-input-with-compiled-binary' as const}};
+}
+function allocationFor(workerEntry:string,allocation='granted'):import('../host/runController.ts').RunAllocationHooks{
+ return {site:'test-site',user:os.userInfo().username,node:os.hostname(),allocation,workerEntry};
+}
 async function waitState(directory:string,predicate:(s:RunState)=>boolean){
  const deadline=Date.now()+10000;
  while(Date.now()<deadline){
@@ -247,5 +263,119 @@ test('output reservation survives worker exit through the inherited Core descrip
   child?.kill('SIGKILL');
   if(core)try{process.kill(-core,'SIGKILL');}catch{/* already exited */}
   for(const f of created)await rm(f.root,{recursive:true,force:true});
+ }
+});
+
+test('duplicate confirmation returns the stable run without relaunching; missing acknowledgement stays unknown',async()=>{
+ const fixture=await handoffFixture('#!/bin/sh\nexit 0\n');
+ const options={allocation:allocationFor(worker)};
+ const controller=new RunController(fixture.preparing as unknown as RunPreparationRunner,options);
+ try{
+  const [first,overlap]=await Promise.all([controller.start(fixture.request),controller.start(fixture.request)]);
+  assert.equal(overlap.runId,first.runId);
+  const directory=fixture.root+'/studio/.local/runs/'+first.runId;
+  await waitState(directory,s=>s.state==='succeeded');
+  const second=await controller.start(fixture.request);
+  assert.equal(first.runId,second.runId);assert.equal(first.workerPid,second.workerPid);
+  assert.equal(second.state.state,'succeeded');
+  const reconnectedProjectId=randomUUID();
+  const reconnected=new RunController({...fixture.preparing,projectId:reconnectedProjectId} as unknown as RunPreparationRunner,options);
+  await assert.rejects(reconnected.start({...fixture.request,projectId:reconnectedProjectId}),/different project session/);
+  await rm(directory+'/state.json');
+  await assert.rejects(controller.start(fixture.request),/acknowledgement is missing|outcome is unknown/);
+  assert.deepEqual(await fs.readdir(fixture.root+'/studio/.local/runs'),[first.runId]);
+ }finally{await rm(fixture.root,{recursive:true,force:true});}
+});
+
+test('headless allocation runs without DISPLAY and inherits module/device/OMP/Slurm environment',async()=>{
+ const fixture=await handoffFixture('#!/bin/sh\nprintf "%s|%s|%s|%s" "${DISPLAY-unset}" "${OMP_NUM_THREADS-unset}" "${SLURM_JOB_ID-unset}" "${LD_LIBRARY_PATH-unset}" > "$0.env"\nexit 0\n');
+ const saved={DISPLAY:process.env.DISPLAY,OMP_NUM_THREADS:process.env.OMP_NUM_THREADS,SLURM_JOB_ID:process.env.SLURM_JOB_ID,LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH};
+ process.env.DISPLAY=':99';process.env.OMP_NUM_THREADS='3';process.env.SLURM_JOB_ID='4242';process.env.LD_LIBRARY_PATH='/site/lib';
+ const controller=new RunController(fixture.preparing as unknown as RunPreparationRunner,{allocation:allocationFor(worker)});
+ try{
+  const accepted=await controller.start(fixture.request);
+  assert.equal(accepted.headless,true);assert.ok(accepted.workerPid!>0);assert.equal(accepted.terminalPid,undefined);
+  assert.equal(accepted.state.workerPid,accepted.workerPid);
+  const directory=fixture.root+'/studio/.local/runs/'+accepted.runId;
+  assert.equal((await waitState(directory,s=>s.state==='succeeded')).state,'succeeded');
+  assert.equal(await readFile(fixture.root+'/ARCH.env','utf8'),'unset|3|4242|/site/lib');
+ }finally{
+  for(const [key,value] of Object.entries(saved)){if(value===undefined)delete process.env[key];else process.env[key]=value;}
+  await rm(fixture.root,{recursive:true,force:true});
+ }
+});
+
+test('active status and Stop require the persisted allocation subject',async()=>{
+ const fixture=await handoffFixture('#!/bin/sh\nexec /usr/bin/sleep 30\n');
+ const controller=new RunController(fixture.preparing as unknown as RunPreparationRunner,{allocation:allocationFor(worker)});
+ let workerPid:number|undefined;
+ try{
+  const accepted=await controller.start(fixture.request);workerPid=accepted.workerPid;
+  const directory=fixture.root+'/studio/.local/runs/'+accepted.runId;
+  await waitState(directory,s=>s.state==='running');
+  const mismatch=new RunController(fixture.preparing as unknown as RunPreparationRunner,{allocation:allocationFor(worker,'other')});
+  await assert.rejects(mismatch.status(accepted.runId),/allocation subject/i);
+  await assert.rejects(mismatch.stop(accepted.runId),/allocation subject/i);
+  assert.deepEqual(await controller.stop(accepted.runId),{runId:accepted.runId,stopRequested:true});
+  await waitState(directory,s=>!!s.finishedAt);
+ }finally{
+  if(workerPid)try{process.kill(workerPid,'SIGKILL');}catch{/* stopped */}
+  await rm(fixture.root,{recursive:true,force:true});
+ }
+});
+
+test('an unacknowledged remote handoff keeps its run ID without requesting Stop or launching twice',async()=>{
+ const f=await handoffFixture('#!/bin/sh\nexit 0\n');
+ try {
+  const entry=path.join(f.root,'silent-worker.mjs');
+  await writeFile(entry,"import {appendFileSync} from 'node:fs';appendFileSync(process.argv[2]+'/attempt','started\\n');");
+  const controller=new RunController(f.preparing as unknown as RunPreparationRunner,{allocation:allocationFor(entry)});
+  for (let i=0;i<2;i++) await assert.rejects(controller.start(f.request),/outcome is unknown/);
+  const directory=path.join(f.root,'studio','.local','runs',f.planId);
+  assert.equal(await readFile(path.join(directory,'attempt'),'utf8'),'started\n');
+  await assert.rejects(stat(path.join(directory,'stop-request')),{code:'ENOENT'});
+ } finally {await rm(f.root,{recursive:true,force:true});}
+});
+
+test('headless worker survives Host exit and remains Stop-addressable',async()=>{
+ const fixture=await handoffFixture('#!/bin/sh\nexec /usr/bin/sleep 30\n');
+ const allocation=allocationFor(worker);
+ const parent=path.join(fixture.root,'host-parent.mjs');
+ const controllerUrl=new URL('../host/runController.ts',import.meta.url).href;
+ const filesUrl=new URL('../host/files.ts',import.meta.url).href;
+ const configUrl=new URL('../host/config.ts',import.meta.url).href;
+ await writeFile(parent,`
+import {RunController} from ${JSON.stringify(controllerUrl)};
+import {fingerprint} from ${JSON.stringify(filesUrl)};
+import {readConfig} from ${JSON.stringify(configUrl)};
+const root=${JSON.stringify(fixture.root)},projectId=${JSON.stringify(fixture.projectId)},planId=${JSON.stringify(fixture.planId)};
+const saved=await readConfig(root,'saved.par',projectId),binary=await fingerprint(root,'ARCH','executable');
+const plan={planId,projectId,caseId:'Sod',mode:'run',createdAt:new Date().toISOString(),
+ binary:{relativePath:'ARCH',fingerprint:{sha256:binary.sha256,size:binary.size,modifiedTime:binary.modifiedTime},sourceClaim:'compiled-version-only'},
+ config:{relativePath:'saved.par',fingerprint:saved.fingerprint},inspection:{},pathChecks:[],issues:[],backend:null,canConfirm:true,
+ simulationReadiness:'core-startup-pending',checkpointPath:null,pendingChecks:[]};
+const controller=new RunController({root,projectId,consume:async()=>({plan,configText:'exact raw bytes = 1\\n',outputDirectories:[]})},
+ {allocation:${JSON.stringify(allocation)}});
+console.error('PARENT BEFORE START');
+const accepted=await controller.start({projectId,planId,confirmation:'run-saved-input-with-compiled-binary'});
+console.error('PARENT AFTER START');
+console.log(JSON.stringify(accepted));
+`);
+ await writeFile('/tmp/last-parent.mjs',await readFile(parent,'utf8'));
+ let workerPid:number|undefined;
+ try{
+  const {stdout,stderr}=await promisify(execFile)(process.execPath,[parent],{timeout:15000});
+  if(!stdout)console.error('PARENT DEBUG',JSON.stringify({stderr}));
+  const accepted=JSON.parse(stdout);workerPid=accepted.workerPid;
+  assert.equal(accepted.headless,true);assert.ok(workerPid&&workerPid>0);
+  const directory=fixture.root+'/studio/.local/runs/'+accepted.runId;
+  await waitState(directory,s=>s.state==='running');
+  process.kill(workerPid!,0);
+  const recovered=new RunController(fixture.preparing as unknown as RunPreparationRunner,{allocation});
+  assert.deepEqual(await recovered.stop(accepted.runId),{runId:accepted.runId,stopRequested:true});
+  await waitState(directory,s=>!!s.finishedAt);
+ }finally{
+  if(workerPid)try{process.kill(workerPid,'SIGKILL');}catch{/* stopped */}
+  if(!process.env.KEEP_DEBUG)await rm(fixture.root,{recursive:true,force:true});
  }
 });

@@ -6,7 +6,7 @@ import {copyOverviewRequest,validOverview} from './plotfileOverview.ts';
 import type {PlotfileOverview,PlotfileOverviewRequest} from './plotfileOverview.ts';
 import {sourceEvidenceValid} from './plotfileSourceIdentity.ts';
 import type {PlotfileSourceEvidence} from './plotfileSourceIdentity.ts';
-import {hostEndpoint} from './desktop.ts';
+import {hostEndpoint,hostHeaders} from './desktop.ts';
 import {PROTOCOL_VERSION} from './contracts.ts';
 import {record} from './previewValidation.ts';
 export interface SliceSelection {field:string;block:number;start:number[];count:number[]}
@@ -148,7 +148,7 @@ export function validatePlotfileAudit(value:unknown,projectId:string,relativePat
 }
 async function fetchPlotfileAudit(projectId:string,relativePath:string,signal:AbortSignal,selection?:SliceSelection,expectedSha?:string,overview?:PlotfileOverviewRequest,point?:PlotfilePointRequest):Promise<unknown>{
  const response=await fetch(hostEndpoint+'/api/plotfile/audit-'+(point?'point':overview?'overview':selection?'slice':'metadata'),{
-  method:'POST',headers:{'X-ARCH-Studio':'1','X-ARCH-Protocol':PROTOCOL_VERSION,'Content-Type':'application/json'},
+  method:'POST',headers:{...hostHeaders,'Content-Type':'application/json'},
   credentials:'omit',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(16000)]),
   body:JSON.stringify({projectId,relativePath,...(point?{pointQuery:copyPointRequest(point),expectedFileSha256:expectedSha}:overview?{overview:copyOverviewRequest(overview),expectedFileSha256:expectedSha}:selection?{slice:selection,expectedFileSha256:expectedSha}:{})}),
  });

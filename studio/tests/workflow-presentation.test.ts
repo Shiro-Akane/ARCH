@@ -37,7 +37,7 @@ test('workflow presents every primary action once in one ordered action group',a
  }
  assert.doesNotMatch(group,/role="status"/);
  assert.match(html,/<div class="workflow-status"[^>]*>/);
- assert.match(html,/Connect a Local Host\./);
+ assert.match(html,/Connect to a project\./);
 });
 
 test('workflow terminal is labelled, initially collapsed and independent of cancellation',async()=>{
@@ -61,5 +61,5 @@ test('workflow placement keeps a single Run and Restart owner and its fallback U
  const slotted=renderToStaticMarkup(await providers(Controls,{copy:null,busy:false,children:({actions,status,details}:{actions:ReactNode;status:ReactNode;details:ReactNode})=>createElement('div',null,createElement('nav',null,actions),createElement('aside',null,status,details))}));
  assert.equal((slotted.match(/>Run<\/button>/g)??[]).length,1);
  assert.equal((slotted.match(/>Restart from checkpoint<\/button>/g)??[]).length,1);
- assert.match(slotted,/<aside><span role="status">Connect a Local Host\.<\/span><\/aside>/);
+ assert.match(slotted,/<aside><span role="status">Connect to a project\.<\/span><\/aside>/);
 });

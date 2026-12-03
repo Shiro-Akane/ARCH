@@ -8,10 +8,10 @@ const bootstrap=JSON.parse(process.argv.find(x=>x.startsWith('--arch-bootstrap='
 contextBridge.exposeInMainWorld('archDesktop',{
  ...bootstrap,
  closeSsh:()=>ipcRenderer.invoke('desktop:ssh-close'),
- onSshLost:callback=>ipcRenderer.on('desktop:ssh-lost',()=>callback()),
+ onSshLost:callback=>{const lost=()=>callback();ipcRenderer.on('desktop:ssh-lost',lost);return ()=>ipcRenderer.removeListener('desktop:ssh-lost',lost);},
  pickProject:()=>ipcRenderer.invoke('desktop:pick-project'),
  launch:options=>ipcRenderer.invoke('desktop:launch',options),
  ...(bootstrap.nativeHost?{openPath:()=>ipcRenderer.invoke('desktop:open-path')}:{}),
- savePath:name=>ipcRenderer.invoke('desktop:save-path',name),
+ ...(bootstrap.sshSite?{}:{savePath:name=>ipcRenderer.invoke('desktop:save-path',name)}),
  setDirty:value=>ipcRenderer.send('desktop:dirty',value===true)
 });

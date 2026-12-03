@@ -2,12 +2,13 @@
  * Present Host-prepared Run/Restart proposals and explicit confirmation. Saved input and selected compiled binary identities remain visible before launch.
  */
 import {RunHistory} from './RunHistory';
+import {desktop} from '../host/desktop';
 import {useEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {useHost} from '../host/hostContext';
 import {useCoreParameters} from '../state/coreParameters';
 import {buildRequest} from '../host/BuildAdapter';
-import {validateRunPreparation,validateRunAcceptance,validateRunStatus} from '../host/RunAdapter';
+import {validateRunPreparation,validateRunAcceptance,validateRunStatus,scheduledRun} from '../host/RunAdapter';
 import type {RunPreparation,RunAcceptance} from '../host/runContracts';
 import type {WorkingCopy} from '../data/RealInitPreviewProvider';
 import {configRevision} from '../data/RealInitPreviewProvider';
@@ -16,7 +17,7 @@ export function RunControls({copy,busy,children}:{copy:WorkingCopy|null;busy:boo
  const {snapshot,connected}=useHost(),{model}=useCoreParameters();
  const project=snapshot?.session,projectId=connected?project?.projectId:undefined;
  const configPath=project?.parameterFile?.relativePath,binaryPath=project?.executable?.relativePath;
- const reason=!projectId?'Connect a Local Host.':!copy?'Open the project configuration.':
+ const reason=!projectId?'Connect to a project.':!copy?'Open the project configuration.':
   !configPath||copy.hostPath!==project?.projectRoot+'/'+configPath?'Save or open the associated project configuration first.':
   copy.dirty?'Save the exact Working Copy before Run / Restart.':!binaryPath?'Select the ARCH executable.':
   busy?'Wait for the active Configure / Build / Preview operation.':'Inspect the saved configuration with the selected compiled binary.';
@@ -47,7 +48,7 @@ export function RunControls({copy,busy,children}:{copy:WorkingCopy|null;busy:boo
    try{
     const state=validateRunStatus(await buildRequest('/api/run/'+runId),projectId!,runId);
     if(!gone)setAccepted(previous=>previous[projectId!]?.runId===runId?{...previous,[projectId!]:{...previous[projectId!],state}}:previous);
-   }catch(e){if(!gone)setMessage({projectId:projectId!,text:e instanceof Error?e.message:'Run status unavailable; the independent terminal may still be active.'});}
+   }catch(e){if(!gone)setMessage({projectId:projectId!,text:e instanceof Error?e.message:'Run status unavailable. Check the saved run record.'});}
    finally{if(!gone)timer=setTimeout(()=>void poll(),1000);}
   }
   void poll();return()=>{gone=true;clearTimeout(timer);};
@@ -69,13 +70,19 @@ export function RunControls({copy,busy,children}:{copy:WorkingCopy|null;busy:boo
   const ticket=epoch.current.value,selected=plan;
   setPending({scope,kind:'starting'});setMessage(undefined);
   try{
-   const result=validateRunAcceptance(await buildRequest('/api/run',{projectId,planId:selected.planId,confirmation:'run-saved-input-with-compiled-binary'}),projectId);
+   const response=await buildRequest('/api/run',{projectId,planId:selected.planId,confirmation:'run-saved-input-with-compiled-binary'});
+   const queued=scheduledRun(response,projectId);
+   if(queued){
+    setMessage({projectId,text:'Slurm '+(queued.scheduled.jobId??'')+' · '+queued.scheduled.detail+' Run '+queued.runId});
+    setCandidate(undefined);setConfirmed(false);return;
+   }
+   const result=validateRunAcceptance(response,projectId);
    // A delivered run is an independent computation; later config edits must not cancel or relabel it.
    setAccepted(previous=>({...previous,[projectId]:{...result,caseId:selected.caseId,configPath:selected.config.relativePath,configSha:selected.config.fingerprint.sha256}}));
    if(ticket===epoch.current.value){setCandidate(undefined);setConfirmed(false);}
   }catch(e){
    if(ticket===epoch.current.value){setCandidate(undefined);setConfirmed(false);}
-   setMessage({projectId,text:'Terminal handoff not confirmed. Check its terminal/local run record before preparing again. '+(e instanceof Error?e.message:'Request failed.')});
+   setMessage({projectId,text:'Handoff not confirmed. Check the saved run record before preparing again. '+(e instanceof Error?e.message:'Request failed.')});
   }
   finally{if(ticket===epoch.current.value)setPending(undefined);}
  }
@@ -96,7 +103,7 @@ export function RunControls({copy,busy,children}:{copy:WorkingCopy|null;busy:boo
  const status=<span role="status">{waiting?pending.kind+'…':active?'Latest run · '+active.state.state:reason}</span>;
  const details=<>
   {message&&message.projectId===projectId&&<p role="status">{message?.text}</p>}
-  {active&&<details><summary>Latest independent run · {active.runId}</summary><p>Model: {active.caseId} · Saved config: {active.configPath} · SHA-256: <code>{active.configSha}</code></p><p>Terminal PID: {active.terminalPid} · Core PID: {active.state.processId??'not started'} · Exit: {active.state.exitCode??active.state.signal??'pending'}</p>{active.state.error&&<p role="alert">{active.state.error}</p>}<p>Closing Studio or changing configuration does not stop this run. Full output remains in its terminal and local run log.</p></details>}
+  {active&&<details><summary>Latest independent run · {active.runId}</summary><p>Model: {active.caseId} · Saved config: {active.configPath} · SHA-256: <code>{active.configSha}</code></p><p>{active.headless ? 'Worker PID: '+active.workerPid : 'Terminal PID: '+active.terminalPid} · Core PID: {active.state.processId??'not started'} · Exit: {active.state.exitCode??active.state.signal??'pending'}</p>{active.state.error&&<p role="alert">{active.state.error}</p>}<p>Closing Studio or changing configuration does not stop this run. Full output remains in the saved run log.</p></details>}
   <RunHistory projectId={projectId} refreshKey={activeRunId}/>
   {plan&&<section ref={dialog} tabIndex={-1} role="dialog" aria-label="Confirm local computation" className="run-confirmation" onKeyDown={e=>{if(e.key==='Escape'&&!waiting){setCandidate(undefined);setConfirmed(false);}}}>
    <h3>{plan.mode==='run'?'Run saved configuration':'Restart from saved checkpoint selection'}</h3>
@@ -111,7 +118,7 @@ export function RunControls({copy,busy,children}:{copy:WorkingCopy|null;busy:boo
    {plan.inspection.diagnostics.filter(d=>d.severity==='error').map((d,i)=><p role="alert" key={i}>{d.parameterKey??'Configuration'}: {d.message}</p>)}
    <details><summary>Confirmed input and executable identity</summary><p>Config SHA-256: <code>{plan.config.fingerprint.sha256}</code></p><p>Binary SHA-256: <code>{plan.binary.fingerprint.sha256}</code></p></details>
    {plan.canConfirm&&<label><input type="checkbox" checked={confirmed} disabled={waiting} onChange={e=>setConfirmed(e.target.checked)}/> I confirm this saved input, compiled binary and output destination.</label>}
-   <div className="workflow-actions"><button disabled={!confirmed||!plan.canConfirm||waiting||!eligible} onClick={()=>void start()}>Start in independent terminal</button><button disabled={waiting} onClick={()=>{setCandidate(undefined);setConfirmed(false);}}>Cancel</button></div>
+   <div className="workflow-actions"><button disabled={!confirmed||!plan.canConfirm||waiting||!eligible} onClick={()=>void start()}>{desktop?.queue?'Submit to '+desktop.queue:desktop?.sshSite?'Start on cluster':'Start in independent terminal'}</button><button disabled={waiting} onClick={()=>{setCandidate(undefined);setConfirmed(false);}}>Cancel</button></div>
   </section>}
  </>;
  // Keep one owned state machine while the workflow places actions and details separately.
