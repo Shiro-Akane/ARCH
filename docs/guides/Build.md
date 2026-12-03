@@ -188,7 +188,9 @@ For a custom setup or portable package, set `ARCH_STUDIO_WINDOWS_TOOLS_FILE` to 
 
 ### Package the desktop
 
-Build a portable directory on its target OS, using the configured desktop tree:
+If Core runs on a cluster and you only need the GUI, use a Studio package for your OS and x64 architecture. You can make it on another machine of the same platform with `npm ci` and `npm run desktop:package` in `studio/`. Copy the whole package to the client and open the SSH project from the launcher. [Desktop packaging and requirements](../../studio/desktop/README.md#package-layout)
+
+To build both local Core and Studio, use the configured desktop tree on the target OS:
 
 ```text
 cmake --build build/linux-desktop-with-cuda --target arch-studio-package --parallel 1
@@ -201,7 +203,7 @@ On Windows, use `build/windows-desktop-with-cuda` from the matching compiler env
 | Linux | `arch-studio-bin-linux-x64` | `arch-studio` |
 | Windows | `arch-studio-bin-win32-x64` | `arch-studio-bin.exe` |
 
-Keep the directory intact. It includes Electron, standalone Host Node, h5wasm and licenses. Core, compiler/runtime dependencies and the independent Run terminal remain external. For Windows, select the local tool configuration described above. Source launchers under a build's `bin/` instead use their checkout.
+Keep the directory intact. It includes Electron, standalone Host Node, h5wasm and licenses. To build or run Core locally, supply the corresponding toolchain, runtime libraries and Run terminal. For local projects on Windows, select the tool configuration described above. Source launchers under a build's `bin/` instead use their checkout.
 
 The packager reads Electron's exact version from `package.json` and checks the lockfile and installed package. `electron_config_cache` can select official checksum-matching cached archives. Preserve Node, Electron/Chromium and h5wasm/HDF5 licenses. Signing, installers and automatic updates are not configured.
 

@@ -199,7 +199,9 @@ Core profile 已保留 GNU 构建输入证据。给任意手工 GNU 构建目录
 <a id="package-the-desktop"></a>
 ### 打包桌面
 
-在目标操作系统中，使用已配置的桌面构建目录生成便携目录：
+如果 Core 在集群上，本机只用 GUI，可以在另一台相同操作系统的 x64 机器上制作 Studio 桌面包。在 `studio/` 依次执行 `npm ci` 和 `npm run desktop:package`，把生成的整个平台目录复制到本机，即可从启动器选择 SSH 工程。本机无需编译科学 Core。[桌面包与运行要求](../../studio/desktop/README.md#package-layout)
+
+如果也需要本机 Core，可在目标操作系统中使用已配置的桌面构建目录一起构建：
 
 ```text
 cmake --build build/linux-desktop-with-cuda --target arch-studio-package --parallel 1
@@ -212,7 +214,7 @@ Windows 使用对应编译器环境和 `build/windows-desktop-with-cuda`。产�
 | Linux | `arch-studio-bin-linux-x64` | `arch-studio` |
 | Windows | `arch-studio-bin-win32-x64` | `arch-studio-bin.exe` |
 
-保留完整目录，其中包含 Electron、独立 Host Node、h5wasm 和许可证。Core、编译器／运行库依赖和独立 Run 终端另行安装。Windows 选择上一节的本机工具配置；构建目录 `bin/` 中的源码启动器则依赖其源码 checkout。
+保留完整目录，其中包含 Electron、独立 Host Node、h5wasm 和许可证。若要在本机编译或运行 Core，请准备相应的工具链、运行库与 Run 终端。Windows 本地工程使用上一节的工具配置。构建目录 `bin/` 中的源码启动器依赖其源码 checkout。
 
 打包脚本读取 `package.json` 中的 Electron 精确版本，并核对 lockfile 和已安装包。`electron_config_cache` 可指向已缓存且校验和匹配的官方归档。保留 Node、Electron/Chromium 和 h5wasm/HDF5 许可证。当前生成便携目录，尚未配置签名、安装器或自动更新。
 

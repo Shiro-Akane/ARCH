@@ -28,7 +28,16 @@ Closing the window cancels owned Preview/Configure work. Active Build can finish
 
 [Packaging commands](../../docs/guides/Build.md#package-the-desktop) build a native x64 portable directory. Keep its contents together and launch `arch-studio` on Linux or `arch-studio-bin.exe` on Windows.
 
-The package contains Electron, production renderer/Host sources, standalone Host Node and h5wasm. Core, compiler/runtime dependencies and the Run terminal are installed separately. The packager owns its staging directory under `studio/.local`. Generated machine-specific tool paths stay outside the package; a Windows installation selects its own trusted local manifest.
+For an SSH-only workstation, copy the complete portable directory from a machine with the same OS and x64 architecture. The client needs a graphical session, the Electron system libraries and the system OpenSSH client. The cluster supplies the scientific Core. To make the package on a build machine, use the official native x64 Node 24+ distribution with its license and run the following from the checkout's `studio/` directory.
+
+```sh
+npm ci
+npm run desktop:package
+```
+
+Copy the platform directory under `.local/desktop-release/` to the client. Start the launcher without arguments, then choose the SSH site and its existing build. This packaging path builds only Studio and requires no local ARCH executable, CMake build tree or scientific toolchain.
+
+The package contains Electron, production renderer/Host sources, standalone Host Node and h5wasm. Install the scientific executable and its runtime libraries at the site where Core runs. A local project uses the local build tools and Run terminal. The packager owns its staging directory under `studio/.local`. Generated machine-specific tool paths stay outside the package; a Windows installation selects its own trusted local manifest.
 
 `package.mjs` reads the Electron version from `package.json` and verifies it against the lockfile and installed package. `EnsureElectron.cmake` prepares that runtime. `ARCH_STUDIO_VERSION` sets the package version; its development default is `0.0.0`.
 
