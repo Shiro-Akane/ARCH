@@ -4,6 +4,8 @@
 
 ## Cite the version used
 
+For v1.4.3, cite Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamics* (Version 1.4.3) [Computer software]. [Tagged source release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.3)
+
 For v1.4.2, cite Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamics* (Version 1.4.2) [Computer software]. [Tagged source release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.2)
 
 For v1.4.1, use:

@@ -12,7 +12,7 @@
 | Access | Open |
 | Language | English / eng |
 | Keywords | hydrodynamics; adaptive mesh refinement; CUDA; reactive flows; nuclear reaction networks; scientific computing; ARCH Studio |
-| Related work / identifier | [GitHub v1.3.0 Release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.3.0)，关系可用 Is supplement to，类型 Software |
+| Related work / identifier | GitHub v1.3.0 Release（[标签源码](https://github.com/Shiro-Akane/ARCH/tree/v1.3.0)），关系可用 Is supplement to，类型 Software |
 | Repository | [Shiro-Akane/ARCH](https://github.com/Shiro-Akane/ARCH) |
 | Source commit | `3063d883c1d7abf0b6bce5bb31df05af0a49cbac` |
 | 本版本 DOI | [10.5281/zenodo.23503925](https://doi.org/10.5281/zenodo.23503925)，用于引用 ARCH 1.3.0 |
