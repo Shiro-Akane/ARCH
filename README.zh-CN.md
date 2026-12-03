@@ -132,7 +132,7 @@ Core 在集群上时，一套桌面即可轮流访问已登记的构建。[只�
 
 ## 引用
 
-使用 v1.4.1 时，请引用 Haonan Ye、Enjie Jiang 和 Yu Ding，*ARCH: Adaptive Reactive CUDA Hydrodynamics*，版本 1.4.1（2026-11-02）。[该版本的 DOI](https://doi.org/10.5281/zenodo.24524697) · [GitHub 发布页](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.1)
+使用 v1.4.2 时，请引用 Haonan Ye、Enjie Jiang 和 Yu Ding，*ARCH: Adaptive Reactive CUDA Hydrodynamics*，版本 1.4.2（2026-12-03）。[GitHub 发布页](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.2)
 
 若计算使用其他版本，请引用对应版本。[引用指南](docs/zenodo/README.md)列出了单个版本与整个项目系列的标识，[CITATION.cff](CITATION.cff) 提供可直接导入引用工具的元数据。
 
