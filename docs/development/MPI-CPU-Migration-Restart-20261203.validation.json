@@ -1,0 +1,137 @@
+{
+  "scope": "Two CPU nodes, two ranks, one rank per node; same two-rank checkpoint resume. Finite 3-D Sedov.",
+  "source_commit": "8867c838489bf49281e05fbfd183c721e0b99f1d",
+  "test_driver_sha256": "2281a48b7e24268e327be583a6b7822eaef5f566559ea24405fce71fbc73c106",
+  "production_binary_sha256": "08c749fc6f9bbf3821ed37511523e3fe8263fab278928e63d963765efaef6a15",
+  "input_receipts": {
+    "single_fault_recovery": "e0a8b913b849290d5ca83ea86c62fd25367afa8a6a8a35fff4f7b5b9a6297079",
+    "dual_fault_recovery": "1c9a5e27221474ec30f5901618efdedaf212f75e6ba308a2b2edd1e0c1673cfe",
+    "regrid_restart": "926195b88b43dbe3d906b2c2040ff0f6e3c806b922539b2fa5eb49acd413635e",
+    "damaged_restart": "f212a898131aff98b039053479dd794bbed88ca921f5808f07c63979f1cc6d5c",
+    "dual_to_single_restart": "b6d18a181a5f161dff31c28f005f94fdcac2f3128ee7b8b8bb5488be3500f1bc",
+    "native_layouts": "62c1a3e3fc6c3d946aa710b1ffacdedf385b1b23a9485e065c4c1f0d651b3200"
+  },
+  "migration": {
+    "four_arms": [
+      "control",
+      "fault",
+      "resume-control",
+      "resume-fault"
+    ],
+    "moved_leaf_level_x_y_z": [
+      0,
+      4,
+      0,
+      0
+    ],
+    "source_rank": 1,
+    "destination_rank": 0,
+    "step4_parent_used_for_restart": true,
+    "move_and_checkpoint_ownership": {
+      "control": {
+        "step0": [
+          40,
+          44
+        ],
+        "step4": [
+          41,
+          43
+        ],
+        "owner_at_step0": 1,
+        "owner_at_step4": 0
+      },
+      "fault": {
+        "step0": [
+          40,
+          44
+        ],
+        "step4": [
+          41,
+          43
+        ],
+        "owner_at_step0": 1,
+        "owner_at_step4": 0
+      }
+    },
+    "within_group_comparisons": 14,
+    "cross_layout_comparisons": 12,
+    "max_abs_conservation_drift": 1.3335686721571705e-17,
+    "conservation_gate": {
+      "absolute": 2e-11,
+      "relative": 2e-12
+    }
+  },
+  "single_layout_checkpoint_comparisons": 14,
+  "fields": [
+    "X",
+    "eng",
+    "enuc_rate",
+    "mom_u",
+    "mom_v",
+    "mom_w",
+    "rho",
+    "rhoX"
+  ],
+  "checkpoint_datasets_across_two_shards": 42,
+  "checkpoint_root_attributes_across_two_shards": 56,
+  "topology_restart": {
+    "restart_step": 32,
+    "first_changed_checkpoint": 36,
+    "distinct_exact_leaf_layouts": 2,
+    "bitwise_equal_post_restart_steps": [
+      36,
+      40,
+      44,
+      48,
+      52,
+      56,
+      60,
+      64
+    ],
+    "maximum_abs_conservation_drift": 9.93129189996722e-17
+  },
+  "damaged_restart": {
+    "expected_rejections": {
+      "missing-shard": 1,
+      "corrupted-shard": 1
+    },
+    "after_repair_step": 12,
+    "restored_replica_byte_identical": true
+  },
+  "dual_to_single_restart": {
+    "input_step": 8,
+    "final_step": 12,
+    "world_size": 2
+  },
+  "native": {
+    "single_groups": 9,
+    "dual_groups": 9,
+    "groups": [
+      "successful",
+      "macro",
+      "leaf-transfer",
+      "regrid",
+      "siblings",
+      "ripple",
+      "deep-siblings",
+      "rejected",
+      "receipts"
+    ],
+    "aggregate_dual_exit": 124
+  },
+  "publication_checks": {
+    "single_replay_with_qualified_binary": {
+      "checkpoint_comparisons": 14,
+      "binary_sha256": "2281a48b7e24268e327be583a6b7822eaef5f566559ea24405fce71fbc73c106"
+    },
+    "new_peer_branch_single_node_replay": {
+      "checkpoint_comparisons": 14,
+      "binary_sha256": "1176380e893e47c33782c80d780013f0ec63a1640b0c5dfe6a8cacbac681dcc2"
+    },
+    "archived_two_node_rechecked_against_single": {
+      "within_placement_comparisons": 14,
+      "cross_layout_comparisons": 12,
+      "binary_sha256": "2281a48b7e24268e327be583a6b7822eaef5f566559ea24405fce71fbc73c106"
+    }
+  }
+}

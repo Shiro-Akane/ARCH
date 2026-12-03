@@ -1,0 +1,63 @@
+# Three-dimensional periodic Sedov case for the two-rank migration and restart experiment.
+# The finite deposition radius is explicit; this is not a singular point source.
+
+geometry = cartesian
+nblockx1 = 7
+nblockx2 = 2
+nblockx3 = 2
+max_blocks = 512
+
+x1_min = 0.0
+x1_max = 1.0
+x2_min = 0.0
+x2_max = 1.0
+x3_min = 0.0
+x3_max = 1.0
+x1l_boundary_type = periodic
+x1r_boundary_type = periodic
+x2l_boundary_type = periodic
+x2r_boundary_type = periodic
+x3l_boundary_type = periodic
+x3r_boundary_type = periodic
+
+solver = HLLC
+reconstruct = pcm
+limiter = mc
+time_integrator = RK2
+cfl = 0.4
+lrefinemin = 0
+lrefinemax = 1
+regrid_interval = 2
+refine_var = DENS, PRES
+refine_threshold = 0.05
+derefine_threshold = 0.01
+tmax = 100.0
+max_steps = 12
+out_dir = output
+base_name = AMR
+plt_dt = -1
+plt_dstep = 4
+chk_dt = -1
+chk_dstep = 4
+plt_variables = DENS, PRES, VELX, VELY, VELZ, ENER, TEMP, ENUC, SPECIES
+restart = false
+
+eos_type = ideal
+gamma = 1.4
+gravity_type = none
+use_burn = false
+use_diffusion = false
+center_x = 0.42857142857142855
+center_y = 0.5
+deposit_radius = 0.03
+ambient_density = 1.0
+ambient_pressure = 1.0e-5
+explosion_energy = 1.0
+
+# Explicit migration of previous effective controls and case inputs.
+compute_backend = cpu
+hll_wave_speed = roe
+sml_rho = 1e-12
+min_eint = 1e-10
+max_eint = 1e21
+center_z = 0.5
