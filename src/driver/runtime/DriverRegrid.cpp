@@ -131,31 +131,34 @@ bool DriverRuntime::coalesce_siblings(amr::LogicalBlockKey parent,int destinatio
     std::vector<amr::AmrEndpoint> sources;
     prepare([&] {
         if (size<2 || rank!=amr_ctrl.tree->PartitionRank()
-            || size!=amr_ctrl.tree->PartitionSize() || config.grid.dim<1 || config.grid.dim>2
-            || parent.dimension!=config.grid.dim || parent.level<0 || parent.logical_x3!=0
+            || size!=amr_ctrl.tree->PartitionSize() || config.grid.dim<1 || config.grid.dim>3
+            || parent.dimension!=config.grid.dim || parent.level<0 || (config.grid.dim<3 && parent.logical_x3!=0)
             || (config.grid.dim==1 && parent.logical_x2!=0)
             || config.amr.lrefinemin!=0 || config.amr.lrefinemax<1 || config.amr.lrefinemax>3
             || parent.level>=config.amr.lrefinemax
             || destination_rank<0 || destination_rank>=size)
-            throw std::invalid_argument("sibling colocation requires a qualified one- or two-dimensional family");
+            throw std::invalid_argument("sibling colocation requires a qualified Cartesian sibling family");
         const auto& root=amr_ctrl.tree->GetRootGrid();
         const auto cells_x=static_cast<std::uint64_t>(root.nblockx1)<<parent.level;
         const auto cells_y=static_cast<std::uint64_t>(config.grid.dim>=2?root.nblockx2:1)<<parent.level;
+        const auto cells_z=static_cast<std::uint64_t>(config.grid.dim==3?root.nblockx3:1)<<parent.level;
         constexpr auto child_limit=(std::numeric_limits<std::uint32_t>::max()-1)/2;
-        if (parent.logical_x1>=cells_x || parent.logical_x2>=cells_y
-            || parent.logical_x1>child_limit || parent.logical_x2>child_limit)
+        if (parent.logical_x1>=cells_x || parent.logical_x2>=cells_y || parent.logical_x3>=cells_z
+            || parent.logical_x1>child_limit || parent.logical_x2>child_limit || parent.logical_x3>child_limit)
             throw std::invalid_argument("sibling parent lies outside the domain or child coordinate range");
         for (const auto& leaf:topology_registry.blocks())
             if (leaf.logical.level>config.amr.lrefinemax)
                 throw std::invalid_argument("sibling level limit is below the accepted topology");
         // Exact child lookups also reject a missing or already coarse family.
         const std::uint32_t children_y=config.grid.dim>=2?2:1;
-        for (std::uint32_t y=0;y<children_y;++y) for (std::uint32_t x=0;x<2;++x) {
-            const amr::LogicalBlockKey key{config.grid.dim,parent.level+1,
-                2*parent.logical_x1+x,2*parent.logical_x2+y,0};
-            const auto handle=topology_registry.handle_for(key);
-            if (topology_registry.owner_for(key)!=destination_rank) sources.push_back({key,handle});
-        }
+        const std::uint32_t children_z=config.grid.dim==3?2:1;
+        for (std::uint32_t z=0;z<children_z;++z) for (std::uint32_t y=0;y<children_y;++y)
+            for (std::uint32_t x=0;x<2;++x) {
+                const amr::LogicalBlockKey key{config.grid.dim,parent.level+1,
+                    2*parent.logical_x1+x,2*parent.logical_x2+y,2*parent.logical_x3+z};
+                const auto handle=topology_registry.handle_for(key);
+                if (topology_registry.owner_for(key)!=destination_rank) sources.push_back({key,handle});
+            }
     });
     agree({6,static_cast<std::uint64_t>(parent.dimension),static_cast<std::uint64_t>(parent.level),
         parent.logical_x1,parent.logical_x2,parent.logical_x3,
@@ -621,7 +624,7 @@ void DriverRuntime::balance_distributed_refinement(
 }
 
 /** Collective regrid using the original selection, pool and conservative
- * migration. Families stay colocated; the native boundary is limited to level 2.
+ * migration. Families stay colocated; the native boundary is limited to level 3.
  */
 bool DriverRuntime::execute_distributed_regrid(int step,double time,bool jeans_repair_only,
     const std::function<void(RegridPhase)>& observer)
@@ -636,12 +639,12 @@ bool DriverRuntime::execute_distributed_regrid(int step,double time,bool jeans_r
     prepare([&] {
         if(size<2 || rank!=amr_ctrl.tree->PartitionRank() || size!=amr_ctrl.tree->PartitionSize()
             || hydro_attempt_ || config.grid.geometry!="cartesian"
-            || config.grid.dim<1 || config.grid.dim>2 || config.amr.lrefinemin!=0
+            || config.grid.dim<1 || config.grid.dim>3 || config.amr.lrefinemin!=0
             || config.amr.lrefinemax<1 || config.amr.lrefinemax>3
             || config.physics.burn.use_burn || config.physics.diffusion.use_diffusion
             || config.physics.gravity.type!="none" || config.amr.refine_on_jeans
             || jeans_repair_only || bc_handler.has_user())
-            throw std::logic_error("distributed regrid requires one- or two-dimensional Cartesian Hydro with maximum level one to three");
+            throw std::logic_error("distributed regrid requires qualified Cartesian Hydro levels one to three");
         if(step!=ctrl.step_count || !std::isfinite(time) || time!=ctrl.t_current
             || next_amr_transaction_id==std::numeric_limits<std::uint64_t>::max())
             throw std::invalid_argument("distributed regrid is not at the accepted controller boundary");
@@ -660,7 +663,7 @@ bool DriverRuntime::execute_distributed_regrid(int step,double time,bool jeans_r
                 throw std::logic_error("distributed regrid level limit is below the accepted topology");
             if(leaf.logical.level>0) {
                 const amr::LogicalBlockKey parent{leaf.logical.dimension,leaf.logical.level-1,
-                    leaf.logical.logical_x1>>1,leaf.logical.logical_x2>>1,0};
+                    leaf.logical.logical_x1>>1,leaf.logical.logical_x2>>1,leaf.logical.logical_x3>>1};
                 const auto [it,inserted]=family_owner.emplace(parent,leaf.owner_rank);
                 if(!inserted && it->second!=leaf.owner_rank)
                     throw std::logic_error("distributed regrid requires colocated sibling families");

@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -341,40 +342,54 @@ inline SameLevelExchangePlan make_same_level_exchange_plan(
     return plan;
 }
 
-/** Complete 2-D mixed-level corners after all face halos are current.
- * A transverse viscous stencil sees the same two cells from both neighboring
- * patches only when each normal ghost's transverse halo is also current.
- * Coarse-fine transfers fill face interiors; the original X/Y sweep precedes
- * them and therefore cannot publish these final corners. Copy only the two
- * transverse ghost strips from each same-level neighbor's now-valid face.
- * Sources have an active normal coordinate and a ghost transverse coordinate;
- * no source corner or active destination is used. The existing phased gather /
- * scatter and fingerprint validation serve both Host and Device executors.
+/** Finish mixed-level halos after all coarse-fine faces are current.
+ * codimension counts ghost coordinates: 2 fills 2-D corners or 3-D edges;
+ * 3 fills 3-D corners and must follow completion of all edges. Each source
+ * has an active normal coordinate and one fewer ghost coordinates than its
+ * destination. No active destination or stale source corner is consumed.
+ * The existing phased Host/Device gather and scatter execute these copies.
  */
-inline SameLevelExchangePlan make_same_level_corner_completion_plan(
-    const SameLevelExchangePlan& faces)
+inline SameLevelExchangePlan make_same_level_halo_completion_plan(
+    const SameLevelExchangePlan& faces, int codimension)
 {
-    if(faces.dimension!=2||faces.fingerprint==0||
-       compute_same_level_exchange_fingerprint(faces)!=faces.fingerprint)
-        throw std::invalid_argument("corner completion requires a valid 2-D face plan");
-    auto corners=faces;corners.operations.clear();
+    if(faces.dimension<2 || faces.dimension>3 || codimension<2
+        || codimension>faces.dimension || faces.fingerprint==0
+        || compute_same_level_exchange_fingerprint(faces)!=faces.fingerprint)
+        throw std::invalid_argument("halo completion requires a valid face plan and ghost codimension");
+    auto completion=faces;
+    completion.operations.clear();
     for(int axis=0;axis<3;++axis) {
-        const auto first=corners.operations.size();
-        if(axis<2)for(const auto& original:faces.operations) {
+        const auto first=completion.operations.size();
+        if(axis<faces.dimension) for(const auto& original:faces.operations) {
             if(original.phase!=static_cast<ExchangePhaseId>(axis))continue;
-            for(int side=0;side<2;++side) {
-                auto operation=original;const int tangent=1-axis;
-                operation.source_box.first[tangent]=operation.destination_box.first[tangent]=
-                    side?corners.active_extent[tangent]:-static_cast<int>(corners.ghost_depth);
-                operation.source_box.extent[tangent]=operation.destination_box.extent[tangent]=corners.ghost_depth;
-                operation.ordinal=corners.operations.size();corners.operations.push_back(operation);
+            // Select transverse ghost axes independently of the earlier face
+            // sweep's expanded boxes. Remaining transverse axes stay active.
+            for(unsigned mask=1;mask<(1u<<faces.dimension);++mask) {
+                if((mask&(1u<<axis)) || std::popcount(mask)!=codimension-1)continue;
+                for(unsigned upper=0;upper<(1u<<faces.dimension);++upper) {
+                    if(upper&~mask)continue;
+                    auto operation=original;
+                    for(int tangent=0;tangent<faces.dimension;++tangent) {
+                        if(tangent==axis)continue;
+                        const bool ghost=mask&(1u<<tangent);
+                        const auto begin=ghost
+                            ? (upper&(1u<<tangent) ? faces.active_extent[tangent]
+                                : -static_cast<int>(faces.ghost_depth)) : 0;
+                        const auto extent=ghost ? faces.ghost_depth
+                            : static_cast<unsigned>(faces.active_extent[tangent]);
+                        operation.source_box.first[tangent]=operation.destination_box.first[tangent]=begin;
+                        operation.source_box.extent[tangent]=operation.destination_box.extent[tangent]=extent;
+                    }
+                    operation.ordinal=completion.operations.size();
+                    completion.operations.push_back(operation);
+                }
             }
         }
-        corners.phases[axis]={static_cast<ExchangePhaseId>(axis),first,corners.operations.size()-first};
+        completion.phases[axis]={static_cast<ExchangePhaseId>(axis),first,completion.operations.size()-first};
     }
-    corners.fingerprint=compute_same_level_exchange_fingerprint(corners);
-    if(corners.fingerprint==0)throw std::overflow_error("corner plan fingerprint is invalid");
-    return corners;
+    completion.fingerprint=compute_same_level_exchange_fingerprint(completion);
+    if(completion.fingerprint==0)throw std::overflow_error("halo completion fingerprint is invalid");
+    return completion;
 }
 
 struct HostExchangeLayout {

@@ -53,7 +53,8 @@ public:
 
     struct CachedPlans {
         std::vector<SameLevelExchangePlan> same_level;
-        std::vector<SameLevelExchangePlan> same_level_corners;
+        // Ordered by ghost codimension (2, then 3), and then level group.
+        std::array<std::vector<SameLevelExchangePlan>,2> same_level_completion;
         CoarseFineTransferPlan coarse_fine;
         CoordinateSeamPlan coordinate_seam;
         std::vector<std::vector<std::size_t>> level_indices;
@@ -129,9 +130,11 @@ public:
         auto candidate = std::make_unique<CachedPlans>();
         candidate->same_level = BuildSameLevelPlans(pool, tree, dim, handles);
         candidate->coarse_fine = BuildCoarseFinePlan(pool, tree, dim, handles);
-        if(dim==2&&!candidate->coarse_fine.operations.empty())
-            for(const auto& faces:candidate->same_level)
-                candidate->same_level_corners.push_back(make_same_level_corner_completion_plan(faces));
+        if(!candidate->coarse_fine.operations.empty())
+            for(int codimension=2;codimension<=dim;++codimension)
+                for(const auto& faces:candidate->same_level)
+                    candidate->same_level_completion[codimension-2].push_back(
+                        make_same_level_halo_completion_plan(faces,codimension));
         candidate->coordinate_seam = make_coordinate_seam_plan(
             pool, active, dim);
         std::map<BlockHandle, std::size_t> indices;
@@ -404,7 +407,9 @@ public:
                     exchange_detail::validate_host_view(plan, view);
             ExchangeRemoteRootFaces(*tree, *pool, views, n_species);
         }
-        host_compiled_.resize(plans.same_level.size()+plans.same_level_corners.size());
+        std::size_t compiled_count=plans.same_level.size();
+        for(const auto& round:plans.same_level_completion)compiled_count+=round.size();
+        host_compiled_.resize(compiled_count);
         std::vector<HostExchangeBlockView> level_views;
         const auto execute_level=[&](const SameLevelExchangePlan& plan,
                                     std::size_t group,std::size_t cache_index) {
@@ -444,8 +449,10 @@ public:
         // Keep its established communication path free of empty AMR collectives.
         if (tree->PartitionSize() == 1 || !plans.coarse_fine.operations.empty())
             ExecuteCoarseFinePlan(plans.coarse_fine, pool, tree, dim, state_ptr, handles);
-        for(std::size_t group=0;group<plans.same_level_corners.size();++group)
-            execute_level(plans.same_level_corners[group],group,plans.same_level.size()+group);
+        std::size_t completion_index=plans.same_level.size();
+        for(const auto& round:plans.same_level_completion)
+            for(std::size_t group=0;group<round.size();++group)
+                execute_level(round[group],group,completion_index++);
 
         execute_coordinate_seam_plan(plans.coordinate_seam, pool, state_ptr);
     }
@@ -497,7 +504,7 @@ public:
     }
 
     /** All ranks call after Host workers join. Reuses serial X/Y/Z recipes,
-     * coarse/fine faces and 2-D corner completion. Only compact topology is
+     * coarse/fine faces and ordered edge/corner completion. Only compact topology is
      * global; fields stay on their owners. Failure leaves ghosts invalid:
      * completed earlier sweeps are not rolled back. Active cells are untouched.
      */
@@ -525,7 +532,8 @@ public:
             std::vector<ExchangePacketSlice> sources, destinations;
             std::vector<std::uint64_t> send, receive;
         };
-        std::array<Sweep, 6> sweeps;
+        // Faces, then codimension-two edges/corners, then 3-D corners.
+        std::array<Sweep, 9> sweeps;
         std::vector<HostExchangeBlockView> views;
         std::map<AmrEndpoint, int> local;
         CoarseFineTransferPlan coarse_fine;
@@ -770,8 +778,9 @@ public:
                     entries, dim, {BLOCK_NX, dim >= 2 ? BLOCK_NY : 1, dim == 3 ? BLOCK_NZ : 1},
                     MAX_NG, handles.front().epoch);
                 append(plan, 0);
-                if (dim == 2 && any_coarse_fine)
-                    append(make_same_level_corner_completion_plan(plan), 3);
+                if(any_coarse_fine)
+                    for(int codimension=2;codimension<=dim;++codimension)
+                        append(make_same_level_halo_completion_plan(plan,codimension),3*(codimension-1));
             }
             for (auto& sweep : sweeps) {
                 sweep.send.resize(MpiOffsets(sweep.send_counts, sweep.send_offsets));
@@ -830,9 +839,10 @@ public:
         // Empty-work ranks participate; local plan emptiness cannot select collectives.
         if (!storage || any_coarse_fine)
             ExecuteRemoteCoarseFinePlan(coarse_fine, pool, tree, dim, slot, handles, storage);
-        if (dim == 2 && any_coarse_fine)
-            for (int axis = 0; axis < dim; ++axis)
-                execute(sweeps[3 + axis]);
+        if(any_coarse_fine)
+            for(int codimension=2;codimension<=dim;++codimension)
+                for(int axis=0;axis<dim;++axis)
+                    execute(sweeps[3*(codimension-1)+axis]);
 #else
         (void)pool;
         (void)dim;

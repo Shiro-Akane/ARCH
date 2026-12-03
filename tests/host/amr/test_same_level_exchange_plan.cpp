@@ -379,7 +379,7 @@ void test_mixed_face_corner_completion()
         entry(key(2,0,0),51,13),entry(key(2,1,0),52,13)};
     connect(topology[0],ExchangeFace::X1Upper,topology[1],ExchangeFace::X1Lower);
     const auto faces=amr::make_same_level_exchange_plan(topology,2,{4,4,1},2,TopologyEpoch{13});
-    const auto corners=amr::make_same_level_corner_completion_plan(faces);
+    const auto corners=amr::make_same_level_halo_completion_plan(faces,2);
     require(corners.fingerprint==amr::compute_same_level_exchange_fingerprint(corners),"corner fingerprint drifted");
     std::array<OwnedHostBlock,2> blocks;
     for(int n=0;n<2;++n) {
@@ -413,6 +413,91 @@ void test_mixed_face_corner_completion()
     require(before[0].conserved[4][6]!=blocks[0].conserved[4][6],"poisoned corner negative control was ineffective");
 }
 
+/** Independently prescribe correct active and face values on a periodic
+ * 2x2x2 mesh. Fresh faces represent completed coarse-fine transfers; edges
+ * and corners start poisoned. Check each codimension, all fields/species,
+ * pitched padding, and untouched regions without using plan boxes as oracle.
+ */
+void test_3d_mixed_halo_completion()
+{
+    constexpr int extent=4,ghost=2,total_axis=extent+2*ghost;
+    std::vector<SameLevelTopologyEntry> topology;
+    for(unsigned z=0;z<2;++z)for(unsigned y=0;y<2;++y)for(unsigned x=0;x<2;++x)
+        topology.push_back(entry({3,0,x,y,z},101+topology.size(),19));
+    for(unsigned n=0;n<8;++n)for(unsigned axis=0;axis<3;++axis)
+        for(unsigned side=0;side<2;++side)
+            topology[n].neighbors[2*axis+side]=topology[n^(1u<<axis)].logical;
+    const auto faces=amr::make_same_level_exchange_plan(
+        topology,3,{extent,extent,extent},ghost,TopologyEpoch{19});
+    std::array<OwnedHostBlock,8> blocks;
+    const auto value=[](const OwnedHostBlock& b,int x,int y,int z,int field) {
+        const int gx=(extent*int(b.logical.logical_x1)+x+2*extent)%(2*extent);
+        const int gy=(extent*int(b.logical.logical_x2)+y+2*extent)%(2*extent);
+        const int gz=(extent*int(b.logical.logical_x3)+z+2*extent)%(2*extent);
+        const auto label=std::uint64_t(1+gx+16*gy+256*gz+4096*field);
+        if(field==5)return std::bit_cast<double>(UINT64_C(0x7ff8000000000000)|label);
+        if(field==3 && label%7==0)return -0.;
+        return double(label);
+    };
+    for(unsigned n=0;n<blocks.size();++n) {
+        auto& b=blocks[n];b.logical=topology[n].logical;b.handle=topology[n].handle;
+        const int pitch=total_axis+1+int(n),plane=pitch*(total_axis+1),size=plane*(total_axis+1);
+        b.layout={3,{ghost,ghost,ghost},{total_axis,total_axis,total_axis},{1,pitch,plane},size};
+        b.species_count=2;
+        for(auto& f:b.conserved)f.assign(size,-777.-n);
+        b.species.assign(2*size,-888.-n);
+        for(int z=-ghost;z<extent+ghost;++z)for(int y=-ghost;y<extent+ghost;++y)
+            for(int x=-ghost;x<extent+ghost;++x) {
+                const int codimension=int(x<0||x>=extent)+int(y<0||y>=extent)+int(z<0||z>=extent);
+                if(codimension>1)continue;
+                const int cell=x+ghost+(y+ghost)*pitch+(z+ghost)*plane;
+                for(int f=0;f<6;++f)b.conserved[f][cell]=value(b,x,y,z,f);
+                for(int sp=0;sp<2;++sp)b.species[sp*size+cell]=value(b,x,y,z,6+sp);
+            }
+    }
+    std::array<amr::HostExchangeBlockView,8> views;
+    for(unsigned n=0;n<blocks.size();++n)views[n]=blocks[n].view();
+    for(int codimension=2;codimension<=3;++codimension) {
+        const auto before=blocks;
+        auto expected=before;
+        for(auto& b:expected)for(int z=-ghost;z<extent+ghost;++z)
+            for(int y=-ghost;y<extent+ghost;++y)for(int x=-ghost;x<extent+ghost;++x) {
+                const int count=int(x<0||x>=extent)+int(y<0||y>=extent)+int(z<0||z>=extent);
+                if(count!=codimension)continue;
+                const auto cell=x+ghost+(y+ghost)*b.layout.stride[1]+(z+ghost)*b.layout.stride[2];
+                for(int f=0;f<6;++f)b.conserved[f][cell]=value(b,x,y,z,f);
+                for(int sp=0;sp<2;++sp)b.species[sp*b.layout.total_size+cell]=value(b,x,y,z,6+sp);
+            }
+        const auto plan=amr::make_same_level_halo_completion_plan(faces,codimension);
+        require(plan.fingerprint==amr::compute_same_level_exchange_fingerprint(plan),
+            "3-D completion fingerprint drifted");
+        amr::execute_host_exchange_plan(amr::compile_host_exchange_plan(plan,views),views);
+        std::size_t changed=0;
+        for(unsigned n=0;n<blocks.size();++n) {
+            const auto& b=blocks[n];const auto& want=expected[n];const auto& old=before[n];
+            for(int f=0;f<6;++f)for(std::size_t cell=0;cell<b.conserved[f].size();++cell) {
+                require(bits(b.conserved[f][cell])==bits(want.conserved[f][cell]),
+                    "3-D halo copy missed analytic value or overwrote another region/padding");
+                changed+=bits(b.conserved[f][cell])!=bits(old.conserved[f][cell]);
+            }
+            for(std::size_t cell=0;cell<b.species.size();++cell)
+                require(bits(b.species[cell])==bits(want.species[cell]),"3-D halo species/padding mismatch");
+        }
+        require(changed>0,"3-D poisoned-halo negative control was ineffective");
+    }
+    for(int invalid:{0,1,4}) {
+        bool rejected=false;
+        try {(void)amr::make_same_level_halo_completion_plan(faces,invalid);}
+        catch(const std::invalid_argument&){rejected=true;}
+        require(rejected,"invalid halo codimension accepted");
+    }
+    auto stale=faces;stale.fingerprint^=1;
+    bool rejected=false;
+    try {(void)amr::make_same_level_halo_completion_plan(stale,2);}
+    catch(const std::invalid_argument&){rejected=true;}
+    require(rejected,"stale face plan accepted for halo completion");
+}
+
 } // namespace
 
 int main()
@@ -425,6 +510,7 @@ int main()
         test_logical_only_bootstrap_plan();
         test_host_executor_bitwise_and_pitch();
         test_mixed_face_corner_completion();
+        test_3d_mixed_halo_completion();
         std::cout << "same-level exchange plan contract passed\n";
         return 0;
     } catch (const std::exception& error) {

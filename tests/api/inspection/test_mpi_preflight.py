@@ -87,7 +87,9 @@ class MpiPreflight(unittest.TestCase):
                         {"nblockx2": 2, "lrefinemax": 1, "max_blocks": 512},
                         {"nblockx2": 2, "lrefinemax": 2, "max_blocks": 512},
                         {"nblockx2": 2, "lrefinemax": 3, "max_blocks": 1024},
-                        *({"lrefinemax": level, "max_blocks": 512} for level in (1, 2, 3))):
+                        *({"lrefinemax": level, "max_blocks": 512} for level in (1, 2, 3)),
+                        *({"nblockx2": 2, "nblockx3": 2, "lrefinemax": level,
+                           "max_blocks": 1024} for level in (1, 2, 3))):
             with self.subTest(changes=changes):
                 dynamic = "nblockx2" in changes
                 self.query(parameters(AMR_BASE if dynamic else BASE, changes),
@@ -111,7 +113,10 @@ class MpiPreflight(unittest.TestCase):
             "empty-rank": {"nblockx1": 1},
             "pool": {"max_blocks": 6},
             "amr-level": {"nblockx2": 2, "lrefinemax": 4},
-            "amr-3d": {"nblockx2": 1, "nblockx3": 1, "lrefinemax": 1},
+            "amr-3d-level": {"nblockx2": 1, "nblockx3": 1, "lrefinemax": 4},
+            "amr-3d-minimum": {"nblockx2": 1, "nblockx3": 1, "lrefinemin": 1, "lrefinemax": 1},
+            "amr-3d-pool": {"nblockx2": 2, "nblockx3": 2, "max_blocks": 27},
+            "amr-3d-periodic": {"nblockx2": 1, "nblockx3": 1, "x3l_boundary_type": "periodic"},
             "restart-shard": {"restart": "true", "restart_file": "rank-0/state.h5"},
             "output-name": {"base_name": "../escape"},
             "cuda": {"compute_backend": "cuda", "cuda_device": 2147483647},
@@ -132,7 +137,9 @@ class MpiPreflight(unittest.TestCase):
                 expected = {
                     "amr": "MPI AMR requires", "empty-rank": "X slabs per rank",
                     "pool": "max_blocks", "amr-level": "MPI AMR requires",
-                    "amr-3d": "MPI AMR requires", "restart-shard": "published .collection",
+                    "amr-3d-level": "MPI AMR requires", "amr-3d-minimum": "MPI AMR requires",
+                    "amr-3d-pool": "max_blocks", "amr-3d-periodic": "paired periodic faces",
+                    "restart-shard": "published .collection",
                     "output-name": "one filename component", "cuda": "CUDA",
                     "one-sided-periodic": "paired periodic faces", "gravity": "MPI sources",
                 }

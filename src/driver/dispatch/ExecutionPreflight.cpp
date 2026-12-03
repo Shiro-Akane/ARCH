@@ -31,9 +31,8 @@ void validate_mpi_launch(const SimConfig& config, int ranks)
 #endif
     if (config.grid.dim < 1 || config.grid.dim > 3 || config.grid.geometry != "cartesian")
         throw std::invalid_argument("MPI requires Cartesian 1-D/2-D/3-D geometry");
-    if(config.amr.lrefinemin!=0 || config.amr.lrefinemax<0 || config.amr.lrefinemax>3
-        || (config.amr.lrefinemax>0 && config.grid.dim>2))
-        throw std::invalid_argument("MPI AMR requires Cartesian 1-D/2-D with level 0..3 and lrefinemin=0");
+    if(config.amr.lrefinemin!=0 || config.amr.lrefinemax<0 || config.amr.lrefinemax>3)
+        throw std::invalid_argument("MPI AMR requires Cartesian 1-D/2-D/3-D with level 0..3 and lrefinemin=0");
     if(config.amr.refine_on_jeans)
         throw std::invalid_argument("MPI Jeans refinement is unsupported");
     if (config.grid.nblockx1 < ranks)
@@ -137,6 +136,9 @@ ExecutionPreflight ResolveExecutionPreflight(
     const BackendResolution backend = resolve_backend(
         requested_backend.value, support, probe,
         StartupPhase::BeforeConstruction);
+    if (mpi_ranks > 1 && effective.grid.dim == 3 && effective.amr.lrefinemax > 0 &&
+        backend.resolved_backend == ComputeBackend::Cuda)
+        throw std::invalid_argument("3-D distributed AMR on this branch requires the CPU backend");
     startup_order.record(StartupEvent::Resolved);
     const ResolvedExecutionPlan plan =
         backend.resolved_backend == ComputeBackend::Cpu

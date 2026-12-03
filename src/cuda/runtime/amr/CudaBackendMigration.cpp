@@ -395,7 +395,7 @@ void CudaBackend::complete_staged_current_ghosts(
             if(coarse_fine.dimension==2&&!coarse_fine.operations.empty())
                 for(std::size_t index=0;index<same_level.size();++index)
                     impl_->execute_same_level_exchange(level_accesses[index],
-                        amr::make_same_level_corner_completion_plan(same_level[index]),
+                        amr::make_same_level_halo_completion_plan(same_level[index], 2),
                         state::StateSlot::Current,resolve);
             if (coordinate_seam && !coordinate_seam->transfers.empty()) {
                 impl_->execute_coordinate_seam_exchange(
