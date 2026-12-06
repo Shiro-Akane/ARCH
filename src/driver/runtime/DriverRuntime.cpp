@@ -18,6 +18,7 @@
 #include <unordered_set>
 #include <utility>
 
+#include "core/MpiCollective.h"
 #include "driver/runtime/DriverRuntime.h"
 
 #include "amr/AMRControl.h"
@@ -198,7 +199,7 @@ void DriverRuntime::begin_distributed_hydro_attempt(const Numerics::IHydroSolver
 void DriverRuntime::agree_distributed_hydro_interval(double dt) const {
 #if ARCH_MPI_ENABLED
     std::array<std::uint64_t,9> local{},minimum{},maximum{};
-    amr::flux_mpi_detail::prepare([&] {
+    arch::mpi::prepare([&] {
         if(!hydro_attempt_||!std::isfinite(dt)||dt<=0.
             ||!std::isfinite(ctrl.t_current+dt)||!(ctrl.t_current+dt>ctrl.t_current)
             ||ctrl.step_count==std::numeric_limits<int>::max())
@@ -209,8 +210,8 @@ void DriverRuntime::agree_distributed_hydro_interval(double dt) const {
             std::bit_cast<std::uint64_t>(ctrl.dt_old),static_cast<std::uint64_t>(specs.count()),
             compute_backend?1u:0u};
     });
-    amr::flux_mpi_detail::check(MPI_Allreduce(local.data(),minimum.data(),9,MPI_UINT64_T,MPI_MIN,MPI_COMM_WORLD));
-    amr::flux_mpi_detail::check(MPI_Allreduce(local.data(),maximum.data(),9,MPI_UINT64_T,MPI_MAX,MPI_COMM_WORLD));
+    arch::mpi::check(MPI_Allreduce(local.data(),minimum.data(),9,MPI_UINT64_T,MPI_MIN,MPI_COMM_WORLD));
+    arch::mpi::check(MPI_Allreduce(local.data(),maximum.data(),9,MPI_UINT64_T,MPI_MAX,MPI_COMM_WORLD));
     if(minimum!=maximum)throw std::runtime_error("Distributed Hydro interval/identity mismatch");
 #else
     (void)dt;throw std::logic_error("Distributed Hydro requires MPI");
@@ -255,7 +256,7 @@ void DriverRuntime::synchronize_distributed_clock() {
 #if ARCH_MPI_ENABLED
     const std::array<std::uint64_t,2> local{scheduler_clock.last_token(),scheduler_clock.last_version()};
     std::array<std::uint64_t,2> high{};
-    amr::flux_mpi_detail::check(MPI_Allreduce(local.data(),high.data(),2,MPI_UINT64_T,MPI_MAX,MPI_COMM_WORLD));
+    arch::mpi::check(MPI_Allreduce(local.data(),high.data(),2,MPI_UINT64_T,MPI_MAX,MPI_COMM_WORLD));
     scheduler_clock.retain_high_watermarks(high[0],high[1]);
 #endif
 }

@@ -272,13 +272,13 @@ void count_boundaries() {
         require(rejected, "packet extent overflow accepted");
     }
     std::vector<int> offsets;
-    require(amr::flux_mpi_detail::displacements({limit - 2, 2}, offsets) == limit &&
+    require(arch::mpi::displacements({limit - 2, 2}, offsets) == limit &&
                 offsets == std::vector<int>{0, limit - 2},
             "displacement boundary changed");
     for (const auto& counts : {std::vector<int>{limit, 1}, std::vector<int>{-1}}) {
         bool rejected = false;
         try {
-            (void)amr::flux_mpi_detail::displacements(counts, offsets);
+            (void)arch::mpi::displacements(counts, offsets);
         } catch (const std::overflow_error&) {
             rejected = true;
         }

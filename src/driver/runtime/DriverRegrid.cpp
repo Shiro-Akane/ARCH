@@ -20,7 +20,9 @@
 #include <utility>
 
 #include "amr/AMRControl.h"
+#include "amr/exchange/DistributedStageIdentity.h"
 #include "amr/topology/TopologyTransaction.h"
+#include "core/MpiCollective.h"
 #include "driver/DriverUtils.h"
 #include "driver/runtime/DriverRuntime.h"
 #include "driver/schedule/DriverControl.h"
@@ -126,7 +128,7 @@ bool DriverRuntime::coalesce_siblings(amr::LogicalBlockKey parent,int destinatio
     const std::function<void(LeafTransferPhase)>& observer)
 {
 #if ARCH_MPI_ENABLED
-    using namespace amr::flux_mpi_detail;
+    using namespace arch::mpi;
     const auto [rank,size]=require_world();
     std::vector<amr::AmrEndpoint> sources;
     prepare([&] {
@@ -160,7 +162,7 @@ bool DriverRuntime::coalesce_siblings(amr::LogicalBlockKey parent,int destinatio
                 if (topology_registry.owner_for(key)!=destination_rank) sources.push_back({key,handle});
             }
     });
-    agree({6,static_cast<std::uint64_t>(parent.dimension),static_cast<std::uint64_t>(parent.level),
+    amr::require_distributed_agreement({6,static_cast<std::uint64_t>(parent.dimension),static_cast<std::uint64_t>(parent.level),
         parent.logical_x1,parent.logical_x2,parent.logical_x3,
         static_cast<std::uint64_t>(destination_rank),
         static_cast<std::uint64_t>(config.amr.lrefinemax)});
@@ -182,14 +184,14 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
     const std::function<void(LeafTransferPhase)>& observer)
 {
 #if ARCH_MPI_ENABLED
-    using namespace amr::flux_mpi_detail;
+    using namespace arch::mpi;
     const auto [rank, size] = require_world();
     const auto notify = [&](LeafTransferPhase phase) {if (observer) observer(phase);};
     constexpr std::array<FluidState amr::Block::*,3> slots{
         &amr::Block::fluid_state,&amr::Block::state_next,&amr::Block::state_scratch};
     std::vector<amr::BlockTopology> global;
     std::vector<int> senders, source_ids, target_ids;
-    std::vector<std::array<std::uint64_t,21>> identities;
+    std::vector<amr::DistributedStageWords> identities;
     state::StateVersion accepted{};
     const auto side=compute_backend?ExecutionSide::Device:ExecutionSide::Host;
     prepare([&] {
@@ -242,18 +244,18 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
                     throw std::logic_error("ownership transfer cannot migrate boundary attachments");
             }
     });
-    agree(signature(amr_ctrl.tree->GetRootGrid(),specs.count(),topology_registry.epoch(),
-        4,next_amr_transaction_id,ctrl.t_current,0));
+    amr::require_distributed_agreement(amr::make_distributed_stage_identity(amr_ctrl.tree->GetRootGrid(),specs.count(),topology_registry.epoch(),
+        amr::DistributedStageKind::OwnershipMigration,next_amr_transaction_id,ctrl.t_current));
     // Local uploads/materialization may issue different token counts per rank.
     // Retain their high-watermarks; accepted version, time and epoch still agree below.
     synchronize_distributed_clock();
-    std::array<std::uint64_t,21> batch{
+    amr::DistributedStageWords batch{
         sources.size(),static_cast<std::uint64_t>(destination_rank),accepted.value,
         scheduler_clock.last_token(),scheduler_clock.last_version(),
         static_cast<std::uint64_t>(ctrl.step_count),std::bit_cast<std::uint64_t>(ctrl.dt_old),
         next_amr_transaction_id,static_cast<std::uint64_t>(config.grid.amr_max_blocks),
         static_cast<std::uint64_t>(side)};
-    agree(batch);
+    amr::require_distributed_agreement(batch);
     prepare([&] {
         identities.reserve(sources.size());
         for (std::size_t index=0;index<sources.size();++index) {
@@ -268,7 +270,7 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
                 next_amr_transaction_id,2,sources.size(),index});
         }
     });
-    for (const auto& identity:identities) agree(identity);
+    for (const auto& identity:identities) amr::require_distributed_agreement(identity);
     std::array<std::uint64_t,2> local{
         static_cast<std::uint64_t>(amr_ctrl.pool->GetCapacity()),stage_handles.size()},totals{};
     check(MPI_Allreduce(local.data(),totals.data(),2,MPI_UINT64_T,MPI_SUM,MPI_COMM_WORLD));
@@ -539,7 +541,7 @@ void DriverRuntime::balance_distributed_refinement(
     const std::function<void(RegridPhase)>& observer)
 {
 #if ARCH_MPI_ENABLED
-    using namespace amr::flux_mpi_detail;
+    using namespace arch::mpi;
     const auto [rank,size]=require_world();
     std::vector<amr::BlockTopology> blocks;
     std::map<amr::BlockHandle,std::size_t> indices;
@@ -565,14 +567,14 @@ void DriverRuntime::balance_distributed_refinement(
     });
     // Array order is part of this operation's wire identity, including UID,
     // epoch, logical position and owner. Pool indices never leave this rank.
-    std::array<std::uint64_t,21> identity{blocks.size()};
-    agree(identity);
+    amr::DistributedStageWords identity{blocks.size()};
+    amr::require_distributed_agreement(identity);
     for(const auto& b:blocks) {
         identity={b.handle.uid.value,b.handle.epoch.value,
             static_cast<std::uint64_t>(b.logical.dimension),
             static_cast<std::uint64_t>(b.logical.level),b.logical.logical_x1,
             b.logical.logical_x2,b.logical.logical_x3,static_cast<std::uint64_t>(b.owner_rank)};
-        agree(identity);
+        amr::require_distributed_agreement(identity);
     }
     const int count=static_cast<int>(decisions.size());
     check(MPI_Allreduce(MPI_IN_PLACE,decisions.data(),count,MPI_INT,MPI_MAX,MPI_COMM_WORLD));
@@ -630,7 +632,7 @@ bool DriverRuntime::execute_distributed_regrid(int step,double time,bool jeans_r
     const std::function<void(RegridPhase)>& observer)
 {
 #if ARCH_MPI_ENABLED
-    using namespace amr::flux_mpi_detail;
+    using namespace arch::mpi;
     const auto [rank,size]=require_world();
     const auto notify=[&](RegridPhase phase) {if(observer)observer(phase);};
     state::StateVersion accepted{};
@@ -695,20 +697,20 @@ bool DriverRuntime::execute_distributed_regrid(int step,double time,bool jeans_r
             for(unsigned char ch:*face)controls.push_back(ch);
         }
     });
-    agree(signature(amr_ctrl.tree->GetRootGrid(),specs.count(),topology_registry.epoch(),
-        5,next_amr_transaction_id,time,0));
+    amr::require_distributed_agreement(amr::make_distributed_stage_identity(amr_ctrl.tree->GetRootGrid(),specs.count(),topology_registry.epoch(),
+        amr::DistributedStageKind::Regrid,next_amr_transaction_id,time));
     // Local uploads/materialization may issue different token counts per rank.
     // Retain their high-watermarks; accepted version, time and epoch still agree below.
     synchronize_distributed_clock();
-    std::array<std::uint64_t,21> identity{
+    amr::DistributedStageWords identity{
         static_cast<std::uint64_t>(step),accepted.value,scheduler_clock.last_token(),
         scheduler_clock.last_version(),next_amr_transaction_id,controls.size(),
         std::bit_cast<std::uint64_t>(ctrl.dt_old),static_cast<std::uint64_t>(side)};
-    agree(identity);
+    amr::require_distributed_agreement(identity);
     for(std::size_t offset=0;offset<controls.size();offset+=identity.size()) {
         identity.fill(0);
         std::copy_n(controls.begin()+offset,std::min(identity.size(),controls.size()-offset),identity.begin());
-        agree(identity);
+        amr::require_distributed_agreement(identity);
     }
 
     std::optional<amr::AmrTree::PreparedRegrid> prepared;

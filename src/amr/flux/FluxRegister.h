@@ -28,6 +28,7 @@
 #include <tuple>
 #include <vector>
 
+#include "amr/exchange/DistributedStageIdentity.h"
 #include "core/MpiCollective.h"
 #include "amr/flux/AmrFluxMath.h"
 #include "amr/flux/AmrFluxPlan.h"
@@ -876,41 +877,6 @@ public:
 
 #if ARCH_MPI_ENABLED
 namespace flux_mpi_detail {
-using arch::mpi::check;
-using arch::mpi::require_world;
-using arch::mpi::prepare;
-inline std::array<std::uint64_t, 21> signature(const Grid& root, int species, TopologyEpoch epoch,
-                                               std::uint64_t kind, std::uint64_t stage,
-                                               double weight, std::uint64_t slot) {
-    return {1,
-            kind,
-            static_cast<std::uint64_t>(root.dim),
-            static_cast<std::uint64_t>(species),
-            epoch.value,
-            stage,
-            std::bit_cast<std::uint64_t>(weight),
-            slot,
-            BLOCK_NX,
-            BLOCK_NY,
-            BLOCK_NZ,
-            MAX_NG,
-            static_cast<std::uint64_t>(root.nblockx1),
-            static_cast<std::uint64_t>(root.nblockx2),
-            static_cast<std::uint64_t>(root.nblockx3),
-            std::bit_cast<std::uint64_t>(root.x1_min),
-            std::bit_cast<std::uint64_t>(root.x1_max),
-            std::bit_cast<std::uint64_t>(root.x2_min),
-            std::bit_cast<std::uint64_t>(root.x2_max),
-            std::bit_cast<std::uint64_t>(root.x3_min),
-            std::bit_cast<std::uint64_t>(root.x3_max)};
-}
-inline void agree(const std::array<std::uint64_t, 21>& identity) {
-    std::array<std::uint64_t, 21> low{}, high{};
-    check(MPI_Allreduce(identity.data(), low.data(), 21, MPI_UINT64_T, MPI_MIN, MPI_COMM_WORLD));
-    check(MPI_Allreduce(identity.data(), high.data(), 21, MPI_UINT64_T, MPI_MAX, MPI_COMM_WORLD));
-    if (low != high)
-        throw std::invalid_argument("MPI flux stage/epoch/layout/weight/slot mismatch");
-}
 /** One recipe header plus raw values, checked before any int conversion. */
 inline int packet_count(std::size_t values, int previous) {
     constexpr int limit = std::numeric_limits<int>::max();
@@ -918,17 +884,6 @@ inline int packet_count(std::size_t values, int previous) {
         values > static_cast<std::size_t>(limit - 2 - previous))
         throw std::overflow_error("MPI flux packet exceeds INT_MAX");
     return previous + static_cast<int>(values) + 2;
-}
-inline int displacements(const std::vector<int>& counts, std::vector<int>& offsets) {
-    offsets.resize(counts.size());
-    int total = 0;
-    for (std::size_t i = 0; i < counts.size(); ++i) {
-        if (counts[i] < 0 || counts[i] > std::numeric_limits<int>::max() - total)
-            throw std::overflow_error("MPI flux count exceeds INT_MAX");
-        offsets[i] = total;
-        total += counts[i];
-    }
-    return total;
 }
 } // namespace flux_mpi_detail
 #endif
@@ -938,9 +893,9 @@ inline void FluxRegister::ApplyDistributedRegistrationStage(
     const AmrFluxTopologyPlan& topology, std::span<const std::vector<double>> values,
     std::uint64_t stage, double stage_weight) {
 #if ARCH_MPI_ENABLED
-    using namespace flux_mpi_detail;
+    using namespace arch::mpi;
     const auto [rank, size] = require_world();
-    std::array<std::uint64_t, 21> identity{};
+    DistributedStageWords identity{};
     struct Route {
         AmrEndpoint source;
         AmrAxis axis;
@@ -969,7 +924,7 @@ inline void FluxRegister::ApplyDistributedRegistrationStage(
         if (values.size() != topology.routes.size())
             throw std::invalid_argument("MPI flux stage has missing/extra local routes");
         identity =
-            signature(tree.GetRootGrid(), num_species_, topology.epoch, 1, stage, stage_weight, 0);
+            make_distributed_stage_identity(tree.GetRootGrid(), num_species_, topology.epoch, DistributedStageKind::FluxRegistration, stage, stage_weight);
         packets.resize(size);
         send_counts.resize(size);
         receive_counts.resize(size);
@@ -1003,7 +958,7 @@ inline void FluxRegister::ApplyDistributedRegistrationStage(
                                                              stage_weight, false)});
                 else {
                     auto& packet = packets[peer];
-                    (void)packet_count(payload.size(), static_cast<int>(packet.size()));
+                    (void)flux_mpi_detail::packet_count(payload.size(), static_cast<int>(packet.size()));
                     packet.push_back(plan.fingerprint);
                     packet.push_back(payload.size());
                     for (double value : payload)
@@ -1017,7 +972,7 @@ inline void FluxRegister::ApplyDistributedRegistrationStage(
         for (const auto& packet : packets)
             send.insert(send.end(), packet.begin(), packet.end());
     });
-    agree(identity);
+    require_distributed_agreement(identity);
     check(MPI_Alltoall(send_counts.data(), 1, MPI_INT, receive_counts.data(), 1, MPI_INT,
                        MPI_COMM_WORLD));
     prepare([&] {
@@ -1025,7 +980,7 @@ inline void FluxRegister::ApplyDistributedRegistrationStage(
         for (const auto& route : topology.incoming) {
             const int peer = topology.owners.at(route.source);
             const auto count = route.plan.operations.size();
-            expected[peer] = packet_count(count, expected[peer]);
+            expected[peer] = flux_mpi_detail::packet_count(count, expected[peer]);
         }
         if (receive_counts != expected)
             throw std::invalid_argument("MPI flux missing/duplicate face coverage");
@@ -1090,9 +1045,9 @@ inline void FluxRegister::ExecuteDistributedReflux(const std::shared_ptr<MemoryP
                                                    std::uint64_t completed_stages,
                                                    const std::function<void(const RefluxPlan&)>& apply_storage) {
 #if ARCH_MPI_ENABLED
-    using namespace flux_mpi_detail;
+    using namespace arch::mpi;
     const auto [rank, size] = require_world();
-    std::array<std::uint64_t, 21> identity{};
+    DistributedStageWords identity{};
     std::vector<CompiledGroup> groups;
     RefluxPlan plan;
     prepare([&] {
@@ -1112,11 +1067,12 @@ inline void FluxRegister::ExecuteDistributedReflux(const std::shared_ptr<MemoryP
         ValidateTopologyIdentity(topology.fingerprint);
         plan = build_amr_reflux_topology_plan(*pool, topology);
         groups = PrepareRefluxPlan(plan, pool, tree.GetActiveBlocks(), handles, slot, dt);
-        identity = signature(tree.GetRootGrid(), num_species_, topology.epoch,
-                             apply_storage ? 3 : 2, completed_stages,
+        identity = make_distributed_stage_identity(tree.GetRootGrid(), num_species_, topology.epoch,
+                             apply_storage ? DistributedStageKind::StorageReflux : DistributedStageKind::Reflux,
+                             completed_stages,
                              dt, state_slot);
     });
-    agree(identity);
+    require_distributed_agreement(identity);
     if (apply_storage)
         prepare([&] { apply_storage(plan); });
     else

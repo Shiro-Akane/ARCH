@@ -16,6 +16,7 @@
 
 #include "amr/flux/AmrFluxPlan.h"
 #include "amr/topology/AmrTree.h"
+#include "core/MpiCollective.h"
 #include "amr/flux/FluxRegister.h"
 #include "amr/exchange/GhostExchange.h"
 #include "amr/storage/MemoryPool.h"
@@ -134,8 +135,8 @@ struct AMRControl {
      */
     void CompleteDistributedHydroPhase(std::exception_ptr failure) const {
 #if ARCH_MPI_ENABLED
-        const auto [rank, size] = flux_mpi_detail::require_world();
-        flux_mpi_detail::prepare([&] {
+        const auto [rank, size] = arch::mpi::require_world();
+        arch::mpi::prepare([&] {
             if (!tree || size < 2 || tree->PartitionRank() != rank || tree->PartitionSize() != size)
                 throw std::invalid_argument("distributed Hydro communicator/topology mismatch");
             if (failure)
@@ -154,10 +155,10 @@ struct AMRControl {
     template <class LocalSolve>
     void ExecuteDistributedHydroStage(std::uint64_t stage, double weight, LocalSolve&& solve) {
 #if ARCH_MPI_ENABLED
-        const auto [rank, size] = flux_mpi_detail::require_world();
+        const auto [rank, size] = arch::mpi::require_world();
         std::shared_ptr<const AmrFluxTopologyPlan> topology;
         std::optional<FluxRegister::HostStageCapture> capture;
-        flux_mpi_detail::prepare([&] {
+        arch::mpi::prepare([&] {
             if (!tree || size < 2 || tree->PartitionRank() != rank ||
                 tree->PartitionSize() != size || !amr_plan_detail::is_finite_binary64(weight) ||
                 weight <= 0.)
@@ -166,7 +167,7 @@ struct AMRControl {
             topology = FluxTopologyPlanLease();
             capture.emplace(flux_register, *topology, weight);
         });
-        flux_mpi_detail::prepare([&] {
+        arch::mpi::prepare([&] {
             std::forward<LocalSolve>(solve)();
             if (FluxTopologyPlanLease() != topology)
                 throw std::invalid_argument("Host Hydro topology changed during stage");
