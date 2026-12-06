@@ -15,6 +15,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -41,6 +42,30 @@ using RegridField=std::vector<double> FluidState::*;
 constexpr std::array<RegridField,7> regrid_fields{
     &FluidState::rho,&FluidState::mom_u,&FluidState::mom_v,&FluidState::mom_w,
     &FluidState::eng,&FluidState::enuc_rate,&FluidState::mass_fractions};
+
+#if ARCH_MPI_ENABLED
+constexpr std::array ownership_slots{
+    &amr::Block::fluid_state, &amr::Block::state_next, &amr::Block::state_scratch};
+
+// Keep a contiguous uint64_t wire buffer for MPI and packet identity checks.
+// Each slot is [cells, species, one length per regrid field, repair length].
+struct OwnershipPacketLayout {
+    static constexpr std::size_t words_per_slot = 3 + regrid_fields.size();
+    std::array<std::uint64_t, ownership_slots.size() * words_per_slot> words{};
+
+    struct Slot {
+        std::uint64_t& cells;
+        std::uint64_t& species;
+        std::span<std::uint64_t, regrid_fields.size()> field_lengths;
+        std::uint64_t& repair_length;
+    };
+
+    Slot slot(std::size_t index) {
+        auto row = std::span{words}.subspan(index * words_per_slot, words_per_slot);
+        return {row[0], row[1], row.subspan<2, regrid_fields.size()>(), row.back()};
+    }
+};
+#endif
 
 /** One original Current copy and seven actual leases, preserving borrowed spans.
  * BC/exchange changes Current arrays and replaces diffusion controls, but does
@@ -187,8 +212,6 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
     using namespace arch::mpi;
     const auto [rank, size] = require_world();
     const auto notify = [&](LeafTransferPhase phase) {if (observer) observer(phase);};
-    constexpr std::array<FluidState amr::Block::*,3> slots{
-        &amr::Block::fluid_state,&amr::Block::state_next,&amr::Block::state_scratch};
     std::vector<amr::BlockTopology> global;
     std::vector<int> senders, source_ids, target_ids;
     std::vector<amr::DistributedStageWords> identities;
@@ -238,7 +261,7 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
         amr_ctrl.flux_register.RequireOwnershipTransferBoundary();
         // Borrowed callback attachments are not transportable process identities.
         for (int id:amr_ctrl.tree->GetActiveBlocks())
-            for (auto member:slots) {
+            for (auto member:ownership_slots) {
                 const auto& state=amr_ctrl.pool->GetBlock(id).*member;
                 if (state.diffusion_boundary || state.boundary_flux_capture)
                     throw std::logic_error("ownership transfer cannot migrate boundary attachments");
@@ -288,10 +311,9 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
     std::unique_ptr<StateResidencyLedger> ledger;
     std::vector<amr::BlockHandle> handles;
     std::vector<amr::BlockTopology> proposed_global;
-    // Per slot: cell count, species count, seven field lengths, repair row length.
-    std::array<std::uint64_t,30> layout{};
+    OwnershipPacketLayout layout;
     std::vector<std::uint64_t> packet;
-    std::array<FluidState,3> source_slots;
+    std::array<FluidState,ownership_slots.size()> source_slots;
     std::vector<backend::StorageGeneration> storage;
     std::unique_ptr<backend::BackendTopologyStoreTransaction> device_transaction;
     bool published=false;
@@ -343,8 +365,8 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
                     if (block.refine_flag!=0)
                         throw std::logic_error("ownership transfer requires no pending refinement decision");
                     if(compute_backend) {
-                        for(std::size_t slot=0;slot<slots.size();++slot)
-                            source_slots[slot]=block.*slots[slot];
+                        for(std::size_t slot=0;slot<ownership_slots.size();++slot)
+                            source_slots[slot]=block.*ownership_slots[slot];
                         std::array transfers{host_transfer_view(source_slots[0]),
                             host_transfer_view(source_slots[1]),host_transfer_view(source_slots[2])};
                         const auto it=std::find(stage_handles.begin(),stage_handles.end(),sources[index].handle);
@@ -352,37 +374,42 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
                         compute_backend->read_ownership_slots(
                             backend_access(static_cast<std::size_t>(it-stage_handles.begin()),StateSlot::Current),transfers);
                     }
-                    for (std::size_t slot=0;slot<slots.size();++slot) {
-                        const auto& state=compute_backend?source_slots[slot]:block.*slots[slot];
+                    for (std::size_t slot=0;slot<ownership_slots.size();++slot) {
+                        const auto& state=compute_backend?source_slots[slot]:block.*ownership_slots[slot];
                         const auto cells=static_cast<std::size_t>(block.grid.GetTotalSize());
                         if (state.block_total_size_!=static_cast<int>(cells)
                             || state.GetNumSpecies()!=specs.count())
                             throw std::invalid_argument("ownership source state layout mismatch");
-                        layout[10*slot]=cells;layout[10*slot+1]=specs.count();
+                        auto header = layout.slot(slot);
+                        header.cells = cells;
+                        header.species = specs.count();
                         for (std::size_t field=0;field<regrid_fields.size();++field) {
                             const auto count=(state.*regrid_fields[field]).size();
-                            const auto expected=field==6?FluidState::CheckedSpeciesSize(specs.count(),cells):cells;
+                            const auto expected=regrid_fields[field] == &FluidState::mass_fractions
+                                ? FluidState::CheckedSpeciesSize(specs.count(), cells) : cells;
                             if (count!=expected) throw std::invalid_argument("ownership field extent mismatch");
-                            layout[10*slot+2+field]=count;
+                            header.field_lengths[field]=count;
                         }
-                        layout[10*slot+9]=state.stage_repairs.values.size();
+                        header.repair_length=state.stage_repairs.values.size();
                     }
                 }
             });
-            check(MPI_Bcast(layout.data(),static_cast<int>(layout.size()),MPI_UINT64_T,sender,MPI_COMM_WORLD));
+            check(MPI_Bcast(layout.words.data(),static_cast<int>(layout.words.size()),MPI_UINT64_T,sender,MPI_COMM_WORLD));
             prepare([&] {
-                std::size_t count=identity.size()+layout.size();
-                for (std::size_t slot=0;slot<slots.size();++slot) {
-                    const auto cells=layout[10*slot];
-                    const auto species=layout[10*slot+1];
-                    const auto repairs=layout[10*slot+9];
+                std::size_t count=identity.size()+layout.words.size();
+                for (std::size_t slot=0;slot<ownership_slots.size();++slot) {
+                    const auto header = layout.slot(slot);
+                    const auto cells = header.cells;
+                    const auto species=header.species;
+                    const auto repairs=header.repair_length;
                     if (!cells || cells>std::numeric_limits<int>::max() || species!=static_cast<std::uint64_t>(specs.count())
                         || repairs<state::RepairView::fixed_size
                         || repairs>state::RepairView::fixed_size+2*species || (repairs-state::RepairView::fixed_size)%2)
                         throw std::invalid_argument("ownership packet layout is invalid");
-                    for (int field=0;field<7;++field) {
-                        const auto expected=field==6?FluidState::CheckedSpeciesSize(species,cells):cells;
-                        if (layout[10*slot+2+field]!=expected)
+                    for (std::size_t field=0;field<regrid_fields.size();++field) {
+                        const auto expected=regrid_fields[field] == &FluidState::mass_fractions
+                            ? FluidState::CheckedSpeciesSize(species, cells) : cells;
+                        if (header.field_lengths[field]!=expected)
                             throw std::invalid_argument("ownership packet field extent is invalid");
                         count+=expected;
                     }
@@ -393,10 +420,10 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
                 if (rank==sender || rank==destination_rank) packet.resize(count);
                 if (rank==sender) {
                     auto out=std::copy(identity.begin(),identity.end(),packet.begin());
-                    out=std::copy(layout.begin(),layout.end(),out);
-                    for (std::size_t slot=0;slot<slots.size();++slot) {
+                    out=std::copy(layout.words.begin(),layout.words.end(),out);
+                    for (std::size_t slot=0;slot<ownership_slots.size();++slot) {
                         const auto& state=compute_backend?source_slots[slot]
-                            :amr_ctrl.pool->GetBlock(source_id).*slots[slot];
+                            :amr_ctrl.pool->GetBlock(source_id).*ownership_slots[slot];
                         for (auto field:regrid_fields)
                             for (double value:state.*field) *out++=std::bit_cast<std::uint64_t>(value);
                         const auto& repair=state.stage_repairs;
@@ -410,15 +437,16 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
                 }
                 if (rank==destination_rank) {
                     auto& block=amr_ctrl.pool->GetBlock(target_id);
-                    for (std::size_t slot=0;slot<slots.size();++slot) {
-                        auto& state=block.*slots[slot];
-                        if (state.block_total_size_!=static_cast<int>(layout[10*slot])
-                            || state.GetNumSpecies()!=static_cast<int>(layout[10*slot+1]))
+                    for (std::size_t slot=0;slot<ownership_slots.size();++slot) {
+                        auto& state=block.*ownership_slots[slot];
+                        const auto header = layout.slot(slot);
+                        if (state.block_total_size_!=static_cast<int>(header.cells)
+                            || state.GetNumSpecies()!=static_cast<int>(header.species))
                             throw std::invalid_argument("ownership receiver state layout mismatch");
-                        for (int field=0;field<7;++field)
-                            if ((state.*regrid_fields[field]).size()!=layout[10*slot+2+field])
+                        for (std::size_t field=0;field<regrid_fields.size();++field)
+                            if ((state.*regrid_fields[field]).size()!=header.field_lengths[field])
                                 throw std::invalid_argument("ownership receiver field extent mismatch");
-                        state.stage_repairs.values.resize(layout[10*slot+9]);
+                        state.stage_repairs.values.resize(header.repair_length);
                         state.diffusion_boundary.reset();
                         state.boundary_flux_capture.reset();
                     }
@@ -437,13 +465,13 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
             }
             prepare([&] {
                 if (rank==destination_rank) {
-                    if (packet.size()<identity.size()+layout.size()
+                    if (packet.size()<identity.size()+layout.words.size()
                         || !std::equal(identity.begin(),identity.end(),packet.begin())
-                        || !std::equal(layout.begin(),layout.end(),packet.begin()+identity.size()))
+                        || !std::equal(layout.words.begin(),layout.words.end(),packet.begin()+identity.size()))
                         throw std::invalid_argument("ownership packet identity/layout mismatch");
-                    auto in=packet.begin()+identity.size()+layout.size();
+                    auto in=packet.begin()+identity.size()+layout.words.size();
                     auto& block=amr_ctrl.pool->GetBlock(target_id);
-                    for (auto member:slots) {
+                    for (auto member:ownership_slots) {
                         auto& state=block.*member;
                         for (auto field:regrid_fields) {
                             for (double& value:state.*field) value=std::bit_cast<double>(*in++);
