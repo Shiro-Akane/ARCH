@@ -14,10 +14,6 @@
 
 #pragma once
 
-#if ARCH_MPI_ENABLED
-#include <mpi.h>
-#endif
-
 #include <array>
 #include <bit>
 #include <cmath>
@@ -43,6 +39,7 @@
 #include "amr/transfer/ConservativeRestriction.h"
 #include "amr/transfer/LimitedLinearProlongation.h"
 #include "amr/transfer/RegridTransferMath.h"
+#include "core/MpiCollective.h"
 #include "data/GlobalDefs.h"
 
 namespace amr {
@@ -472,8 +469,8 @@ public:
     /** Agree local boundary failures before a peer can enter its next collective. */
     static void CompleteDistributedPhase(std::exception_ptr failure) {
 #if ARCH_MPI_ENABLED
-        (void)RequireMpiWorld();
-        PrepareMpi([&] { if (failure) std::rethrow_exception(failure); });
+        (void)arch::mpi::require_world();
+        arch::mpi::prepare([&] { if (failure) std::rethrow_exception(failure); });
 #else
         (void)failure;
         throw std::logic_error("distributed boundary requires ARCH_ENABLE_MPI=ON");
@@ -487,15 +484,15 @@ public:
     static bool PrepareDistributedBoundary(Prepare&& prepare,
         const std::array<std::uint64_t, 3>& identity) {
 #if ARCH_MPI_ENABLED
-        (void)RequireMpiWorld();
+        (void)arch::mpi::require_world();
         int needed = 0, any = 0;
-        PrepareMpi([&] { needed = prepare() ? 1 : 0; });
+        arch::mpi::prepare([&] { needed = prepare() ? 1 : 0; });
         std::array<std::uint64_t, 3> minimum{}, maximum{};
-        CheckMpi(MPI_Allreduce(identity.data(), minimum.data(), 3, MPI_UINT64_T, MPI_MIN, MPI_COMM_WORLD));
-        CheckMpi(MPI_Allreduce(identity.data(), maximum.data(), 3, MPI_UINT64_T, MPI_MAX, MPI_COMM_WORLD));
+        arch::mpi::check(MPI_Allreduce(identity.data(), minimum.data(), 3, MPI_UINT64_T, MPI_MIN, MPI_COMM_WORLD));
+        arch::mpi::check(MPI_Allreduce(identity.data(), maximum.data(), 3, MPI_UINT64_T, MPI_MAX, MPI_COMM_WORLD));
         if (minimum != maximum)
             throw std::invalid_argument("distributed boundary slot/version/epoch mismatch");
-        CheckMpi(MPI_Allreduce(&needed, &any, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD));
+        arch::mpi::check(MPI_Allreduce(&needed, &any, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD));
         return any != 0;
 #else
         (void)prepare; (void)identity;
@@ -520,7 +517,7 @@ public:
             return;
         }
 #if ARCH_MPI_ENABLED
-        const auto [rank, size] = RequireMpiWorld();
+        const auto [rank, size] = arch::mpi::require_world();
         struct Transfer {
             int source = -1, destination = -1, from = -1, to = -1;
             LogicalExchangeBox source_box{}, destination_box{};
@@ -552,7 +549,7 @@ public:
                                    e.logical.logical_x1, e.logical.logical_x2, e.logical.logical_x3,
                                    e.handle.uid.value, e.handle.epoch.value});
         };
-        PrepareMpi([&] {
+        arch::mpi::prepare([&] {
             if (!pool || !tree || dim < 1 || dim > 3 || tree->PartitionRank() != rank ||
                 tree->PartitionSize() != size || tree->GetRootGridDim() != dim)
                 throw std::invalid_argument("distributed exchange communicator/topology mismatch");
@@ -646,32 +643,32 @@ public:
             coarse_fine = BuildCoarseFinePlan(pool, tree, dim, handles);
             counts.resize(size);
         });
-        CheckMpi(MPI_Allreduce(signature.data(), minimum.data(), signature.size(), MPI_UINT64_T,
+        arch::mpi::check(MPI_Allreduce(signature.data(), minimum.data(), signature.size(), MPI_UINT64_T,
                                MPI_MIN, MPI_COMM_WORLD));
-        CheckMpi(MPI_Allreduce(signature.data(), maximum.data(), signature.size(), MPI_UINT64_T,
+        arch::mpi::check(MPI_Allreduce(signature.data(), maximum.data(), signature.size(), MPI_UINT64_T,
                                MPI_MAX, MPI_COMM_WORLD));
         if (minimum != maximum)
             throw std::invalid_argument("distributed exchange rank identity/layout/slot mismatch");
-        CheckMpi(MPI_Allreduce(storage_identity.data(), storage_min.data(), 2, MPI_UINT64_T,
+        arch::mpi::check(MPI_Allreduce(storage_identity.data(), storage_min.data(), 2, MPI_UINT64_T,
                                MPI_MIN, MPI_COMM_WORLD));
-        CheckMpi(MPI_Allreduce(storage_identity.data(), storage_max.data(), 2, MPI_UINT64_T,
+        arch::mpi::check(MPI_Allreduce(storage_identity.data(), storage_max.data(), 2, MPI_UINT64_T,
                                MPI_MAX, MPI_COMM_WORLD));
         if (storage_min != storage_max)
             throw std::invalid_argument("distributed exchange storage/version mismatch");
         const int count = static_cast<int>(words.size());
-        CheckMpi(MPI_Allgather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, MPI_COMM_WORLD));
-        PrepareMpi([&] {
+        arch::mpi::check(MPI_Allgather(&count, 1, MPI_INT, counts.data(), 1, MPI_INT, MPI_COMM_WORLD));
+        arch::mpi::prepare([&] {
             for (int n : counts)
                 if (n <= 0 || n % words_per_block)
                     throw std::invalid_argument("distributed exchange truncated topology");
-            global.resize(MpiOffsets(counts, offsets));
+            global.resize(arch::mpi::displacements(counts, offsets));
         });
-        CheckMpi(MPI_Allgatherv(words.data(), count, MPI_UINT64_T, global.data(), counts.data(),
+        arch::mpi::check(MPI_Allgatherv(words.data(), count, MPI_UINT64_T, global.data(), counts.data(),
                                 offsets.data(), MPI_UINT64_T, MPI_COMM_WORLD));
         int has_coarse_fine = !coarse_fine.operations.empty(), any_coarse_fine = 0;
-        CheckMpi(
+        arch::mpi::check(
             MPI_Allreduce(&has_coarse_fine, &any_coarse_fine, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD));
-        PrepareMpi([&] {
+        arch::mpi::prepare([&] {
             if (storage && any_coarse_fine && !storage->gather_coarse_fine)
                 throw std::invalid_argument("distributed storage lacks coarse-fine gather");
             const auto decode = [&](std::size_t at) {
@@ -783,8 +780,8 @@ public:
                         append(make_same_level_halo_completion_plan(plan,codimension),3*(codimension-1));
             }
             for (auto& sweep : sweeps) {
-                sweep.send.resize(MpiOffsets(sweep.send_counts, sweep.send_offsets));
-                sweep.receive.resize(MpiOffsets(sweep.receive_counts, sweep.receive_offsets));
+                sweep.send.resize(arch::mpi::displacements(sweep.send_counts, sweep.send_offsets));
+                sweep.receive.resize(arch::mpi::displacements(sweep.receive_counts, sweep.receive_offsets));
                 for (auto& transfer : sweep.transfers) {
                     if (transfer.source >= 0)
                         transfer.send += sweep.send_offsets[transfer.to];
@@ -797,9 +794,9 @@ public:
                 }
             }
         });
-        if (storage) PrepareMpi([&] { storage->begin(); });
+        if (storage) arch::mpi::prepare([&] { storage->begin(); });
         const auto execute = [&](Sweep& sweep) {
-            if (storage) PrepareMpi([&] { storage->gather(sweep.sources, sweep.send); });
+            if (storage) arch::mpi::prepare([&] { storage->gather(sweep.sources, sweep.send); });
             // All allocation/index checks precede the first sweep; metadata and
             // borrowed storage remain fixed until the entire exchange returns.
             if (!storage) for (const auto& transfer : sweep.transfers)
@@ -815,11 +812,11 @@ public:
                                         exchange_detail::host_exchange_field(view, field)[index]);
                         });
                 }
-            CheckMpi(MPI_Alltoallv(sweep.send.data(), sweep.send_counts.data(),
+            arch::mpi::check(MPI_Alltoallv(sweep.send.data(), sweep.send_counts.data(),
                                    sweep.send_offsets.data(), MPI_UINT64_T, sweep.receive.data(),
                                    sweep.receive_counts.data(), sweep.receive_offsets.data(),
                                    MPI_UINT64_T, MPI_COMM_WORLD));
-            if (storage) PrepareMpi([&] { storage->scatter(sweep.destinations, sweep.receive); });
+            if (storage) arch::mpi::prepare([&] { storage->scatter(sweep.destinations, sweep.receive); });
             if (!storage) for (const auto& transfer : sweep.transfers)
                 if (transfer.destination >= 0) {
                     const auto& view = views[transfer.destination];
@@ -854,56 +851,6 @@ public:
     }
 
   private:
-#if ARCH_MPI_ENABLED
-    static void CheckMpi(int code) {
-        if (code != MPI_SUCCESS) {
-            MPI_Abort(MPI_COMM_WORLD, code);
-            throw std::runtime_error("ghost MPI transport failed");
-        }
-    }
-    static std::pair<int, int> RequireMpiWorld() {
-        int initialized = 0;
-        CheckMpi(MPI_Initialized(&initialized));
-        if (!initialized)
-            throw std::logic_error("ghost MPI is not initialized");
-        int main_thread = 0, thread_level = 0, rank = 0, size = 0;
-        CheckMpi(MPI_Is_thread_main(&main_thread));
-        CheckMpi(MPI_Query_thread(&thread_level));
-        if (!main_thread || thread_level < MPI_THREAD_FUNNELED) {
-            MPI_Abort(MPI_COMM_WORLD, 1);
-            throw std::logic_error("ghost MPI requires the initializing thread");
-        }
-        CheckMpi(MPI_Comm_rank(MPI_COMM_WORLD, &rank));
-        CheckMpi(MPI_Comm_size(MPI_COMM_WORLD, &size));
-        return {rank, size};
-    }
-    template <class Action> static void PrepareMpi(Action&& action) {
-        std::exception_ptr error;
-        try {
-            action();
-        } catch (...) {
-            error = std::current_exception();
-        }
-        int failed = error ? 1 : 0, any_failed = 0;
-        CheckMpi(MPI_Allreduce(&failed, &any_failed, 1, MPI_INT, MPI_MAX, MPI_COMM_WORLD));
-        if (any_failed) {
-            if (error)
-                std::rethrow_exception(error);
-            throw std::runtime_error("ghost MPI peer rejected preparation");
-        }
-    }
-    static int MpiOffsets(const std::vector<int>& counts, std::vector<int>& offsets) {
-        offsets.resize(counts.size());
-        int total = 0;
-        for (std::size_t i = 0; i < counts.size(); ++i) {
-            if (counts[i] < 0 || counts[i] > INT_MAX - total)
-                throw std::overflow_error("ghost MPI count exceeds INT_MAX");
-            offsets[i] = total;
-            total += counts[i];
-        }
-        return total;
-    }
-#endif
     /** Collective CPU Cartesian face transfer; every rank enters on the MPI
      * initializing thread after Host workers join. Requests contain topology
      * only. The source owner runs the native gather and returns final ghost
@@ -916,11 +863,7 @@ public:
                                      std::span<const BlockHandle> handles,
                                       const DistributedStorage* storage = nullptr) {
 #if ARCH_MPI_ENABLED
-        const auto [rank, size] = RequireMpiWorld();
-        const auto check = CheckMpi;
-        const auto phase = [](auto&& action) {
-            PrepareMpi(std::forward<decltype(action)>(action));
-        };
+        const auto [rank, size] = arch::mpi::require_world();
         struct Query {
             AmrEndpoint source, destination;
             int face;
@@ -947,7 +890,6 @@ public:
           finalize_amr_plan(face);
           return compile_coarse_fine_cell_plan(face, species);
       };
-      const auto offsets = MpiOffsets;
       const auto encode = [](std::vector<std::uint64_t>& words, const AmrEndpoint& endpoint) {
           const auto& k = endpoint.logical;
           words.insert(words.end(),
@@ -955,7 +897,7 @@ public:
                         static_cast<std::uint64_t>(k.level), k.logical_x1, k.logical_x2,
                         k.logical_x3, endpoint.handle.uid.value, endpoint.handle.epoch.value});
       };
-      phase([&] {
+      arch::mpi::prepare([&] {
           if (!pool || !tree || dim < 1 || dim > 3 || plan.dimension != dim ||
               tree->PartitionRank() != rank || tree->PartitionSize() != size)
               throw std::invalid_argument("coarse-fine MPI topology/communicator mismatch");
@@ -1080,7 +1022,7 @@ public:
                   throw std::overflow_error("coarse-fine MPI request count exceeds INT_MAX");
               send_counts[peer] = static_cast<int>(queries[peer].size()) * query_words;
           }
-          requests.reserve(offsets(send_counts, send_offsets));
+          requests.reserve(arch::mpi::displacements(send_counts, send_offsets));
           for (const auto& peer_queries : queries)
               for (const auto& query : peer_queries) {
                   encode(requests, query.source);
@@ -1088,32 +1030,32 @@ public:
                   requests.push_back(query.face);
               }
       });
-      check(MPI_Allreduce(signature.data(), minimum.data(), signature.size(), MPI_UINT64_T, MPI_MIN,
+      arch::mpi::check(MPI_Allreduce(signature.data(), minimum.data(), signature.size(), MPI_UINT64_T, MPI_MIN,
                           MPI_COMM_WORLD));
-      check(MPI_Allreduce(signature.data(), maximum.data(), signature.size(), MPI_UINT64_T, MPI_MAX,
+      arch::mpi::check(MPI_Allreduce(signature.data(), maximum.data(), signature.size(), MPI_UINT64_T, MPI_MAX,
                           MPI_COMM_WORLD));
       if (minimum != maximum)
           throw std::invalid_argument("coarse-fine MPI rank identity/layout/slot mismatch");
-      check(MPI_Allreduce(storage_identity.data(), storage_min.data(), 2, MPI_UINT64_T,
+      arch::mpi::check(MPI_Allreduce(storage_identity.data(), storage_min.data(), 2, MPI_UINT64_T,
                           MPI_MIN, MPI_COMM_WORLD));
-      check(MPI_Allreduce(storage_identity.data(), storage_max.data(), 2, MPI_UINT64_T,
+      arch::mpi::check(MPI_Allreduce(storage_identity.data(), storage_max.data(), 2, MPI_UINT64_T,
                           MPI_MAX, MPI_COMM_WORLD));
       if (storage_min != storage_max)
           throw std::invalid_argument("coarse-fine MPI storage/version mismatch");
-      check(MPI_Alltoall(send_counts.data(), 1, MPI_INT, recv_counts.data(), 1, MPI_INT,
+      arch::mpi::check(MPI_Alltoall(send_counts.data(), 1, MPI_INT, recv_counts.data(), 1, MPI_INT,
                          MPI_COMM_WORLD));
-      phase([&] {
+      arch::mpi::prepare([&] {
           for (int count : recv_counts)
               if (count % query_words)
                   throw std::invalid_argument("coarse-fine MPI truncated face request");
-          incoming.resize(offsets(recv_counts, recv_offsets));
+          incoming.resize(arch::mpi::displacements(recv_counts, recv_offsets));
       });
-      check(MPI_Alltoallv(requests.data(), send_counts.data(), send_offsets.data(), MPI_UINT64_T,
+      arch::mpi::check(MPI_Alltoallv(requests.data(), send_counts.data(), send_offsets.data(), MPI_UINT64_T,
                           incoming.data(), recv_counts.data(), recv_offsets.data(), MPI_UINT64_T,
                           MPI_COMM_WORLD));
       std::vector<double> replies, received;
       std::vector<int> reply_send_counts, reply_recv_counts, reply_send_offsets, reply_recv_offsets;
-      phase([&] {
+      arch::mpi::prepare([&] {
           reply_send_counts.assign(size, 0);
           reply_recv_counts.resize(size);
           const auto decode = [&](std::size_t first) {
@@ -1167,7 +1109,7 @@ public:
               }
               reply_send_counts[peer] = static_cast<int>(replies.size() - start);
           }
-          (void)offsets(reply_send_counts, reply_send_offsets);
+          (void)arch::mpi::displacements(reply_send_counts, reply_send_offsets);
           if (storage) {
               if (local_indices.size() > static_cast<std::size_t>(INT_MAX / (6 + species)))
                   throw std::overflow_error("coarse-fine local packet exceeds INT_MAX");
@@ -1185,9 +1127,9 @@ public:
               storage->gather_coarse_fine(reply_cells, replies);
           }
       });
-      check(MPI_Alltoall(reply_send_counts.data(), 1, MPI_INT, reply_recv_counts.data(), 1, MPI_INT,
+      arch::mpi::check(MPI_Alltoall(reply_send_counts.data(), 1, MPI_INT, reply_recv_counts.data(), 1, MPI_INT,
                          MPI_COMM_WORLD));
-      phase([&] {
+      arch::mpi::prepare([&] {
           for (int peer = 0; peer < size; ++peer) {
               if (reply_indices[peer].size() >
                       static_cast<std::size_t>(std::numeric_limits<int>::max() / (6 + species)) ||
@@ -1195,12 +1137,12 @@ public:
                       static_cast<int>(reply_indices[peer].size()) * (6 + species))
                   throw std::invalid_argument("coarse-fine MPI reply extent differs from plan");
           }
-          received.resize(offsets(reply_recv_counts, reply_recv_offsets));
+          received.resize(arch::mpi::displacements(reply_recv_counts, reply_recv_offsets));
       });
-      check(MPI_Alltoallv(replies.data(), reply_send_counts.data(), reply_send_offsets.data(),
+      arch::mpi::check(MPI_Alltoallv(replies.data(), reply_send_counts.data(), reply_send_offsets.data(),
                           MPI_DOUBLE, received.data(), reply_recv_counts.data(),
                           reply_recv_offsets.data(), MPI_DOUBLE, MPI_COMM_WORLD));
-      phase([&] {
+      arch::mpi::prepare([&] {
           for (int peer = 0; peer < size; ++peer) {
               std::size_t offset = reply_recv_offsets[peer];
               for (const auto index : reply_indices[peer]) {
@@ -1218,7 +1160,7 @@ public:
           if (std::find(ready.begin(), ready.end(), false) != ready.end())
               throw std::invalid_argument("coarse-fine MPI missing destination");
       });
-      if (storage) phase([&] {
+      if (storage) arch::mpi::prepare([&] {
           if (destinations.size() > static_cast<std::size_t>(INT_MAX / (6 + species)))
               throw std::overflow_error("coarse-fine destination packet exceeds INT_MAX");
           std::vector<ExchangePacketSlice> slices;
@@ -1316,12 +1258,7 @@ public:
         const int dim = grid.dim;
         if (dim < 1 || dim > 3 || views.empty() || tree.RootBegin() >= tree.RootEnd())
             throw std::logic_error("MPI exchange root ownership mismatch");
-        int initialized = 0, rank = 0, size = 1;
-        MPI_Initialized(&initialized);
-        if (!initialized)
-            throw std::logic_error("MPI exchange before initialization");
-        MPI_Comm_rank(MPI_COMM_WORLD, &rank);
-        MPI_Comm_size(MPI_COMM_WORLD, &size);
+        const auto [rank, size] = arch::mpi::require_world();
         if (rank != tree.PartitionRank() || size != tree.PartitionSize())
             throw std::logic_error("MPI communicator differs from root partition");
         const int expected_lower =
@@ -1427,15 +1364,15 @@ public:
         // All receives finish before scattering or reusing any of these buffers.
         std::array<MPI_Request, 4> requests{};
         std::array<MPI_Status, 4> statuses{};
-        MPI_Irecv(receive_lower, count, MPI_DOUBLE, lower, 310, MPI_COMM_WORLD, &requests[0]);
-        MPI_Irecv(receive_upper, count, MPI_DOUBLE, upper, 311, MPI_COMM_WORLD, &requests[1]);
-        MPI_Isend(send_upper, count, MPI_DOUBLE, upper, 310, MPI_COMM_WORLD, &requests[2]);
-        MPI_Isend(send_lower, count, MPI_DOUBLE, lower, 311, MPI_COMM_WORLD, &requests[3]);
-        MPI_Waitall(static_cast<int>(requests.size()), requests.data(), statuses.data());
+        arch::mpi::check(MPI_Irecv(receive_lower, count, MPI_DOUBLE, lower, 310, MPI_COMM_WORLD, &requests[0]));
+        arch::mpi::check(MPI_Irecv(receive_upper, count, MPI_DOUBLE, upper, 311, MPI_COMM_WORLD, &requests[1]));
+        arch::mpi::check(MPI_Isend(send_upper, count, MPI_DOUBLE, upper, 310, MPI_COMM_WORLD, &requests[2]));
+        arch::mpi::check(MPI_Isend(send_lower, count, MPI_DOUBLE, lower, 311, MPI_COMM_WORLD, &requests[3]));
+        arch::mpi::check(MPI_Waitall(static_cast<int>(requests.size()), requests.data(), statuses.data()));
         const auto require_count = [&](int peer, MPI_Status &status) {
             int received = 0;
             if (peer != MPI_PROC_NULL) {
-                MPI_Get_count(&status, MPI_DOUBLE, &received);
+                arch::mpi::check(MPI_Get_count(&status, MPI_DOUBLE, &received));
                 if (received != count)
                     throw std::runtime_error("MPI halo field count mismatch");
             }

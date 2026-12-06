@@ -6,8 +6,10 @@
  */
 #pragma once
 #include <exception>
+#include <limits>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 #if ARCH_MPI_ENABLED
 #include <mpi.h>
 namespace arch::mpi {
@@ -47,6 +49,17 @@ template <class Action> inline void prepare(Action&& action) {
             std::rethrow_exception(error);
         throw std::runtime_error("MPI peer rejected preparation");
     }
+}
+inline int displacements(const std::vector<int>& counts, std::vector<int>& offsets) {
+    offsets.resize(counts.size());
+    int total = 0;
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+        if (counts[i] < 0 || counts[i] > std::numeric_limits<int>::max() - total)
+            throw std::overflow_error("MPI count exceeds INT_MAX");
+        offsets[i] = total;
+        total += counts[i];
+    }
+    return total;
 }
 } // namespace arch::mpi
 #endif
