@@ -69,8 +69,8 @@ DeviceLayoutGeneration issue_device_layout_generation()
     return {value};
 }
 
-// Region transfer geometry is a disjoint cuboid decomposition of the whole
-// padded block. The Interior cuboid is exactly [is,ie)x[js,je)x[ks,ke); its
+// Region transfer geometry is a disjoint cuboid decomposition of the logical
+// block (including ghosts, excluding allocation row padding). The Interior cuboid is exactly [is,ie)x[js,je)x[ks,ke); its
 // Ghost complement is emitted as six pairwise-disjoint boxes:
 //   lower/upper z over the full x/y extent,
 //   lower/upper y over the ACTIVE z slab and the full x extent,
@@ -354,6 +354,20 @@ CudaBlockRuntime::CudaBlockRuntime(
         for (auto& storage : state_storage) storage.allocate(total, count);
         for (std::size_t slot = 0; slot < slots.size(); ++slot)
             slots[slot] = state_storage[slot].view();
+        // Ownership packets and rollback snapshots copy complete resident slots,
+        // including row padding and inactive Next/Scratch storage. Region uploads
+        // initialize only logical Current cells, so define the allocation bytes
+        // once here. This does not publish residency or a numerical stage.
+        for (auto& storage : state_storage) {
+            for (auto* field : {&storage.rho, &storage.mom_u, &storage.mom_v,
+                               &storage.mom_w, &storage.eng, &storage.enuc_rate,
+                               &storage.species}) {
+                if (field->size() != 0)
+                    check_cuda(cudaMemsetAsync(field->get(), 0,
+                        field->size() * sizeof(double), stream),
+                        "initialize CUDA resident slot storage");
+            }
+        }
         for (auto& slot : slots) slot.hydro_boundary=hydro_boundary.value_or(arch::boundary::HydroBoundaryView{});
         face_flux.allocate(total, count);
         hydro_delta.allocate(total, count);

@@ -153,9 +153,6 @@ ExecutionPreflight ResolveExecutionPreflight(
     if (mpi_ranks > 1 && backend.resolved_backend == ComputeBackend::Cuda &&
         effective.grid.geometry != "cartesian")
         throw std::invalid_argument("Distributed CUDA requires Cartesian geometry");
-    if (mpi_ranks > 1 && effective.grid.dim == 3 && effective.amr.lrefinemax > 0 &&
-        backend.resolved_backend == ComputeBackend::Cuda)
-        throw std::invalid_argument("3-D distributed AMR on this branch requires the CPU backend");
     startup_order.record(StartupEvent::Resolved);
     const ResolvedExecutionPlan plan =
         backend.resolved_backend == ComputeBackend::Cpu

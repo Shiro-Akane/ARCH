@@ -320,6 +320,9 @@ jobs:
       - name: Check native AMR continuation and collective startup failures
         if: steps.scope.outputs.required == 'true'
         run: |
+          python3 -B tests/integration/test_evidence_archive.py
+          python3 -B tests/integration/test_mpi_amr_helpers.py
+          python3 -B tests/integration/test_reference_evidence.py
           python3 -B tests/integration/test_mpi_amr.py \
             --reference "$PWD/build-ci/mpi/OFF/bin/ARCH" \
             --candidate "$PWD/build-ci/mpi/ON/bin/ARCH" --backend cpu --smoke \
@@ -340,6 +343,11 @@ jobs:
                 --evidence "$PWD/build-ci/mpi/curvilinear-$chart-level$level"
             done
           done
+          python3 -B tests/integration/test_mpi_amr.py \
+            --reference "$PWD/build-ci/mpi/OFF/bin/ARCH" \
+            --candidate "$PWD/build-ci/mpi/ON/bin/ARCH" --backend cpu --smoke \
+            --dimension 3 --max-level 1 --archive-cases --run-timeout 1800 \
+            --evidence "$PWD/build-ci/mpi/amr-d3-level1" --mpiexec "$(command -v mpiexec)"
           python3 -B tests/integration/test_mpi_startup.py \
             --candidate "$PWD/build-ci/mpi/ON/bin/ARCH" \
             --evidence "$PWD/build-ci/mpi/startup" --mpiexec "$(command -v mpiexec)"

@@ -112,6 +112,23 @@ if(ARCH_ENABLE_MPI)
                 SKIP_RETURN_CODE 77 TIMEOUT 2400 PROCESSORS ${ranks} LABELS "mpi;cuda"
                 ENVIRONMENT "OMP_NUM_THREADS=1;OMP_DYNAMIC=FALSE")
         endforeach()
+        # Debug 3-D layouts are long enough that one 18-layout group can
+        # exceed the watchdog. Keep every layout and its numerical checks,
+        # but give each invocation its own result and existing timeout.
+        foreach(method IN ITEMS 0 1 2)
+            foreach(species IN ITEMS 1 4 37)
+                foreach(periodic IN ITEMS 0 1)
+                    set(test_name mpi_cuda_root_depth_d3_${ranks}_m${method}_n${species}_p${periodic})
+                    add_test(NAME ${test_name}
+                        COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${ranks}
+                            ${MPIEXEC_PREFLAGS} $<TARGET_FILE:arch_cuda_mpi_runtime> ${MPIEXEC_POSTFLAGS}
+                            --root-depth-case 3 3 ${method} ${species} ${periodic})
+                    set_tests_properties(${test_name} PROPERTIES
+                        SKIP_RETURN_CODE 77 TIMEOUT 14400 PROCESSORS ${ranks} LABELS "mpi;cuda"
+                        ENVIRONMENT "OMP_NUM_THREADS=1;OMP_DYNAMIC=FALSE")
+                endforeach()
+            endforeach()
+        endforeach()
         add_test(NAME mpi_cuda_checkpoint_${ranks}
             COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${ranks}
                 ${MPIEXEC_PREFLAGS} $<TARGET_FILE:arch_cuda_mpi_runtime> ${MPIEXEC_POSTFLAGS}

@@ -52,7 +52,7 @@ using Side = state::ExecutionSide;
 constexpr std::array slots{Slot::Current, Slot::Next, Slot::Scratch};
 constexpr std::array members{&amr::Block::fluid_state, &amr::Block::state_next, &amr::Block::state_scratch};
 int rank = 0, ranks = 2, checks = 0, rejections = 0;
-bool root_mode = false, io_mode = false, root_extension = false;
+bool root_mode = false, io_mode = false, root_extension = false, root_case = false;
 int root_dimension = 2, root_max_level = 2;
 std::string io_directory;
 bool mixed = false, flux_mode = false, macro_mode = false, ownership_mode = false, regrid_mode = false;
@@ -72,11 +72,15 @@ std::array<std::vector<double>*,7> fields(FluidState& s) {
 SimConfig config_for(int dim, bool periodic) {
     SimConfig c{};
     c.grid.dim=dim;c.grid.geometry="cartesian";
-    c.grid.nblockx1=root_mode?2*ranks-1:(mixed?2:3);c.grid.nblockx2=dim>=2?(mixed?1:2):0;c.grid.nblockx3=dim==3?2:0;
+    c.grid.nblockx1=root_mode?2*ranks-1:(mixed?2:3);c.grid.nblockx2=dim>=2?(dim==3?2:(mixed?1:2)):0;c.grid.nblockx3=dim==3?2:0;
     c.grid.x1_min=0.;c.grid.x1_max=root_mode?double(c.grid.nblockx1):3.;c.grid.x2_min=0.;c.grid.x2_max=2.;c.grid.x3_min=0.;c.grid.x3_max=2.;
     c.grid.amr_max_blocks=12;c.amr.lrefinemin=0;c.amr.lrefinemax=mixed?1:0;
     if(regrid_mode) {
-        c.grid.amr_max_blocks=root_mode?(root_max_level>2?128:64)*ranks:48;
+        // Octants require room for the old leaves plus unpublished children.
+        // This is a fixture budget; Runtime still enforces local and global peaks.
+        const int local_capacity=dim==3&&root_max_level>1
+            ? (root_max_level==3?256:128) : (root_max_level>2?128:64);
+        c.grid.amr_max_blocks=root_mode?local_capacity*ranks:48;
         c.amr.lrefinemax=root_mode?root_max_level:2;
         c.amr.refine_threshold=.02;c.amr.derefine_threshold=.001;
         c.amr.refine_on_rho=true;
@@ -187,7 +191,7 @@ struct Reference {
         return species;
     }
     Reference(int dim,int n,bool periodic)
-        :config(config_for(dim,periodic)),eos(1.4,populate(n)),control(regrid_mode?config.grid.amr_max_blocks:12,dim),bc(config) {
+        :config(config_for(dim,periodic)),eos(1.4,populate(n)),control(regrid_mode?(root_mode&&dim==3?std::min(config.grid.amr_max_blocks,512):config.grid.amr_max_blocks):12,dim),bc(config) {
         bc.bind(eos,species);handles=initialize_tree(control,config,n,false);
         if(!mixed)for(std::size_t i=0;i<control.tree->GetActiveBlocks().size();++i)
             handles.push_back({{i+1},{1}});
@@ -830,9 +834,16 @@ std::vector<long double> macro_compare(Run& actual,Reference& reference) {
         for(int k=0;k<b.grid.GetTotalZ();++k)for(int j=0;j<b.grid.GetTotalY();++j)
             for(int i=0;i<b.grid.GetTotalX();++i) {
                 const int cell=b.grid.GetIndex(i,j,k);
-                for(std::size_t field=0;field<6;++field)
-                    require(field_equal((*got[field])[cell],(*want[field])[cell],true),
-                        "macro Current differs from original serial CPU");
+                for(std::size_t field=0;field<6;++field) {
+                    if(!field_equal((*got[field])[cell],(*want[field])[cell],true)) {
+                        std::cerr<<std::setprecision(17)<<"macro mismatch rank="<<rank<<" check="<<checks
+                            <<" dimension="<<actual.config.grid.dim<<" level="<<b.level
+                            <<" block="<<b.logical_x1<<","<<b.logical_x2<<","<<b.logical_x3
+                            <<" cell="<<i<<","<<j<<","<<k<<" field="<<field
+                            <<" got="<<(*got[field])[cell]<<" expected="<<(*want[field])[cell]<<std::endl;
+                        throw std::runtime_error("macro Current differs from original serial CPU");
+                    }
+                }
                 for(int n=0;n<actual.species.count();++n)
                     require(field_equal(values.X(n,cell),expected.X(n,cell),true),"macro species differs from CPU");
                 if(i>=b.grid.Is()&&i<b.grid.Ie()&&j>=b.grid.Js()&&j<b.grid.Je()&&k>=b.grid.Ks()&&k<b.grid.Ke()) {
@@ -938,6 +949,36 @@ OwnershipImage ownership_image(Run& run,std::size_t index) {
     for(auto& copy:copies)for(auto* field:fields(copy))
         for(double value:*field)result.push_back(std::bit_cast<std::uint64_t>(value));
     return result;
+}
+// Initial upload publishes only Current. All resident bytes still need a
+// defined value because migration/rollback preserve whole allocations.
+void check_initial_ownership_storage(Run& run) {
+    auto context=run.runtime.stage_context();
+    const auto metadata=context.ledger.snapshot_metadata(Side::Device);
+    const auto& ids=run.control.tree->GetActiveBlocks();
+    for(std::size_t index=0;index<ids.size();++index) {
+        auto& block=run.control.pool->GetBlock(ids[index]);
+        std::vector<bool> logical(block.grid.GetTotalSize(),false);
+        for(int k=0;k<block.grid.GetTotalZ();++k)
+            for(int j=0;j<block.grid.GetTotalY();++j)
+                for(int i=0;i<block.grid.GetTotalX();++i)
+                    logical[block.grid.GetIndex(i,j,k)]=true;
+        const auto image=ownership_image(run,index);
+        const auto current=fields(block.fluid_state);
+        std::size_t offset=0;
+        for(std::size_t slot=0;slot<3;++slot)
+            for(const auto* field:current)
+                for(std::size_t cell=0;cell<field->size();++cell) {
+                    const double expected=slot==0 && logical[cell%logical.size()]
+                        ? (*field)[cell] : 0.;
+                    require(image.at(offset++)==std::bit_cast<std::uint64_t>(expected),
+                        "initial ownership storage changed Current or left undefined slot/padding");
+                }
+        require(offset==image.size(),"initial ownership snapshot shape mismatch");
+    }
+    require(context.ledger.metadata_snapshot_matches(metadata),
+        "initial ownership read published residency");
+    if(!rank)std::cout<<"initial ownership storage PASS ranks="<<ranks<<std::endl;
 }
 amr::AmrEndpoint ownership_endpoint(Run& run,int owner,amr::LogicalBlockKey key={2,1,2,0,0}) {
     amr::AmrEndpoint endpoint{key,{}};
@@ -1056,13 +1097,33 @@ void seed_device_regrid(Run& actual,Reference& reference) {
     const auto wave=[](amr::AMRControl& control) {
         for(int id:control.tree->GetActiveBlocks()) {
             auto& b=control.pool->GetBlock(id);seed(b,0,0);
-            for(int j=0;j<b.grid.GetTotalY();++j)for(int i=0;i<b.grid.GetTotalX();++i) {
-                const int cell=b.grid.GetIndex(i,j,0);
+            for(int k=0;k<b.grid.GetTotalZ();++k)for(int j=0;j<b.grid.GetTotalY();++j)
+                for(int i=0;i<b.grid.GetTotalX();++i) {
+                const int cell=b.grid.GetIndex(i,j,k);
                 const double x=b.grid.GetCellCenterX(i)/3.;
-                const double rho=1.+(std::abs(x-.75)<.1
-                    ?.08*(1.+std::cos(2.*std::numbers::pi*(x-.75)/.2)):0.);
-                b.fluid_state.set(cell,{rho,rho*.125,-rho*.0625,0.,
-                    2.5+.5*rho*(.125*.125+.0625*.0625)});
+                // Deep 3-D coverage keeps all 37 species within one test GPU.
+                // A cell-centred compact seed still crosses the ownership boundary
+                // through the independently checked balanced coarse/fine topology.
+                const bool compact=b.grid.dim==3&&root_mode&&root_max_level>1;
+                const double center_x=compact?41./96.:.75;
+                const double width_x=compact?1./48.:.1;
+                const double width_transverse=compact?.0625:.35;
+                const auto bump=[&](double position,double center) {
+                    return std::abs(position-center)<width_transverse
+                        ? .5*(1.+std::cos(std::numbers::pi*(position-center)/width_transverse)) : 0.;
+                };
+                const double transverse=b.grid.dim==3 ? bump(b.grid.GetCellCenterY(j),compact?.71875:.75)
+                    *bump(b.grid.GetCellCenterZ(k),compact?1.28125:1.25) : 1.;
+                const double phase_x=2.*std::numbers::pi*b.grid.GetCellCenterX(i);
+                const double phase_y=std::numbers::pi*b.grid.GetCellCenterY(j);
+                const double phase_z=std::numbers::pi*b.grid.GetCellCenterZ(k);
+                const double u=.125+(b.grid.dim==3?.02*std::sin(phase_x)*std::cos(phase_y):0.);
+                const double v=-.0625+(b.grid.dim==3?.015*std::sin(phase_y)*std::sin(phase_z):0.);
+                const double w=b.grid.dim==3?.03125+.01*std::sin(phase_z)*std::cos(phase_x):0.;
+                const double rho=1.+(std::abs(x-center_x)<width_x
+                    ?.08*transverse*(1.+std::cos(2.*std::numbers::pi*(x-center_x)/(2.*width_x))):0.);
+                b.fluid_state.set(cell,{rho,rho*u,rho*v,rho*w,
+                    2.5+.5*rho*(u*u+v*v+w*w)});
             }
             b.state_next=b.state_scratch=b.fluid_state;
         }
@@ -1276,10 +1337,27 @@ void run_root(int n,bool periodic) {
         require(changed==serial_device_regrid_reference(reference,host,0.),
             "deferred Host refinement differs from serial selection");
         host_changes+=changed;
+        if(root_dimension==3)std::cout<<"root capacity rank="<<rank<<" pass="<<pass
+            <<" local_leaves="<<actual.runtime.handles().size()
+            <<" pool_active="<<actual.control.pool->GetNumActiveBlocks()
+            <<" pool_capacity="<<actual.control.pool->GetCapacity()
+            <<" serial_leaves="<<reference.handles.size()<<std::endl;
         if(!changed)break;
     }
     require(host_changes>0,"root startup did not exercise initial refinement");
-    actual.install_device();actual.runtime.prepare_device_flux_plans();
+    if(root_dimension==3) {
+        int local_faces=0,remote_faces=0;
+        for(int id:actual.control.tree->GetActiveBlocks())
+            for(const auto& face:actual.control.pool->GetBlock(id).face_neighbors)
+                if(face.level_diff!=0)for(int i=0;i<face.count;++i)
+                    local_faces+=face.blocks[i].owner_rank!=rank;
+        mpi::check(MPI_Allreduce(&local_faces,&remote_faces,1,MPI_INT,MPI_SUM,MPI_COMM_WORLD));
+        require(remote_faces>0,"3-D root fixture has no cross-rank coarse/fine face");
+        if(!rank)std::cout<<"root remote mixed faces="<<remote_faces<<std::endl;
+    }
+    actual.install_device();
+    check_initial_ownership_storage(actual);
+    actual.runtime.prepare_device_flux_plans();
     DeviceMacro device(actual);
     const auto initial=macro_compare(actual,reference);
     const auto check=[&] {
@@ -1353,6 +1431,7 @@ void run_root(int n,bool periodic) {
     }
     int device_changes=0;
     for(int cycle=0;cycle<root_max_level+2;++cycle) {
+        if(root_dimension==3&&!rank)std::cout<<"root cycle="<<cycle<<" advancing"<<std::endl;
         const double dt=device.step();host->step(dt);check();
         actual.runtime.materialize_current_for_host();
         const bool coarsen=cycle>=1 && cycle<=root_max_level;
@@ -1362,7 +1441,8 @@ void run_root(int n,bool periodic) {
         require(changed==serial_device_regrid_reference(reference,host,actual.controller.t_current),
             "resident root-start regrid differs from serial selection");
         device_changes+=changed;check();
-        if(cycle==root_max_level)require(reference.handles.size()==static_cast<std::size_t>(actual.config.grid.nblockx1),
+        if(cycle==root_max_level)require(reference.handles.size()==static_cast<std::size_t>(actual.config.grid.nblockx1)
+            *std::max(1,actual.config.grid.nblockx2)*std::max(1,actual.config.grid.nblockx3),
             "root-start coarsening did not restore the whole root mesh");
     }
     const double dt=device.step();host->step(dt);check();
@@ -1568,13 +1648,14 @@ int main(int argc,char** argv) {
     MPI_Comm_rank(MPI_COMM_WORLD,&rank);int size=0;MPI_Comm_size(MPI_COMM_WORLD,&size);ranks=size;
     io_mode=argc==3&&(std::string(argv[1])=="--io"||std::string(argv[1])=="--io-smoke");
     if(io_mode)io_directory=argv[2];
-    root_extension=argc==4&&(std::string(argv[1])=="--root-depth"||std::string(argv[1])=="--root-depth-smoke");
+    root_case=argc==7&&std::string(argv[1])=="--root-depth-case";
+    root_extension=root_case||(argc==4&&(std::string(argv[1])=="--root-depth"||std::string(argv[1])=="--root-depth-smoke"));
     root_mode=io_mode||root_extension||(argc==2&&(std::string(argv[1])=="--root"||std::string(argv[1])=="--root-smoke"));
     try {
         if(root_extension) {
             root_dimension=std::stoi(argv[2]);root_max_level=std::stoi(argv[3]);
-            require(root_dimension>=1&&root_dimension<=2&&root_max_level>=1&&root_max_level<=3,
-                "root-depth witness requires dimension one or two and maximum level one to three");
+            require(root_dimension>=1&&root_dimension<=3&&root_max_level>=1&&root_max_level<=3,
+                "root-depth witness requires 1-D/2-D/3-D level one to three");
         }
         require((size==2||(root_mode&&size==4))&&provided>=MPI_THREAD_FUNNELED,"test requires two or four qualified FUNNELED ranks");
         int devices=0;const int local=cudaGetDeviceCount(&devices)==cudaSuccess&&devices>0?1:0;
@@ -1604,7 +1685,14 @@ int main(int argc,char** argv) {
                 }
             });
         }
-        if(io_mode&&std::string(argv[1])=="--io-smoke"){macro_method=dispatch::TimeIntegratorId::Rk2;run_io(4,true,true);}
+        if(root_case) {
+            const int method=std::stoi(argv[4]),species=std::stoi(argv[5]),periodic=std::stoi(argv[6]);
+            require(method>=0&&method<=2&&(species==1||species==4||species==37)
+                &&(periodic==0||periodic==1),"invalid root-depth layout witness");
+            macro_method=static_cast<dispatch::TimeIntegratorId>(method);
+            run_root(species,periodic!=0);
+        }
+        else if(io_mode&&std::string(argv[1])=="--io-smoke"){macro_method=dispatch::TimeIntegratorId::Rk2;run_io(4,true,true);}
         else if(root_mode&&(std::string(argv[1])=="--root-smoke"||std::string(argv[1])=="--root-depth-smoke"))run_root(1,false);
         else if(regrid_mode&&std::string(argv[1])=="--regrid-smoke")run_regrid(1,false);
         else if(macro_mode||ownership_mode||regrid_mode)for(auto method:{dispatch::TimeIntegratorId::Euler,dispatch::TimeIntegratorId::Rk2,
