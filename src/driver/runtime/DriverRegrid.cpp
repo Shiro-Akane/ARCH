@@ -727,8 +727,6 @@ bool DriverRuntime::execute_distributed_regrid(int step,double time,bool jeans_r
     });
     amr::require_distributed_agreement(amr::make_distributed_stage_identity(amr_ctrl.tree->GetRootGrid(),specs.count(),topology_registry.epoch(),
         amr::DistributedStageKind::Regrid,next_amr_transaction_id,time));
-    // Indicators and conservative prolongation read the accepted halo, including axis parity.
-    if (!compute_backend) ensure_fluid_ghosts();
     // Local uploads/materialization may issue different token counts per rank.
     // Retain their high-watermarks; accepted version, time and epoch still agree below.
     synchronize_distributed_clock();
