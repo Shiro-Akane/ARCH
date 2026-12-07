@@ -53,3 +53,5 @@ python3 "$case_dir/verify.py" "$runroot/dual" --placement dual \
 ```
 
 原始双节点数据对应源码 `8867c838489bf49281e05fbfd183c721e0b99f1d`。机读结果分别列出生产程序和实验程序的哈希。跨部署比较要求两组数据来自同一实验二进制。故障模拟的是活着的 rank 集体拒绝一次迁移。rank 进程被杀死后的容错、改变 MPI 进程数续算以及多 GPU 运行均在本次验收范围之外。
+
+主线同步后的曲线坐标支持范围和逐位对照见[双进程曲线坐标验收](MPI-CPU-Curvilinear-20261207.zh-CN.md)。

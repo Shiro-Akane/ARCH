@@ -1,0 +1,205 @@
+{
+  "implementation": "bdc865e77f611dd4cfeb70e0353633e86966b762",
+  "binary": "c1583e44c11388d7b5adc9d6dc925fb23252b3db998ada9d1551bb0b20ab2de4",
+  "manifest_sha256": "28296839cbf5a09be34709c1eadd26c81e00afdc5d693c737d605555f61c567a",
+  "tracked": 431,
+  "generated": [
+    "../curve-build/generated/CustomNetworkRegistry.generated.h",
+    "../curve-build/generated/CustomNetworks.generated.h"
+  ],
+  "test_sha256": "a0236c1b634ef2b4943842d392378b7308ea6af5d7cbbdbba94a3b8d15853077",
+  "cases": [
+    {
+      "chart": "spherical",
+      "level": 0,
+      "steps": [
+        0,
+        4,
+        8,
+        12
+      ],
+      "bitwise": 4,
+      "worst_field": 0.0,
+      "restart_bitwise": true,
+      "max_remote_faces": 0,
+      "topologies": 1,
+      "drift": 6.938893903907228e-17,
+      "report_sha256": "92310f3ae7db4cd701893f668c531c824f0eb563c6d0fa267525fb804fe9a97e"
+    },
+    {
+      "chart": "spherical",
+      "level": 1,
+      "steps": [
+        0,
+        4,
+        8,
+        12
+      ],
+      "bitwise": 4,
+      "worst_field": 0.0,
+      "restart_bitwise": true,
+      "max_remote_faces": 1,
+      "topologies": 2,
+      "drift": 8.326672684688674e-17,
+      "report_sha256": "84d9d238653c695f004ce7461137af2798f8754dd4083089f872aba45d72c2d9"
+    },
+    {
+      "chart": "spherical",
+      "level": 2,
+      "steps": [
+        0,
+        4,
+        8,
+        12
+      ],
+      "bitwise": 4,
+      "worst_field": 0.0,
+      "restart_bitwise": true,
+      "max_remote_faces": 1,
+      "topologies": 2,
+      "drift": 8.326672684688674e-17,
+      "report_sha256": "204d14c6592324ea6d4fd6949394b233b26065902ed63f58b9067d1e21c52669"
+    },
+    {
+      "chart": "spherical",
+      "level": 3,
+      "steps": [
+        0,
+        4,
+        8,
+        12
+      ],
+      "bitwise": 4,
+      "worst_field": 0.0,
+      "restart_bitwise": true,
+      "max_remote_faces": 1,
+      "topologies": 3,
+      "drift": 9.71445146547012e-17,
+      "report_sha256": "dc038f6390c58a7a50a37f329898f0bfe6ed169846b78192c01d345fcba48be5"
+    },
+    {
+      "chart": "cylindrical",
+      "level": 0,
+      "steps": [
+        0,
+        4,
+        8,
+        12
+      ],
+      "bitwise": 4,
+      "worst_field": 0.0,
+      "restart_bitwise": true,
+      "max_remote_faces": 0,
+      "topologies": 1,
+      "drift": 1.3877787807814457e-16,
+      "report_sha256": "95c127e57d67b8c8dfedd2af53e06e4bf693c1fd933ca43af959742ba514040d"
+    },
+    {
+      "chart": "cylindrical",
+      "level": 1,
+      "steps": [
+        0,
+        4,
+        8,
+        12
+      ],
+      "bitwise": 4,
+      "worst_field": 0.0,
+      "restart_bitwise": true,
+      "max_remote_faces": 2,
+      "topologies": 2,
+      "drift": 1.1102230246251565e-16,
+      "report_sha256": "db727520cdf31072f1828f046a3eccceea06b8c7250d1204215638c76687025d"
+    },
+    {
+      "chart": "cylindrical",
+      "level": 2,
+      "steps": [
+        0,
+        32,
+        64,
+        96
+      ],
+      "bitwise": 4,
+      "worst_field": 0.0,
+      "restart_bitwise": true,
+      "max_remote_faces": 4,
+      "topologies": 2,
+      "drift": 1.3877787807814457e-16,
+      "report_sha256": "c8a37948507cf34126ffed3ab8a62504ad303582dd46098c9c3dc101170e1fb3"
+    },
+    {
+      "chart": "cylindrical",
+      "level": 3,
+      "steps": [
+        0,
+        32,
+        64,
+        96
+      ],
+      "bitwise": 4,
+      "worst_field": 0.0,
+      "restart_bitwise": true,
+      "max_remote_faces": 4,
+      "topologies": 2,
+      "drift": 9.71445146547012e-17,
+      "report_sha256": "71fc97aa83bdf2bc25c6ac30f793fcd36c278d26aa9909ba06bbb80f6ebcfaa3"
+    }
+  ],
+  "state": "passed",
+  "upstream": "38decca0272469a5b562e0feca20fdb52d4da42a",
+  "previous_review": "5da55fc5ac110d32bef35aca2d92a652f9b64f4f",
+  "qualification_host": "one CPU server, two MPI ranks",
+  "serial_reference": "one rank, same production executable",
+  "preflight_and_halo_ctests": [
+    "amr_operation_plans",
+    "coarse_fine_exchange",
+    "mpi_coarse_fine_exchange_2",
+    "mpi_execution_preflight",
+    "execution_preflight_limits",
+    "execution_preflight_contract"
+  ],
+  "migration_ctests": [
+    "mpi_fixed_grid_2",
+    "mpi_coarse_fine_exchange_2",
+    "mpi_distributed_exchange_2",
+    "mpi_flux_reflux_exchange_2",
+    "flux_reflux_exchange",
+    "mpi_topology_ownership_2",
+    "mpi_distributed_hydro_stage_2_omp1"
+  ],
+  "cartesian_migration": {
+    "placement": "one CPU host, two ranks",
+    "binary_sha256": "f8615f86ca990d85ae3f56d4548ca25b51f6fa7852e4973e736cc9b0a5a1d63d",
+    "within": 14,
+    "archived_single": 12,
+    "archived_two_node": 12,
+    "four_arms": [
+      "control",
+      "fault",
+      "resume-control",
+      "resume-fault"
+    ]
+  },
+  "cuda_host_objects": [
+    {
+      "file": "tests/cuda/amr/test_cuda_mpi_runtime.cpp",
+      "source_sha256": "4c5d87ea311ee24a01d6eaceabd1d3b702089e1d6fc786f0c2f3045d38506d5f",
+      "object_sha256": "696689da036008480ffe9bc215a4058862f32c508173c427dcc98b0ef54cac8b",
+      "exit": 0
+    },
+    {
+      "file": "tests/cuda/runtime/test_cuda_store_lifecycle.cpp",
+      "source_sha256": "9a93815e7a0be77457bb4e28e084e2b2825c8b5ad10466aa0232d099f6da9cd2",
+      "object_sha256": "ce9bf4f84ba95346c54e5673a0cc5216aa2bd2f235105ab29449affa74ee4a7e",
+      "exit": 0
+    },
+    {
+      "file": "tests/cuda/amr/test_cuda_amr_exchange.cpp",
+      "source_sha256": "c8d3472e7bb89ee562f87cdfc4accb06fe8f6d4bd72a667e1bf51dda2a2d25bb",
+      "object_sha256": "2d84927ee07c37297c36d3236c8cdda19a96cb9cd09cdef86f3a772858872a19",
+      "exit": 0
+    }
+  ],
+  "cuda_device_execution": false
+}

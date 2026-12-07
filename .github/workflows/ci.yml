@@ -276,7 +276,7 @@ jobs:
               -DBUILD_TESTING=ON -DARCH_ENABLE_KLU=OFF -DARCH_ENABLE_MPI="$mode" \
               -DARCH_RUNTIME_OUTPUT_DIRECTORY="$PWD/build-ci/mpi/$mode/bin"
             targets=(ARCH arch_output_collection arch_topology_transaction arch_runtime_probe_capabilities arch_topology_ownership arch_topology_neighbors arch_coarse_fine_exchange arch_flux_reflux_exchange arch_distributed_exchange arch_distributed_hydro_stage)
-            if test "$mode" = ON; then targets+=(arch_mpi_fixed_grid); fi
+            if test "$mode" = ON; then targets+=(arch_mpi_fixed_grid arch_cuda_single_level_validation); fi
             python3 tools/run_memory_guarded.py \
               --min-available-mib 1536 --max-swap-growth-mib 512 --pressure-guard \
               --log "build-ci/mpi/reports/build-$mode.log" -- \
@@ -330,6 +330,15 @@ jobs:
               --candidate "$PWD/build-ci/mpi/ON/bin/ARCH" --backend cpu --smoke \
               --dimension "$dimension" --max-level 3 \
               --evidence "$PWD/build-ci/mpi/amr-d${dimension}-level3" --mpiexec "$(command -v mpiexec)"
+          done
+          for chart in spherical cylindrical; do
+            for level in 0 1 2 3; do
+              python3 -B tests/integration/test_mpi_curvilinear.py \
+                --binary "$PWD/build-ci/mpi/ON/bin/ARCH" --baseline "$PWD/build-ci/mpi/OFF/bin/ARCH" \
+                --validator "$PWD/build-ci/mpi/ON/arch_cuda_single_level_validation" \
+                --mpiexec "$(command -v mpiexec)" --geometry "$chart" --max-level "$level" \
+                --evidence "$PWD/build-ci/mpi/curvilinear-$chart-level$level"
+            done
           done
           python3 -B tests/integration/test_mpi_startup.py \
             --candidate "$PWD/build-ci/mpi/ON/bin/ARCH" \
