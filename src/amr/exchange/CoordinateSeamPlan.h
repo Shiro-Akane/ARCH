@@ -157,38 +157,26 @@ inline void donor_stencil(const Grid& grid,
  */
 inline CoordinateSeamPlan make_coordinate_seam_plan(
     const std::shared_ptr<MemoryPool>& pool,
-    std::span<const int> active_blocks, int dimension)
+    std::span<const int> active_blocks, const Grid& root)
 {
+    const int dimension = root.dim;
     CoordinateSeamPlan plan;
     if (active_blocks.empty() || dimension < 2 || dimension > 3) return plan;
-    const Grid& first = pool->GetBlock(active_blocks.front()).grid;
-    const bool spherical = first.geometry == "spherical";
-    if (!spherical && first.geometry != "cylindrical") return plan;
-    const auto geometry=GridMetrics::geometry_from_name(first.geometry);
+    const bool spherical = root.geometry == "spherical";
+    if (!spherical && root.geometry != "cylindrical") return plan;
+    const auto geometry=GridMetrics::geometry_from_name(root.geometry);
     const auto layout=GridMetrics::resolve_coordinate_layout(geometry,dimension);
     const double pi = arch::constants::math::pi;
-    std::array<double, 3> lower{
-        std::numeric_limits<double>::infinity(),
-        std::numeric_limits<double>::infinity(),
-        std::numeric_limits<double>::infinity()};
-    std::array<double, 3> upper{
-        -std::numeric_limits<double>::infinity(),
-        -std::numeric_limits<double>::infinity(),
-        -std::numeric_limits<double>::infinity()};
-    std::array<int, 3> root_blocks{first.nblockx1, first.nblockx2,
-                                    first.nblockx3};
+    // Leaf keys use the global domain even when this rank owns only a radial slab.
+    const std::array<double, 3> lower{root.x1_min, root.x2_min, root.x3_min};
+    const std::array<double, 3> upper{root.x1_max, root.x2_max, root.x3_max};
+    const std::array<int, 3> root_blocks{root.nblockx1, root.nblockx2, root.nblockx3};
     int max_level = 0;
     for (int id : active_blocks) {
         const Block& block = pool->GetBlock(id);
         const Grid& grid = block.grid;
-        if (grid.geometry != first.geometry || grid.dim != dimension)
+        if (grid.geometry != root.geometry || grid.dim != dimension)
             throw std::invalid_argument("Coordinate seam blocks disagree on geometry");
-        lower[0] = std::min(lower[0], grid.x1_min);
-        upper[0] = std::max(upper[0], grid.x1_max);
-        lower[1] = std::min(lower[1], grid.x2_min);
-        upper[1] = std::max(upper[1], grid.x2_max);
-        lower[2] = std::min(lower[2], grid.x3_min);
-        upper[2] = std::max(upper[2], grid.x3_max);
         max_level = std::max(max_level, block.level);
     }
     const bool origin = lower[0] == 0.;

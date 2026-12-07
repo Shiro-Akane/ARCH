@@ -164,7 +164,7 @@ bool DriverRuntime::coalesce_siblings(amr::LogicalBlockKey parent,int destinatio
             || config.amr.lrefinemin!=0 || config.amr.lrefinemax<1 || config.amr.lrefinemax>3
             || parent.level>=config.amr.lrefinemax
             || destination_rank<0 || destination_rank>=size)
-            throw std::invalid_argument("sibling colocation requires a qualified Cartesian sibling family");
+            throw std::invalid_argument("sibling colocation requires a qualified sibling family");
         const auto& root=amr_ctrl.tree->GetRootGrid();
         const auto cells_x=static_cast<std::uint64_t>(root.nblockx1)<<parent.level;
         const auto cells_y=static_cast<std::uint64_t>(config.grid.dim>=2?root.nblockx2:1)<<parent.level;
@@ -220,10 +220,10 @@ void DriverRuntime::migrate_leaves(std::span<const amr::AmrEndpoint> sources, in
     prepare([&] {
         if (size<2 || rank!=amr_ctrl.tree->PartitionRank()
             || size!=amr_ctrl.tree->PartitionSize() || hydro_attempt_
-            || config.grid.geometry!="cartesian" || config.physics.burn.use_burn
+            || (compute_backend && config.grid.geometry!="cartesian") || config.physics.burn.use_burn
             || config.physics.diffusion.use_diffusion || config.physics.gravity.type!="none"
             || bc_handler.has_user() || !distributed_hydro_topology())
-            throw std::logic_error("ownership transfer requires quiescent Cartesian Hydro");
+            throw std::logic_error("ownership transfer requires quiescent supported Hydro");
         if(compute_backend && !compute_backend->supports_dynamic_topology_store())
             throw std::logic_error("ownership transfer backend lacks transactional storage");
         topology_registry.validate_committed_snapshot(observe_topology());
@@ -668,13 +668,13 @@ bool DriverRuntime::execute_distributed_regrid(int step,double time,bool jeans_r
     std::vector<std::uint64_t> controls;
     prepare([&] {
         if(size<2 || rank!=amr_ctrl.tree->PartitionRank() || size!=amr_ctrl.tree->PartitionSize()
-            || hydro_attempt_ || config.grid.geometry!="cartesian"
+            || hydro_attempt_ || (compute_backend && config.grid.geometry!="cartesian")
             || config.grid.dim<1 || config.grid.dim>3 || config.amr.lrefinemin!=0
             || config.amr.lrefinemax<1 || config.amr.lrefinemax>3
             || config.physics.burn.use_burn || config.physics.diffusion.use_diffusion
             || config.physics.gravity.type!="none" || config.amr.refine_on_jeans
             || jeans_repair_only || bc_handler.has_user())
-            throw std::logic_error("distributed regrid requires qualified Cartesian Hydro levels one to three");
+            throw std::logic_error("distributed regrid requires supported Hydro levels one to three");
         if(step!=ctrl.step_count || !std::isfinite(time) || time!=ctrl.t_current
             || next_amr_transaction_id==std::numeric_limits<std::uint64_t>::max())
             throw std::invalid_argument("distributed regrid is not at the accepted controller boundary");
@@ -727,6 +727,8 @@ bool DriverRuntime::execute_distributed_regrid(int step,double time,bool jeans_r
     });
     amr::require_distributed_agreement(amr::make_distributed_stage_identity(amr_ctrl.tree->GetRootGrid(),specs.count(),topology_registry.epoch(),
         amr::DistributedStageKind::Regrid,next_amr_transaction_id,time));
+    // Indicators and conservative prolongation read the accepted halo, including axis parity.
+    if (!compute_backend) ensure_fluid_ghosts();
     // Local uploads/materialization may issue different token counts per rank.
     // Retain their high-watermarks; accepted version, time and epoch still agree below.
     synchronize_distributed_clock();
@@ -1085,7 +1087,7 @@ bool DriverRuntime::execute_regrid(bool jeans_repair_only)
                     config.grid.dim, payload.handles);
             const auto staged_coordinate_seam = amr::make_coordinate_seam_plan(
                 amr_ctrl.pool, amr_ctrl.tree->GetActiveBlocks(),
-                config.grid.dim);
+                amr_ctrl.tree->GetRootGrid());
 
                 compute_backend->complete_staged_current_ghosts(
                     *payload.store_transaction, staged_same_level, staged_coarse_fine,

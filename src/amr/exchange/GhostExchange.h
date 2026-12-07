@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include "numerics/curvilinear/GridMetrics.h"
 #include <array>
 #include <bit>
 #include <cmath>
@@ -133,7 +134,7 @@ public:
                     candidate->same_level_completion[codimension-2].push_back(
                         make_same_level_halo_completion_plan(faces,codimension));
         candidate->coordinate_seam = make_coordinate_seam_plan(
-            pool, active, dim);
+            pool, active, tree->GetRootGrid());
         std::map<BlockHandle, std::size_t> indices;
         for (std::size_t i = 0; i < handles.size(); ++i)
             if (!indices.emplace(handles[i], i).second)
@@ -534,12 +535,13 @@ public:
         std::vector<HostExchangeBlockView> views;
         std::map<AmrEndpoint, int> local;
         CoarseFineTransferPlan coarse_fine;
+        CoordinateSeamPlan coordinate_seam;
         int species = 0;
         // Endpoint plus six (endpoint, owner) same-level descriptors.
         constexpr int words_per_block = 7 + 6 * 8;
         std::vector<std::uint64_t> words, global;
         std::vector<int> counts, offsets;
-        std::array<std::uint64_t, 18> signature{}, minimum{}, maximum{};
+        std::array<std::uint64_t, 19> signature{}, minimum{}, maximum{};
         // Keep the common header extent shared with coarse/fine entry points:
         // mismatched calls must reject by tag, not truncate an MPI collective.
         std::array<std::uint64_t, 2> storage_identity{}, storage_min{}, storage_max{};
@@ -569,12 +571,16 @@ public:
             if (species < 0 || species > INT_MAX - 6)
                 throw std::invalid_argument("distributed exchange invalid species extent");
             const auto& root = tree->GetRootGrid();
-            if (root.geometry != "cartesian")
-                throw std::invalid_argument("distributed exchange requires Cartesian geometry");
+            const auto chart = GridMetrics::resolve_public_chart(root.geometry, dim);
+            if (storage && chart != GridMetrics::Geometry::Cartesian)
+                throw std::invalid_argument("distributed Device exchange requires Cartesian geometry");
+            // In (R,z) radial reflection preserves z, so the donor belongs to the same leaf.
+            if (!storage && dim == 2 && chart == GridMetrics::Geometry::Cylindrical)
+                coordinate_seam = make_coordinate_seam_plan(pool, active, root);
             if (storage && (!storage->source_version || !storage->begin
                 || !storage->gather || !storage->scatter))
                 throw std::invalid_argument("distributed storage callbacks are incomplete");
-            signature = {3,
+            signature = {5, static_cast<std::uint64_t>(chart),
                          static_cast<std::uint64_t>(dim),
                          static_cast<std::uint64_t>(species),
                          static_cast<std::uint64_t>(state_slot),
@@ -840,6 +846,8 @@ public:
             for(int codimension=2;codimension<=dim;++codimension)
                 for(int axis=0;axis<dim;++axis)
                     execute(sweeps[3*(codimension-1)+axis]);
+        if (!storage && dim == 2 && tree->GetRootGrid().geometry == "cylindrical")
+            arch::mpi::prepare([&] { execute_coordinate_seam_plan(coordinate_seam, pool, slot); });
 #else
         (void)pool;
         (void)dim;
@@ -851,7 +859,7 @@ public:
     }
 
   private:
-    /** Collective CPU Cartesian face transfer; every rank enters on the MPI
+    /** Collective CPU face transfer; every rank enters on the MPI
      * initializing thread after Host workers join. Requests contain topology
      * only. The source owner runs the native gather and returns final ghost
      * values. Nothing is scattered until every rank has validated its reply.
@@ -870,7 +878,7 @@ public:
         };
       constexpr int query_words = 15; // Two explicit 7-word endpoints and a face.
       int species = 0;
-      std::array<std::uint64_t, 18> signature{}, minimum{}, maximum{};
+      std::array<std::uint64_t, 19> signature{}, minimum{}, maximum{};
       std::map<AmrEndpoint, int> local, owners;
       CoarseFineCellPlan cells, local_cells, reply_cells;
       std::vector<std::size_t> local_indices;
@@ -915,12 +923,13 @@ public:
           if (species < 0 || species > std::numeric_limits<int>::max() - 6)
               throw std::invalid_argument("coarse-fine MPI species extent is invalid");
           const auto& root = tree->GetRootGrid();
-          if (root.geometry != "cartesian")
-              throw std::invalid_argument("coarse-fine MPI requires Cartesian geometry");
+          const auto chart = GridMetrics::resolve_public_chart(root.geometry, dim);
+          if (storage && chart != GridMetrics::Geometry::Cartesian)
+              throw std::invalid_argument("coarse-fine Device exchange requires Cartesian geometry");
           if (storage && (!storage->source_version || !storage->gather_coarse_fine || !storage->scatter))
               throw std::invalid_argument("coarse-fine MPI storage contract is incomplete");
           storage_identity = {storage ? 1ULL : 0ULL, storage ? storage->source_version : 0ULL};
-          signature = {4,
+          signature = {6, static_cast<std::uint64_t>(chart),
                        static_cast<std::uint64_t>(dim),
                        static_cast<std::uint64_t>(species),
                        static_cast<std::uint64_t>(state_slot),

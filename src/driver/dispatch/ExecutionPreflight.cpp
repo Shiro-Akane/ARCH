@@ -2,6 +2,7 @@
  * @file ExecutionPreflight.cpp
  * @brief Resolve the same prepared execution request for Run checks and Dispatch.
  */
+#include "numerics/curvilinear/GridMetrics.h"
 #include "driver/dispatch/ExecutionPreflight.h"
 
 #include "interface/ProblemGenerator.h"
@@ -42,10 +43,13 @@ void validate_mpi_launch(const SimConfig& config, int ranks)
 #if !ARCH_MPI_ENABLED
     throw std::invalid_argument("MPI build disabled; configure ARCH_ENABLE_MPI=ON");
 #endif
-    if (config.grid.dim < 1 || config.grid.dim > 3 || config.grid.geometry != "cartesian")
-        throw std::invalid_argument("MPI requires Cartesian 1-D/2-D/3-D geometry");
+    const auto chart = GridMetrics::resolve_public_chart(config.grid.geometry, config.grid.dim);
+    if (chart != GridMetrics::Geometry::Cartesian &&
+        !(chart == GridMetrics::Geometry::Spherical && config.grid.dim == 1) &&
+        !(chart == GridMetrics::Geometry::Cylindrical && config.grid.dim == 2))
+        throw std::invalid_argument("MPI supports Cartesian 1-D to 3-D, spherical 1-D and cylindrical 2-D geometry");
     if(config.amr.lrefinemin!=0 || config.amr.lrefinemax<0 || config.amr.lrefinemax>3)
-        throw std::invalid_argument("MPI AMR requires Cartesian 1-D/2-D/3-D with level 0..3 and lrefinemin=0");
+        throw std::invalid_argument("MPI AMR requires level 0..3 and lrefinemin=0");
     if(config.amr.refine_on_jeans)
         throw std::invalid_argument("MPI Jeans refinement is unsupported");
     if (config.grid.nblockx1 < ranks)
@@ -146,6 +150,9 @@ ExecutionPreflight ResolveExecutionPreflight(
     const BackendResolution backend = resolve_backend(
         requested_backend.value, support, probe,
         StartupPhase::BeforeConstruction);
+    if (mpi_ranks > 1 && backend.resolved_backend == ComputeBackend::Cuda &&
+        effective.grid.geometry != "cartesian")
+        throw std::invalid_argument("Distributed CUDA requires Cartesian geometry");
     if (mpi_ranks > 1 && effective.grid.dim == 3 && effective.amr.lrefinemax > 0 &&
         backend.resolved_backend == ComputeBackend::Cuda)
         throw std::invalid_argument("3-D distributed AMR on this branch requires the CPU backend");

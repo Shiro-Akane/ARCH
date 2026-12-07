@@ -97,8 +97,10 @@ void compare(const Fixture& actual, const Fixture& reference) {
         }
     }
 }
-void check_case(int dim, bool periodic, bool constant, bool refine = true) {
-    Fixture reference(dim, 0, 1, periodic, refine), actual(dim, rank, ranks, periodic, refine);
+void check_case(int dim, bool periodic, bool constant, bool refine = true,
+                const char* geometry = "cartesian") {
+    Fixture reference(dim, 0, 1, periodic, refine, 16, geometry);
+    Fixture actual(dim, rank, ranks, periodic, refine, 16, geometry);
     seed(reference, constant);
     seed(actual, constant);
     const auto expected = plan(reference, dim), current = plan(actual, dim);
@@ -182,6 +184,22 @@ void duplicate_logical_blocks() {
     require(rejected, "distinct handles hid a duplicate logical block");
     require(before == snapshot(f), "duplicate logical view wrote a field");
 }
+void mismatched_charts() {
+    if (ranks != 2) return;
+    Fixture f(2, rank, ranks, false, true, 16, rank == 0 ? "cylindrical" : "cartesian");
+    seed(f, false);
+    const auto before = snapshot(f);
+    const auto topology = plan(f, 2);
+    bool rejected = false;
+    try {
+        execute(f, topology, 2, slots[0]);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    require(rejected, "different rank geometries reached coarse/fine exchange");
+    require(before == snapshot(f), "geometry mismatch modified a field");
+}
+
 void failures() {
     for (int fault = 0; fault < (ranks == 2 ? 7 : 4); ++fault) {
         Fixture f(2, rank, ranks, false);
@@ -249,6 +267,9 @@ int main(int argc, char** argv) {
                     check_case(dim, periodic, constant);
                 check_case(dim, periodic, false, false);
             }
+        check_case(1, false, false, true, "spherical");
+        check_case(2, false, false, true, "cylindrical");
+        mismatched_charts();
         duplicate_logical_blocks();
         failures();
         if (rank == 0)

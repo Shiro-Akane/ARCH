@@ -16,10 +16,11 @@ struct PartitionedTopologyFixture {
     amr::AMRControl control;
     TopologyIdentityRegistry registry;
     std::vector<amr::BlockHandle> handles;
-    PartitionedTopologyFixture(int dim, int rank, int size, bool periodic, bool refine = true, int capacity = 16)
+    PartitionedTopologyFixture(int dim, int rank, int size, bool periodic, bool refine = true, int capacity = 16,
+                               const char* geometry = "cartesian")
         : control(capacity, dim), registry({dim, {2, 1, 1}, 2}, rank, size) {
         config.grid.dim = dim;
-        config.grid.geometry = "cartesian";
+        config.grid.geometry = geometry;
         config.grid.nblockx1 = 2;
         config.grid.nblockx2 = dim >= 2 ? 1 : 0;
         config.grid.nblockx3 = dim == 3 ? 1 : 0;

@@ -467,7 +467,7 @@ void run_coordinate_seam(int dimension, const std::string& geometry)
     const auto& active = control.tree->GetActiveBlocks();
     require(active.size() == 2, "coordinate seam fixture lost a leaf");
     const auto plan = amr::make_coordinate_seam_plan(
-        control.pool, active, dimension);
+        control.pool, active, control.tree->GetRootGrid());
     require(!plan.transfers.empty(),
             "coordinate seam fixture did not reach a singular face");
     bool crossed_block = false;

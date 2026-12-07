@@ -1498,7 +1498,7 @@ void test_axisymmetric_coordinate_seam(bool mixed)
     if(mixed)for(int j=0;j<2;++j)for(int i=0;i<2;++i)append(1,i,j);
     else append(0,0,0);
     append(0,0,1);
-    const auto plan=amr::make_coordinate_seam_plan(pool,active,2);
+    const auto plan=amr::make_coordinate_seam_plan(pool,active,root);
     expect(!plan.transfers.empty(),"axisymmetric radial seam missing on non-angular z domain");
     amr::execute_coordinate_seam_plan(plan,pool,&amr::Block::fluid_state);
     std::set<int> levels;

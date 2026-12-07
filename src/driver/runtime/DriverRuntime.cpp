@@ -160,10 +160,10 @@ void DriverRuntime::begin_distributed_hydro_attempt(const Numerics::IHydroSolver
     try {
         if(hydro_attempt_)throw std::logic_error("Hydro attempt already active");
         if(&controller!=&ctrl)throw std::logic_error("Distributed Hydro controller owner mismatch");
-        if(!distributed_hydro_topology()||config.grid.geometry!="cartesian"
+        if(!distributed_hydro_topology()||(compute_backend && config.grid.geometry!="cartesian")
             ||config.physics.burn.use_burn||config.physics.diffusion.use_diffusion
             ||config.physics.gravity.type!="none"||bc_handler.has_user())
-            throw std::logic_error("Distributed macro requires Cartesian Hydro without sources/user BC");
+            throw std::logic_error("Distributed macro requires supported Hydro without sources/user BC");
         if(!hydro||(!compute_backend&&hydro->host_storage_contract()!=
                 Numerics::HostHydroStorageContract::FixedExtentSlotPermutation))
             throw std::logic_error("Distributed macro requires fixed-extent Host Hydro storage");

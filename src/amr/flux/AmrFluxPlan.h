@@ -506,8 +506,10 @@ inline AmrFluxTopologyPlan build_amr_flux_topology_plan(const MemoryPool& pool,
         throw std::invalid_argument("invalid AMR flux topology inputs");
 
     if (rank < 0 || rank >= ranks || ranks < 1 ||
-        (ranks > 1 && (!root || root->geometry != "cartesian")))
-        throw std::invalid_argument("distributed AMR flux requires Cartesian root identity");
+        (ranks > 1 && !root))
+        throw std::invalid_argument("distributed AMR flux requires valid rank and root identity");
+    if (ranks > 1)
+        GridMetrics::resolve_public_chart(root->geometry, dimension);
     AmrFluxTopologyPlan result{};
     result.partition_rank = rank;
     result.partition_size = ranks;
@@ -567,7 +569,7 @@ inline AmrFluxTopologyPlan build_amr_flux_topology_plan(const MemoryPool& pool,
     };
     const auto remote_grid = [&](const AmrEndpoint& endpoint) {
         const auto& key = endpoint.logical;
-        if (!root || root->geometry != "cartesian" || key.dimension != dimension || key.level < 0 ||
+        if (!root || key.dimension != dimension || key.level < 0 ||
             key.level > kMaxRefinementLevel)
             throw std::invalid_argument("AMR remote flux geometry is unsupported");
         const std::array<int, 3> counts{root->nblockx1, root->nblockx2, root->nblockx3};

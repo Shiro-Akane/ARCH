@@ -66,6 +66,30 @@ class MpiPreflight(unittest.TestCase):
                 self.assertIn("MPI build disabled", str(out["diagnostics"]))
         self.query(BASE, 2147483647, 3)
 
+    def test_curved_host_charts(self):
+        gaussian = (ROOT / "simulation/GaussianPulse/Gaussian.par").read_text()
+        for dimension, chart, supported in (
+            (1, "spherical", True), (2, "cylindrical", True),
+            (1, "cylindrical", False), (2, "spherical", False),
+            (3, "cylindrical", False), (3, "spherical", False),
+        ):
+            with self.subTest(dimension=dimension, chart=chart):
+                text = parameters(gaussian, {
+                    "compute_backend": "cpu", "geometry": chart, "nblockx1": 7,
+                    "nblockx2": 2 if dimension >= 2 else 0,
+                    "nblockx3": 2 if dimension == 3 else 0, "max_blocks": 512,
+                    "lrefinemin": 0, "lrefinemax": 2, "use_diffusion": "false",
+                    "use_burn": "false", "gravity_type": "none",
+                    "x1_min": 0., "x1_max": 1., "x2_min": 0., "x2_max": 1.,
+                    "x3_min": 0., "x3_max": 1.,
+                    "x1l_boundary_type": "reflecting", "x1r_boundary_type": "reflecting",
+                    "x2l_boundary_type": "outflow", "x2r_boundary_type": "outflow",
+                    "x3l_boundary_type": "outflow", "x3r_boundary_type": "outflow",
+                })
+                result = self.query(text, 2, 0 if ENABLED and supported else 3, case="Gaussian")
+                if ENABLED and not supported:
+                    self.assertIn("MPI supports Cartesian", str(result["diagnostics"]))
+
     def test_auto_and_explicit_cuda(self):
         automatic = parameters(BASE, {"compute_backend": "auto"})
         single = self.query(automatic, 1, 0, resolved=None)
