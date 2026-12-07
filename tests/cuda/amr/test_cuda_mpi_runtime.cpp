@@ -255,9 +255,7 @@ struct Run {
         if(distributed&&!root_mode)install_device();
     }
     void install_device() {
-        const auto topology=runtime.prepare_backend_bindings();
-        std::vector<cuda::CudaBlockBinding> bindings;
-        for(const auto& b:topology)bindings.push_back({b.block,b.handle,b.storage,b.physical_boundary,b.hydro_boundary});
+        const auto bindings = runtime.prepare_backend_bindings();
         runtime.install_backend(cuda::make_cuda_backend(bindings,0,launch(config),species,eos));
         runtime.upload_initial_state();
         if(!mixed)runtime.prepare_device_flux_plans();

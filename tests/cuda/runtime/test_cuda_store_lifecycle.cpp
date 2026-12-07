@@ -371,7 +371,7 @@ void run_prepared_store_lifecycle(int device_count)
         const amr::AmrPlanScope scope{static_cast<std::uint64_t>(901+mode),{1},{2}};
         const amr::BlockHandle next{{9002},{2}};
         const auto storage=issuer.issue();
-        const std::array bindings{arch::cuda::CudaBlockBinding{&candidate_block,next,storage,&boundary}};
+        const std::array bindings{arch::backend::BackendTopologyBinding{&candidate_block,next,storage,&boundary}};
         {
             auto transaction=backend->begin_store_transaction(scope,bindings);
             upload_complete_current(*backend,transaction,staged_access(scope,next,storage),
