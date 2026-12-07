@@ -1,79 +1,33 @@
-/**
- * @file DiffDispatch.h
- * @brief Bind the diffusion time integrator from its resolved policy ID.
- *
- * Workflow:
- * 1. Check that the resolved ID agrees with the configured activation state.
- * 2. If diffusion is disabled, use a NoDiffusionIntegrator (dummy).
- * 3. Otherwise, instantiate the requested integrator (RKL1, RKL2, etc.).
- * 4. Pass the selected integrator type to the next step via a callback.
+/** @file DiffDispatch.h
+ * @brief Map the resolved diffusion policy to the shared RKL stage engine.
  */
-
 #pragma once
 
-#include <iostream>
+#include <optional>
 #include <stdexcept>
-#include <string>
-#include <type_traits>
 
-#include "numerics/diffusion/RKL1TimeIntegrator.h"
-#include "numerics/diffusion/RKL2TimeIntegrator.h"
+#include "driver/dispatch/capability/ResolvedExecutionPlan.h"
+#include "driver/schedule/StageScheduler.h"
 
-#include "data/GlobalDefs.h"
-#include "driver/dispatch/PolicyDescriptor.h"
+namespace Numerics::Diffusion {
 
-namespace Numerics
+inline std::optional<arch::scheduler::RklMethod> resolve_rkl_method(
+    bool enabled, arch::dispatch::DiffusionIntegratorId selected)
 {
-    namespace Diffusion
-    {
-        // Dummy struct for no diffusion
-        struct NoDiffusionIntegrator
-        {
-            static void integrate(amr::Block&, const auto&, const Grid&, const SimConfig&, double, double, const auto&, amr::AMRControl* = nullptr)
-            {
-                // Do nothing
-            }
-        };
+    using namespace arch::dispatch;
+    using arch::scheduler::RklMethod;
+    if (!enabled) {
+        if (selected != DiffusionIntegratorId::None)
+            throw std::logic_error("disabled diffusion received an active plan");
+        return std::nullopt;
+    }
+    switch (selected) {
+    case DiffusionIntegratorId::Rkl1: return RklMethod::RKL1;
+    case DiffusionIntegratorId::Rkl2: return RklMethod::RKL2;
+    case DiffusionIntegratorId::None:
+        throw std::logic_error("enabled diffusion received an inactive plan");
+    }
+    throw std::logic_error("enabled diffusion received an invalid resolved route");
+}
 
-        /**
-         * @brief Generic zero-overhead dispatcher for the diffusion time integrator.
-         * @tparam NextDispatchFunc The lambda/function to execute with the selected integrator.
-         */
-        template <typename NextDispatchFunc>
-        inline void dispatch_diffusion(
-            const SimConfig& config,
-            arch::dispatch::DiffusionIntegratorId selected_id,
-            NextDispatchFunc&& next_step)
-        {
-            using namespace arch::dispatch;
-            if (!config.physics.diffusion.use_diffusion) {
-                if (selected_id != DiffusionIntegratorId::None)
-                    throw std::logic_error(
-                        "disabled diffusion received an active plan");
-                NoDiffusionIntegrator integrator;
-                next_step(integrator);
-                return;
-            }
-            if (selected_id == DiffusionIntegratorId::None)
-                throw std::logic_error(
-                    "enabled diffusion received an inactive plan");
-            if (!visit_policy<DiffusionIntegratorPolicies>(
-                    selected_id, [&]<class Registration> {
-                        using Binding = typename PolicyRegistration<
-                            Registration>::CpuBinding;
-                        if constexpr (std::is_same_v<Binding, CpuRkl1Binding>) {
-                            RKL1TimeIntegrator integrator;
-                            next_step(integrator);
-                        } else if constexpr (std::is_same_v<Binding,
-                                                           CpuRkl2Binding>) {
-                            RKL2TimeIntegrator integrator;
-                            next_step(integrator);
-                        }
-                    })) {
-                throw std::logic_error(
-                    "resolved diffusion integrator has no CPU binding");
-            }
-        }
-
-    } // namespace Diffusion
-} // namespace Numerics
+} // namespace Numerics::Diffusion

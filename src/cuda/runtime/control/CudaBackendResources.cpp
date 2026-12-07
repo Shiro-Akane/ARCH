@@ -877,7 +877,7 @@ std::unique_ptr<CudaAmrFluxPlanRuntime> make_cuda_amr_flux_plan_runtime(
 }
 
 std::vector<DeviceStoreEntry> CudaBackend::Impl::make_initial_entries(
-    std::span<const CudaBlockBinding> bindings)
+    std::span<const backend::BackendTopologyBinding> bindings)
 {
     std::vector<DeviceStoreEntry> result;
     result.reserve(bindings.size());
@@ -894,7 +894,7 @@ std::vector<DeviceStoreEntry> CudaBackend::Impl::make_initial_entries(
 }
 
 CudaBackend::Impl::Impl(
-    std::span<const CudaBlockBinding> bindings, int device,
+    std::span<const backend::BackendTopologyBinding> bindings, int device,
     const CudaLaunchConfig& launch_config,
     const SpeciesManager& species)
     : device_ordinal(device), launch(launch_config),

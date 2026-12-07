@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import {access,mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {access,mkdir,mkdtemp,readdir,rm,writeFile} from 'node:fs/promises';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -102,4 +104,20 @@ test('rejects a mismatched install before creating the owned staging tree',async
 
  await assert.rejects(packageDesktop({base}),/installed Electron is 44\.9\.0/);
  await assert.rejects(access(path.join(base,'.local')),{code:'ENOENT'});
+});
+
+
+test('SSH Host package boots outside the checkout with no npm installation',async t=>{
+ const directory=await mkdtemp(path.join(os.tmpdir(),'arch-ssh-package-'));
+ t.after(()=>rm(directory,{recursive:true,force:true}));
+ const packager=fileURLToPath(new URL('../desktop/package-ssh-host.mjs',import.meta.url));
+ const build=spawnSync(process.execPath,[packager,directory],{cwd:directory,encoding:'utf8',timeout:30000});
+ assert.equal(build.status,0,build.stderr);
+ const entry='arch-studio-ssh-host.mjs';
+ assert.deepEqual(await readdir(directory),[entry]);
+ const host=spawnSync(process.execPath,[path.join(directory,entry)],{
+  cwd:directory,env:{...process.env,NODE_PATH:'',NODE_OPTIONS:'',PATH:''},
+  input:'{"protocol":"incompatible"}\n',encoding:'utf8',timeout:8000});
+ assert.equal(host.status,1);
+ assert.match(host.stderr,process.platform==='linux'?/Incompatible Studio SSH protocol/:/SSH Host requires Linux/);
 });

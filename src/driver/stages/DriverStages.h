@@ -22,7 +22,7 @@
 
 #include "amr/AMRControl.h"
 #include "numerics/burnsolver/BurnerHandle.h"
-#include "numerics/diffusion/DiffDispatch.h"
+#include "numerics/diffusion/DiffusionAMRStages.h"
 #include "numerics/diffusion/DiffFunction.h"
 #include "numerics/integrator/IHydroSolver.h"
 #include "physics/gravity/IGravityPolicy.h"
@@ -55,14 +55,13 @@ struct TimestepCandidates {
 template<class EosPolicy>
 TimestepCandidates calculate_timestep_candidates(DriverRuntime& runtime,
     DriverStageWorkspace& workspace, const EosPolicy& eos,
-    const dispatch::ResolvedExecutionPlan* resolved_plan)
+    std::optional<scheduler::RklMethod> method)
 {
     auto& amr_ctrl = runtime.control();
     const auto& config = runtime.configuration();
     const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
     const auto& stage_handles = runtime.handles();
     auto* compute_backend = runtime.backend();
-    const bool has_diff = config.physics.diffusion.use_diffusion;
     const double cfl = config.numerics.cfl;
     if (stage_handles.size() != active_blocks.size())
         throw std::logic_error(
@@ -146,7 +145,7 @@ TimestepCandidates calculate_timestep_candidates(DriverRuntime& runtime,
     // the configured RKL stage cap is genuinely exhausted.
     double dt_diff_fe = 1e99;
     double dt_diff_sts_limit = 1e99;
-    if (has_diff) {
+    if (method) {
         // Face transport depends on the neighbouring rho/T/composition.
         // Reuse backend-local exchange; CUDA does not materialize Host fields.
         runtime.ensure_fluid_ghosts();
@@ -174,16 +173,7 @@ TimestepCandidates calculate_timestep_candidates(DriverRuntime& runtime,
         }
         dt_diff_fe = DriverReduction::reduce_block_minimum(
             1e99, workspace.diffusion_dt_candidates);
-        const bool rkl1 = resolved_plan->diffusion_integrator
-            == arch::dispatch::DiffusionIntegratorId::Rkl1;
-        const bool rkl2 = resolved_plan->diffusion_integrator
-            == arch::dispatch::DiffusionIntegratorId::Rkl2;
-        if (!rkl1 && !rkl2) {
-            throw std::logic_error(
-                "enabled diffusion received an invalid resolved route");
-        }
-        const DiffFunction::RKLOrder rkl_order = rkl1
-            ? DiffFunction::RKLOrder::First : DiffFunction::RKLOrder::Second;
+        const auto rkl_order = Numerics::Diffusion::order_for(*method);
         const int usable_stages = DiffFunction::usable_max_stages(
             rkl_order, config.physics.diffusion.max_stages);
         dt_diff_sts_limit = DiffFunction::stable_step(
@@ -231,7 +221,7 @@ inline state::RepairBudget collect_stage_repairs(
 template<class EosPolicy>
 void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
     StageExecutionContext& stage_context, const EosPolicy& eos,
-    const dispatch::ResolvedExecutionPlan* resolved_plan, std::uint64_t macro_step,
+    std::optional<scheduler::RklMethod> method, std::uint64_t macro_step,
     double diffusion_dt, double dt_diff_fe)
 {
     auto& amr_ctrl = runtime.control();
@@ -240,16 +230,9 @@ void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
     const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
     const auto& stage_handles = runtime.handles();
     auto* compute_backend = runtime.backend();
-    const bool has_diff = config.physics.diffusion.use_diffusion;
-    if (!has_diff || diffusion_dt <= 0.0) return;
+    if (!method || diffusion_dt <= 0.0) return;
 
-    const bool rkl1 = resolved_plan->diffusion_integrator
-        == arch::dispatch::DiffusionIntegratorId::Rkl1;
-    const bool rkl2 = resolved_plan->diffusion_integrator
-        == arch::dispatch::DiffusionIntegratorId::Rkl2;
-    if (!rkl1 && !rkl2)
-        throw std::logic_error("enabled diffusion received an invalid resolved route");
-    const auto order = rkl1 ? DiffFunction::RKLOrder::First : DiffFunction::RKLOrder::Second;
+    const auto order = Numerics::Diffusion::order_for(*method);
     const int stages = DiffFunction::compute_stages(order, diffusion_dt, dt_diff_fe,
         config.physics.diffusion.diff_cfl, config.physics.diffusion.max_stages);
     const auto repair_weights = DiffFunction::repair_weights(order, stages);
@@ -280,7 +263,7 @@ void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
         auto& accepted=runtime.repair_budget();
         accepted.combine(pending);
         if(runtime.diffusion_activity_enabled())runtime.observe_completed_diffusion_activity(
-            scheduler::make_rkl_plan(rkl1?scheduler::RklMethod::RKL1:scheduler::RklMethod::RKL2,stages));
+            scheduler::make_rkl_plan(*method, stages));
     };
 
     if (compute_backend) {
@@ -310,10 +293,11 @@ void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
             if (coefficients.gamma < 0.0)
                 ++negative_gamma_stages;
         }
+        const bool second_order = order == DiffFunction::RKLOrder::Second;
         workspace.cuda_diffusion_schedule.push_back({
             macro_step,
             ++workspace.cuda_diffusion_cache_generation,
-            rkl1 ? 1 : 2, stages, negative_gamma_stages, rkl2,
+            second_order ? 2 : 1, stages, negative_gamma_stages, second_order,
             diffusion_dt, dt_diff_fe});
         const auto before = compute_backend->counters();
         const auto executor = [&] (
@@ -344,15 +328,9 @@ void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
                     runtime.backend_access(index, StateSlot::Current), value);
             }
         };
-        if (rkl1) {
-            (void)arch::scheduler::execute_single_rkl1_lane(
-                stage_context, stage_handles, stages, executor,
-                reflux, boundary, rotation);
-        } else {
-            (void)arch::scheduler::execute_single_rkl2_lane(
-                stage_context, stage_handles, stages, executor,
-                reflux, boundary, rotation);
-        }
+        (void)scheduler::execute_rkl_lane(
+            stage_context, stage_handles, *method, stages, executor,
+            reflux, boundary, rotation);
         runtime.trace_backend_operation(
             arch::backend::BackendOperation::DiffusionStage,
             StateSlot::Current, before);
@@ -363,27 +341,17 @@ void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
     if (active_blocks.size() > 1) {
         if (!workspace.reported_composite_diffusion) {
             std::cout << "[Diffusion] multi-block AMR uses composite "
-                      << (rkl1 ? "RKL1" : "RKL2")
+                      << (order == DiffFunction::RKLOrder::First ? "RKL1" : "RKL2")
                       << " STS with stage ghost synchronization and reflux."
                       << std::endl;
             workspace.reported_composite_diffusion = true;
         }
-        if (rkl1) {
-            Numerics::Diffusion::advance_amr_rkl1(
-                amr_ctrl, diffusion_dt, dt_diff_fe, bc_handler, eos, config);
-        } else {
-            Numerics::Diffusion::advance_amr_rkl2(
-                amr_ctrl, diffusion_dt, dt_diff_fe, bc_handler, eos, config);
-        }
+        Numerics::Diffusion::advance_amr_rkl(
+            amr_ctrl, diffusion_dt, dt_diff_fe, bc_handler, eos, config, *method);
     } else {
-        const auto execute_single = [&](auto& integrator) {
-            amr::Block& block = amr_ctrl.pool->GetBlock(active_blocks.front());
-            integrator.integrate(block,eos,block.grid,config,
-                diffusion_dt,dt_diff_fe,bc_handler);
-        };
-        Numerics::Diffusion::dispatch_diffusion(
-            config, resolved_plan->diffusion_integrator,
-            execute_single);
+        auto& block = amr_ctrl.pool->GetBlock(active_blocks.front());
+        Numerics::Diffusion::advance_single_rkl(
+            block, eos, block.grid, config, diffusion_dt, dt_diff_fe, bc_handler, *method);
     }
     record_completed_diffusion();
 }
@@ -643,11 +611,7 @@ void start_compute_backend(DriverRuntime& runtime, const EosPolicy& eos,
 {
     if (resolution.resolved_backend == dispatch::ComputeBackend::Cuda) {
 #if ARCH_CUDA_BUILD_ENABLED
-        const auto topology = runtime.prepare_backend_bindings();
-        std::vector<cuda::CudaBlockBinding> bindings;
-        bindings.reserve(topology.size());
-        for (const auto& block : topology)
-            bindings.push_back({block.block, block.handle, block.storage, block.physical_boundary, block.hydro_boundary});
+        const auto bindings = runtime.prepare_backend_bindings();
         runtime.install_backend(cuda::make_cuda_backend(bindings, resolution.device.ordinal,
             cuda::make_cuda_launch_config(plan, runtime.configuration()), runtime.species(), eos));
         order.record(dispatch::StartupEvent::Constructed);

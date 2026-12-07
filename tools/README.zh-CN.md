@@ -2,9 +2,7 @@
 
 [English](README.md) · [验证拉取后的源码](../tests/README.zh-CN.md)
 
-这些工具随源码提供。顶层 Python 入口共同使用执行、比较和身份检查函数，因此保留
-在同一目录；网络生成按职责归入 [network/](network/README.md)。科学参考方法与输入
-属于 [Validation](../validation/README.zh-CN.md)，这里不维护另一套数学或运行设施。
+这些工具可用来检查源码、比较 CPU 和 CUDA 的结果，或检查重启后的计算。下面前三条命令无需 GPU，也无需先编译求解器。反应网络生成工具见[网络工具目录](network/README.md)，物理参考算例和输入见[验证指南](../validation/README.zh-CN.md)。
 
 ## 从无需 GPU 的检查开始
 

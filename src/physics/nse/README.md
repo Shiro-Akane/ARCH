@@ -30,7 +30,7 @@ attribution and [third-party notices](../../../THIRD_PARTY_NOTICES.md).
 
 See the [NSE discussion](../../../docs/physics/TimmesNetworks.md),
 [Reference](../../../docs/Reference.md) and
-[burn validation](../../../validation/burn/README.md).
+[burn validation](../../../validation/README.md#burning-and-networks).
 
 Uncommitted tabular EOS trial queries use call-local failure state so the thermal
 corrector can reject a trial and retry. Initial, required and final-commit

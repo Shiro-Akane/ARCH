@@ -22,17 +22,41 @@ test('configuration endpoints retain exact origin, protocol and request field bo
  }finally{await new Promise<void>(resolve=>server.close(()=>resolve()));await f.cleanup();}
 });
 
-import {readFile,writeFile} from 'node:fs/promises';
+import {copyFile,readFile,writeFile} from 'node:fs/promises';
 import {inputs,makeManifest,saveManifest} from '../host/buildManifest.ts';
 import {createHash} from 'node:crypto';
 test('fixed inspection process returns exact stdin identity, retains structured errors and rejects changed build',async()=>{
  const f=await previewFixture();try{
-  const payload=JSON.parse(await readFile(new URL('../../src/api/examples/configuration-v3/sod-valid.json',import.meta.url),'utf8'));
-  const schema=JSON.parse(await readFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),'utf8'));
+  const bin=f.root+'/build/bin';
+  await copyFile(new URL('../../tests/api/fixtures/configuration/sod-valid.json',import.meta.url),bin+'/sod-valid.json');
+  await copyFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),bin+'/schema.json');
   const script=`#!${process.execPath}
-if(process.argv[2]==='--preview-capabilities'){console.log(JSON.stringify({schemaVersion:'1.0',kind:'preview-capabilities',cases:['Sod'],dimensions:[1]}));process.exit(0);}
-if(process.argv[2]==='--config-schema'){process.stdout.write(JSON.stringify(${JSON.stringify(schema)}),()=>process.exit(0));}const crypto=require('node:crypto');let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',b=>input+=b);process.stdin.on('end',()=>{if(process.argv[2]!=='--inspect-config'||process.argv[4]!=='--config-stdin'||process.argv[5]!=='--request-id')process.exit(2);const result=${JSON.stringify(payload)};result.identity={caseId:process.argv[3],requestId:process.argv[6],configRevision:crypto.createHash('sha256').update(input).digest('hex')};if(input.includes('invalid')){result.status='error';result.completeness.state='invalid';result.diagnostics=[{severity:'error',code:'INVALID_INTEGER',parameterKey:'nblockx1',message:'invalid',module:'Grid',conditionId:'always',expected:{type:'int',units:null},locations:[],relatedKeys:[]}];process.exitCode=3;}setTimeout(()=>console.log(JSON.stringify(result)),input.includes('slow')?100:0);});`;
-  await writeFile(f.root+'/build/bin/ARCH',script,{mode:0o755});await writeFile(f.root+'/disk.par','original');
+const {createHash}=require('node:crypto');
+const [command,caseId,stdinFlag,requestFlag,requestId]=process.argv.slice(2);
+if(command==='--preview-capabilities'){
+ console.log(JSON.stringify({schemaVersion:'1.0',kind:'preview-capabilities',cases:['Sod'],dimensions:[1]}));
+}else if(command==='--config-schema'){
+ console.log(JSON.stringify(require('./schema.json')));
+}else if(command==='--inspect-config' && stdinFlag==='--config-stdin' && requestFlag==='--request-id'){
+ let input='';
+ process.stdin.setEncoding('utf8');
+ process.stdin.on('data',chunk=>input+=chunk);
+ process.stdin.on('end',()=>{
+  const result=require('./sod-valid.json');
+  result.identity={caseId,requestId,configRevision:createHash('sha256').update(input).digest('hex')};
+  if(input.includes('invalid')){
+   result.status='error';
+   result.completeness.state='invalid';
+   result.diagnostics=[{severity:'error',code:'INVALID_INTEGER',parameterKey:'nblockx1',message:'invalid',module:'Grid',conditionId:'always',expected:{type:'int',units:null},locations:[],relatedKeys:[]}];
+   process.exitCode=3;
+  }
+  setTimeout(()=>console.log(JSON.stringify(result)),input.includes('slow')?100:0);
+ });
+}else{
+ process.exitCode=2;
+}
+`;
+  await writeFile(bin+'/ARCH',script,{mode:0o755});await writeFile(f.root+'/disk.par','original');
   await saveManifest(f.p,await makeManifest(f.p,'p','configuration-build',new Date().toISOString(),await inputs(f.p),undefined,{}));await f.build.initialize();
   const adapter=new ConfigurationAdapter(f.preview);
   const request=(configText:string)=>({projectId:'p',caseId:'Sod' as const,configText,configRevision:createHash('sha256').update(configText).digest('hex')});
@@ -46,10 +70,17 @@ if(process.argv[2]==='--config-schema'){process.stdout.write(JSON.stringify(${JS
 test('static registry survives overlapping schema requests without enabling Preview',async()=>{
  const f=await previewFixture();
  try{
-  const registry=JSON.parse(await readFile(new URL('../../src/api/examples/local-workflow/registered-cases.json',import.meta.url),'utf8'));
-  const schema=JSON.parse(await readFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),'utf8'));
-  const script='#!'+process.execPath+'\nconst fs=require("node:fs");fs.appendFileSync("static-commands.log",process.argv[2]+"\\n");const result=process.argv[2]==="--list-cases"?'+JSON.stringify(registry)+':'+JSON.stringify(schema)+';setTimeout(()=>console.log(JSON.stringify(result)),100);\n';
-  await writeFile(f.root+'/build/bin/ARCH',script,{mode:0o755});
+  const bin=f.root+'/build/bin';
+  await copyFile(new URL('../../tests/api/fixtures/workflow/registered-cases.json',import.meta.url),bin+'/registry.json');
+  await copyFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),bin+'/schema.json');
+  const script=`#!${process.execPath}
+const fs=require('node:fs');
+const command=process.argv[2];
+fs.appendFileSync('static-commands.log',command+'\\n');
+const result=command==='--list-cases'?require('./registry.json'):require('./schema.json');
+setTimeout(()=>console.log(JSON.stringify(result)),100);
+`;
+  await writeFile(bin+'/ARCH',script,{mode:0o755});
   const adapter=new ConfigurationAdapter({root:f.root,projectId:'p',binaryRelativePath:'build/bin/ARCH'});
   const [catalog,cases,alsoCases]=await Promise.all([adapter.schema(),adapter.discovery(),adapter.discovery()]);
   assert.equal(cases.binarySha256,catalog.binarySha256);

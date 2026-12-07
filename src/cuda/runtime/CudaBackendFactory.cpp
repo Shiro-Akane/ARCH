@@ -98,7 +98,7 @@ void CudaBackend::Impl::finish_eos_upload(const char* operation)
 
 template <class Eos>
 std::unique_ptr<CudaBackend> make_cuda_backend_impl(
-    std::span<const CudaBlockBinding> blocks, int device_ordinal,
+    std::span<const backend::BackendTopologyBinding> blocks, int device_ordinal,
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const Eos& eos)
 {
@@ -118,10 +118,10 @@ std::unique_ptr<CudaBackend> make_single_cuda_backend_impl(
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const boundary::BoundaryPlan& boundary, const Eos& eos)
 {
-    const std::array<CudaBlockBinding, 1> blocks{{
+    const std::array<backend::BackendTopologyBinding, 1> blocks{{
         {&block, handle, storage, &boundary}}};
     return make_cuda_backend_impl(
-        std::span<const CudaBlockBinding>(blocks), device_ordinal, launch,
+        blocks, device_ordinal, launch,
         species, eos);
 }
 
@@ -168,7 +168,7 @@ std::unique_ptr<CudaBackend> make_cuda_backend(
 }
 
 std::unique_ptr<CudaBackend> make_cuda_backend(
-    std::span<const CudaBlockBinding> blocks, int device_ordinal,
+    std::span<const backend::BackendTopologyBinding> blocks, int device_ordinal,
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const IdealGas& eos)
 {
@@ -177,7 +177,7 @@ std::unique_ptr<CudaBackend> make_cuda_backend(
 }
 
 std::unique_ptr<CudaBackend> make_cuda_backend(
-    std::span<const CudaBlockBinding> blocks, int device_ordinal,
+    std::span<const backend::BackendTopologyBinding> blocks, int device_ordinal,
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const HelmEos& eos)
 {
@@ -186,7 +186,7 @@ std::unique_ptr<CudaBackend> make_cuda_backend(
 }
 
 std::unique_ptr<CudaBackend> make_cuda_backend(
-    std::span<const CudaBlockBinding> blocks, int device_ordinal,
+    std::span<const backend::BackendTopologyBinding> blocks, int device_ordinal,
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const Tabular3DEOSHostView& eos)
 {
@@ -195,7 +195,7 @@ std::unique_ptr<CudaBackend> make_cuda_backend(
 }
 
 std::unique_ptr<CudaBackend> make_cuda_backend(
-    std::span<const CudaBlockBinding> blocks, int device_ordinal,
+    std::span<const backend::BackendTopologyBinding> blocks, int device_ordinal,
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const Tabular4DEOSHostView& eos)
 {

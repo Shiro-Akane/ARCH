@@ -32,4 +32,16 @@ export interface RunState {
  windowsWorker?:WindowsRunProcessIdentity;windowsHelper?:WindowsRunProcessIdentity;
  startedAt:string;finishedAt?:string;exitCode?:number|null;signal?:string|null;error?:string;
 }
-export interface RunAcceptance {projectId:string;runId:string;terminalPid:number;state:RunState}
+/** Site allocation subject frozen with a headless run job. */
+export interface RunAllocationSubject {site:string;user:string;node:string;allocation:string|null;allocationVariable?:string}
+/**
+ * Terminal handoff keeps the existing terminalPid contract. Headless handoff
+ * identifies the detached worker instead and marks the acceptance explicitly.
+ */
+export interface RunAcceptance {projectId:string;runId:string;terminalPid?:number;workerPid?:number;headless?:true;state:RunState}
+
+export interface SchedulerObservation {
+ phase:'submitted'|'pending'|'running'|'succeeded'|'failed'|'cancelled'|'unknown';
+ jobId:string|null;
+ detail:string;
+}

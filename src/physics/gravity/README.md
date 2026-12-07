@@ -68,4 +68,4 @@ See [user boundaries](../../../docs/guides/UserBoundaries.md).
 
 See [GravityBox](../../../simulation/GravityBox/README.md), the
 [Reference](../../../docs/Reference.md) and
-[gravity validation](../../../validation/gravity/README.md).
+[gravity validation](../../../validation/README.md#gravity).

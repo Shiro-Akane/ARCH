@@ -150,7 +150,7 @@ int main(int argc,char** argv) {
     ideal_config.physics.eos_table_path=(dir/"does-not-exist").string();
     bool one_argument_callback=false;
     EOSDispatcher::dispatch_eos(
-        arch::dispatch::EosId::Ideal, ideal_config, species,
+        ideal_config, species,
         [&](auto&& eos) { one_argument_callback=host_policy_type(eos)==0; });
     if(!one_argument_callback)
         throw std::runtime_error("one-argument EOS callback was not invoked");
@@ -204,18 +204,21 @@ int main(int argc,char** argv) {
         { HighFive::File file(pcache.string(),HighFive::File::ReadWrite); scalar(file,"session_generation",1); }
         sample(next,x);
         if(cache.loads!=loaded+1) throw std::runtime_error("session table content change did not reload");
-        dispatch_config.physics.eos_table_path=p4.string();
+        write4(pcache);
         { EOSDispatcher::InspectionScope request;
-          EOSDispatcher::dispatch_eos(arch::dispatch::EosId::Tabular4D,dispatch_config,next,
+          EOSDispatcher::dispatch_eos(dispatch_config,next,
             [&](auto&& eos) {
-                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(eos)>,Tabular4DEOSHostView>)
+                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(eos)>,Tabular4DEOSHostView>) {
                     if(analyze(eos,x)>1e-3) throw std::runtime_error("session 4D table changed numerical values");
+                } else {
+                    throw std::runtime_error("replacement at the same path did not resolve to 4D");
+                }
             });
           request.validate(); }
         if(cache.loads!=loaded+2) throw std::runtime_error("session 3D to 4D transition did not replace table");
         cache.clear();
         if(cache.resident()) throw std::runtime_error("session resource reset failed");
-        dispatch_config.physics.eos_table_path=pcache.string();
+        write3(pcache,"species:test");
         first_digest=tabular_source_fingerprint(pcache.string());
     }
     if(EOSDispatcher::inspection_cache) throw std::runtime_error("session cache leaked into normal dispatch");

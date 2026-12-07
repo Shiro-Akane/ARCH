@@ -4,12 +4,15 @@
  */
 #include "driver/dispatch/ExecutionPreflight.h"
 
+#include "interface/ProblemGenerator.h"
+#include "physics/boundary/UserBoundary.h"
 #include "physics/eos/eosdispatch.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -18,6 +21,16 @@
 #endif
 
 namespace arch::dispatch {
+boundary::ResolvedUserBoundaries ResolveEvolutionBoundaries(
+    const ProblemGenerator& problem, const SimConfig& config)
+{
+    auto callbacks = boundary::ResolveCaseBoundaries(
+        problem.RegisteredName(), problem.SourceFile(), config);
+    if (callbacks.physical || callbacks.gravity)
+        callbacks.identity += ";case-sha=" + problem.SourceSha256();
+    return callbacks;
+}
+
 namespace {
 // This is the single MPI policy boundary for both queries and Run.
 // It owns no communicator, mesh or allocator; storage stays with AmrTree/MemoryPool.
@@ -76,20 +89,17 @@ ExecutionPreflight ResolveExecutionPreflight(
     if (!requested_backend.ok)
         throw std::runtime_error(std::string(requested_backend.error));
 
+    std::optional<TabularSourceInfo> tabular_source;
     const auto parsed_plan = resolve_execution_plan(
         effective, [&] {
-            return inspect_eos_table_rank(
-                EOSDispatcher::table_path(effective, "Tabular"));
+            tabular_source = inspect_tabular_source(EOSDispatcher::table_path(effective, "Tabular"));
+            return tabular_source->rank;
         }, specs.count());
     if (!parsed_plan.ok)
         throw std::runtime_error(std::string(parsed_plan.error));
-    if (parsed_plan.value.eos == EosId::Tabular3D
-        || parsed_plan.value.eos == EosId::Tabular4D) {
-        const auto source = inspect_tabular_source(
-            EOSDispatcher::table_path(effective, "Tabular"));
+    if (tabular_source)
         EOSDispatcher::validate_coupling(
-            effective, source, parsed_plan.value.flux == FluxId::Sw);
-    }
+            effective, *tabular_source, parsed_plan.value.flux == FluxId::Sw);
     if (parsed_plan.value.eos == EosId::Helmholtz && parsed_plan.value.flux == FluxId::Sw)
         throw std::invalid_argument("Steger-Warming requires a composition-only gamma; select HLL, HLLC, Roe or VL for Helmholtz EOS.");
     resolve_nse_request(effective.physics.burn, parsed_plan.value.network);

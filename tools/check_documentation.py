@@ -9,26 +9,12 @@ import sys
 from urllib.parse import unquote, urlsplit
 
 
-DEVELOPER_PAGES = frozenset({
-    "README.md", "ImplementationOwnership.md", "CommentAndDocumentationStyle.md",
-    "ConfigurationContractPlan.zh-CN.md", "CudaReleaseStandard.md",
-    "P2PoissonMultigrid.zh-CN.md",
-    "RTAmrDataCorrectnessRepair.zh-CN.md",
-})
-
-
 def maintained(path):
-    """Select reader, contributor and result pages, excluding retired archives."""
-    if path in ("validation/archive/README.md", "validation/archive/README.zh-CN.md"):
-        return True
+    """Check current project documentation, including new developer guides."""
     parts = Path(path).parts
-    if any(part in ("archive", "histroy") for part in parts):
-        return False
-    if path.startswith("validation/legacy/"):
-        return False
-    if path.startswith("docs/development/"):
-        return Path(path).parent == Path("docs/development") and Path(path).name in DEVELOPER_PAGES
-    return path not in ("ARCH_MODERNIZATION_PLAN.md", "ARCH_RELEASE_PLAN.md", "AGENTS.md") and not path.startswith(".agents/")
+    return (path != "AGENTS.md" and parts[0] != ".agents"
+            and not any(part in {"archive", "histroy"} for part in parts)
+            and not path.startswith("validation/legacy/"))
 
 
 def prose(text):

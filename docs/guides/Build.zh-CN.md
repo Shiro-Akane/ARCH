@@ -2,46 +2,12 @@
 
 [English](Build.md) · [快速开始](../../README.zh-CN.md#构建) · [Studio](Studio.zh-CN.md)
 
-ARCH 在 Linux、WSL2 和原生 Windows 11 x64 上使用同一个 CMake 项目。**科学计算推荐使用 Linux。** Windows 在[功能清单](../Features.zh-CN.md)所列范围内提供相同的 CPU、CUDA 和 Studio 功能，但较新的平台支持可能仍有不稳定性和缺陷。
-
-<a id="from-source-to-cuda-and-studio"></a>
-## 从源码构建 CUDA 与 Studio
-
-安装[对应平台的工具](#tools-and-dependencies)后，从仓库根目录执行四条命令。
-
-Linux／WSL2：
-
-```bash
-cmake -DARCH_PROFILE=linux-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
-cmake --preset linux-desktop-with-cuda
-cmake --build --preset linux-desktop-with-cuda
-build/linux-desktop-with-cuda/bin/arch-studio
-```
-
-Windows，在可用原生 Node 24+ 和 GNU objdump 的 **MSVC 14.44 x64 Developer Command Prompt** 中执行：
-
-```bat
-cmake -DARCH_PROFILE=windows-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
-cmake --preset windows-desktop-with-cuda
-cmake --build --preset windows-desktop-with-cuda
-build\windows-desktop-with-cuda\bin\arch-studio.cmd
-```
-
-Studio 打开空白的项目选择页。选择项目、构建目录与执行物，再选择已注册模型和 `.par`；界面用法见[图解指南](Studio.zh-CN.md)。两种构建都具备 CPU 和 CUDA 执行能力，通过参数文件的 `compute_backend = cpu`、`cuda` 或 `auto` 在运行时选择后端。
-
-| 步骤 | 作用 | 何时重复 |
-| --- | --- | --- |
-| Prepare：准备 | 选择原生工具，验证现有 HDF5 C++/HL 或构建同 ABI 的 HDF5，记录本机配置 | 首次设置，或更换工具／依赖位置时 |
-| Configure：配置 | 读取 profile，通过已有依赖入口提供 HighFive/KLU，生成编译规则 | 修改 CMake 选项后 |
-| Build：编译 | 编译 Core；desktop profile 同时编译 Studio 和所需原生辅助程序 | 修改源码后 |
-| Launch：启动 | 打开 Studio；也可直接运行 `bin/ARCH` 或 `bin/ARCH.exe` | 每次使用时 |
-
-首次准备和配置会按需下载依赖，之后的构建会复用它们。各操作系统和编译器 ABI 使用独立的构建目录；源码目录内的 Studio 依赖也分别属于所在的操作系统。
+先选要安装的功能：命令行程序、GPU 支持或 Studio 桌面。下表列出每种组合对应的构建名称。首次使用 CPU 时，可以按[首页步骤](../../README.zh-CN.md#构建)从安装工具一直做到运行 Sod。科学计算推荐 Linux；原生 Windows 的已测试配置见[平台说明](../releases/PlatformSupport.zh-CN.md)。
 
 <a id="cpu-build"></a>
 <a id="cuda-build"></a>
-<a id="native-windows-cpu-and-cuda"></a>
 <a id="choose-a-profile"></a>
+<a id="native-windows-cpu-and-cuda"></a>
 ## 选择构建 profile
 
 准备、配置和编译三步使用同一个 profile 名。构建目录统一为 `build/<profile>/`，执行物位于其 `bin/` 下。
@@ -99,7 +65,7 @@ pacman -Syu
 pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
 ```
 
-若更新要求关闭终端，重新打开 UCRT64 后继续。安装原生 Git，再用 **PowerShell** 执行 ARCH 命令。准备、配置和编译前，将 UCRT64 工具加入该终端的 PATH：
+若更新时终端关闭，重新打开 UCRT64 并再次运行更新，再安装软件包。安装 Git for Windows 后，可以像[首页示例](../../README.zh-CN.md#构建)那样使用命令提示符。如果习惯用 **PowerShell**，先在该窗口设置工具路径，再执行相同的 CMake 命令：
 
 ```powershell
 $env:Path = 'C:/msys64/ucrt64/bin;' + $env:Path
@@ -123,6 +89,81 @@ call "C:\Tools\VS2022\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 -vcva
 MSVC 14.38 无法通过已有的 NaN 契约检查。NVIDIA 的 [CUDA 12.9 编译器表](https://docs.nvidia.com/cuda/archive/12.9.1/cuda-installation-guide-microsoft-windows/index.html)列出 193x 系列；上述 14.44 是 ARCH 独立测试的组合。选择其他 Toolkit／toolset 时需确认兼容性，不使用 `--allow-unsupported-compiler` 绕过检查。
 
 ARCH 在 MSVC 上使用 `/openmp:llvm /openmp:experimental`。CMake 配置阶段从所选 toolset 的 `Microsoft.VC143.OpenMP.LLVM` 目录定位 `libomp140.x86_64.dll`。该 [Microsoft 运行库](https://learn.microsoft.com/en-us/cpp/build/reference/openmp-enable-openmp-2-0-support?view=msvc-170)不可再分发，保留在本机工具链安装中。
+
+<a id="studio-deployment"></a>
+## 按用途部署 Studio
+
+| 你的用法 | 本机准备 | 集群端准备 |
+| --- | --- | --- |
+| 桌面只连接远端 | 安装同系统的 x64 桌面包和系统 OpenSSH。已有包可直接复制；自行打包见[打包桌面](#package-the-desktop)。 | Linux Studio Host 和一个已登记的 Core 构建。 |
+| 在本机编辑并计算 | 选择 `linux-desktop` 或 `windows-desktop` 一起构建 CPU Core 和 Studio。要用本机 GPU，选择对应的 `*-desktop-with-cuda`。这个桌面也能连接远端。 | 只在使用 SSH 时需要。 |
+| 为集群提供计算 | 可在工作站打包 Host。 | 准备同一工程的 Ninja 构建、科学运行库和 Linux Node 24+。已有合用的 Core 可直接登记。 |
+
+**本机完整安装。** 准备好对应平台的工具后，从仓库根目录执行以下 CPU 构建命令。[工具与依赖](#tools-and-dependencies)
+
+Linux／WSL2
+
+```bash
+cmake -DARCH_PROFILE=linux-desktop -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-desktop
+cmake --build --preset linux-desktop --target arch-studio --parallel 1
+build/linux-desktop/bin/arch-studio
+```
+
+Windows PowerShell（已准备好 UCRT64、Node 和 GNU objdump）
+
+```powershell
+cmake -DARCH_PROFILE=windows-desktop -P cmake/dependencies/Prepare.cmake
+cmake --preset windows-desktop
+cmake --build --preset windows-desktop --target arch-studio --parallel 1
+& .\build\windows-desktop\bin\arch-studio.cmd
+```
+
+已有本地 Core 构建的用户也可[在原目录中启用 Studio](#build-and-launch-the-desktop)。需要本地 CUDA 时，使用[两种平台的完整 CUDA 桌面命令](#from-source-to-cuda-and-studio)。
+
+**部署远端。** 若站点已有合用的 ARCH 执行物和原 Ninja 构建目录，保留其路径并在 Host 中登记即可。首次编译时，在站点准许的构建环境中选择 `linux-core` 或 `linux-core-with-cuda`。以下命令构建 CPU 版本。
+
+```bash
+cmake -DARCH_PROFILE=linux-core -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-core
+cmake --build --preset linux-core --target ARCH --parallel 1
+```
+
+工作站在 `studio/` 中执行 `npm ci`，再执行 `npm run ssh:package-host -- --workbench`。将 `.local/ssh-workbench/` 的完整内容放入站点准许的目录，配置固定 SSH 入口和站点的工程、构建名。远端使用 Linux Node 24+，无需安装 npm 或 Electron。仅需只读查询时可改用 `npm run ssh:package-host`。[站点部署示例](../../studio/desktop/README.md#inspect-an-existing-build-over-ssh) · [连接并核对目标](Studio.zh-CN.md#在集群上运行)
+
+<a id="from-source-to-cuda-and-studio"></a>
+## 从源码构建 CUDA 与 Studio
+
+安装[对应平台的工具](#tools-and-dependencies)后，从仓库根目录执行四条命令。
+
+Linux／WSL2：
+
+```bash
+cmake -DARCH_PROFILE=linux-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
+cmake --preset linux-desktop-with-cuda
+cmake --build --preset linux-desktop-with-cuda
+build/linux-desktop-with-cuda/bin/arch-studio
+```
+
+Windows，在可用原生 Node 24+ 和 GNU objdump 的 **MSVC 14.44 x64 Developer Command Prompt** 中执行：
+
+```bat
+cmake -DARCH_PROFILE=windows-desktop-with-cuda -P cmake/dependencies/Prepare.cmake
+cmake --preset windows-desktop-with-cuda
+cmake --build --preset windows-desktop-with-cuda
+build\windows-desktop-with-cuda\bin\arch-studio.cmd
+```
+
+Studio 打开空白的项目选择页。选择项目、构建目录与执行物，再选择已注册模型和 `.par`；界面用法见[图解指南](Studio.zh-CN.md)。两种构建都具备 CPU 和 CUDA 执行能力，通过参数文件的 `compute_backend = cpu`、`cuda` 或 `auto` 在运行时选择后端。
+
+| 步骤 | 作用 | 何时重复 |
+| --- | --- | --- |
+| Prepare：准备 | 选择原生工具，验证现有 HDF5 C++/HL 或构建同 ABI 的 HDF5，记录本机配置 | 首次设置，或更换工具／依赖位置时 |
+| Configure：配置 | 读取 profile，通过已有依赖入口提供 HighFive/KLU，生成编译规则 | 修改 CMake 选项后 |
+| Build：编译 | 编译 Core；desktop profile 同时编译 Studio 和所需原生辅助程序 | 修改源码后 |
+| Launch：启动 | 打开 Studio；也可直接运行 `bin/ARCH` 或 `bin/ARCH.exe` | 每次使用时 |
+
+首次准备和配置会按需下载依赖，之后的构建会复用它们。各操作系统和编译器 ABI 使用独立的构建目录；源码目录内的 Studio 依赖也分别属于所在的操作系统。
 
 <a id="run-and-select-paths"></a>
 ## 运行与路径
@@ -199,7 +240,17 @@ Core profile 已保留 GNU 构建输入证据。给任意手工 GNU 构建目录
 <a id="package-the-desktop"></a>
 ### 打包桌面
 
-在目标操作系统中，使用已配置的桌面构建目录生成便携目录：
+如果手头已经有与客户端系统相同的 x64 桌面包，直接复制下表中的整个平台目录，按对应入口启动。自行制作时，在同系统、同架构的打包机上准备带许可证的官方 Node 24+，从仓库根目录执行以下命令。
+
+```text
+cd studio
+npm ci
+npm run desktop:package
+```
+
+在 Windows PowerShell 中也可用 `npm.cmd` 执行这两条 npm 命令。这条路径只构建 GUI。使用桌面包的客户端需要图形环境、Electron 系统库和系统 OpenSSH，本地原生 Core 的编译量为零。[桌面包与运行要求](../../studio/desktop/README.md#package-layout)
+
+已通过 CMake 构建完整 Studio 的用户，也可以从相应构建目录生成桌面包。
 
 ```text
 cmake --build build/linux-desktop-with-cuda --target arch-studio-package --parallel 1
@@ -212,7 +263,7 @@ Windows 使用对应编译器环境和 `build/windows-desktop-with-cuda`。产�
 | Linux | `arch-studio-bin-linux-x64` | `arch-studio` |
 | Windows | `arch-studio-bin-win32-x64` | `arch-studio-bin.exe` |
 
-保留完整目录，其中包含 Electron、独立 Host Node、h5wasm 和许可证。Core、编译器／运行库依赖和独立 Run 终端另行安装。Windows 选择上一节的本机工具配置；构建目录 `bin/` 中的源码启动器则依赖其源码 checkout。
+保留完整目录，其中包含 Electron、独立 Host Node、h5wasm 和许可证。若要在本机编译或运行 Core，请准备相应的工具链、运行库与 Run 终端。Windows 本地工程使用上一节的工具配置。构建目录 `bin/` 中的源码启动器依赖其源码 checkout。
 
 打包脚本读取 `package.json` 中的 Electron 精确版本，并核对 lockfile 和已安装包。`electron_config_cache` 可指向已缓存且校验和匹配的官方归档。保留 Node、Electron/Chromium 和 h5wasm/HDF5 许可证。当前生成便携目录，尚未配置签名、安装器或自动更新。
 
@@ -255,7 +306,7 @@ cuDSS **0.8** 是可选依赖，`ARCH_ENABLE_CUDSS=ON` 时进行查找。用 `CU
 | 稀疏燃烧显式要求 CUDA 执行或 `cudss` 求解器 | 在 Run 准备时拒绝 |
 | 稀疏燃烧采用 `compute_backend = auto` 和自动求解器选择 | 对应编译路径可用时，可以选择 CPU KLU |
 
-Core 和 Studio 共用 Run 检查，显示实际后端和选择原因。CPU 稀疏燃烧需要保留 KLU，并编译相应 network/EOS 路径，见[生成网络](../../validation/network/README.md)。Linux 仅在所选路径需要时加载厂商库，无关 Preview 不预加载这些库。
+Core 和 Studio 共用 Run 检查，显示实际后端和选择原因。CPU 稀疏燃烧需要保留 KLU，并编译相应 network/EOS 路径，见[生成网络](../../validation/README.md#burning-and-networks)。Linux 仅在所选路径需要时加载厂商库，无关 Preview 不预加载这些库。
 
 若发布包承诺 cuDSS 支持，可要求该依赖并按原数值阈值执行四项 GPU 检查：
 
@@ -373,21 +424,31 @@ CUDA 使用对应构建目录。安装内容包括 ARCH、示例参数、EOS 表
 Linux／WSL2 可使用内存保护器，在持续内存压力下停止本次构建：
 
 ```bash
-python3 tools/run_memory_guarded.py --min-available-mib 1536 \
-  --max-swap-growth-mib 256 --pressure-guard -- \
+/usr/bin/python3 tools/run_memory_guarded.py --min-available-mib 2048 \
+  --max-swap-growth-mib 0 --pressure-guard -- \
   cmake --build build/linux-core-with-cuda --target ARCH --parallel 1
 ```
 
-保护器检查可用 RAM、swap 增量及 Linux PSI full-stall。默认条件是可用 RAM 少于 1.5 GiB、swap 比启动时增加超过 256 MiB，或内存／I/O full-stall 分别超过 20%／50% 持续 10 秒。它需要 `/proc`、PSI、Python `os.pidfd_open`／`signal.pidfd_send_signal` 和 Linux child-subreaper。在 `--` 前添加 `--log <新文件>` 保存测量；`Ctrl+C` 会停止本次构建及其子进程。
+在 WSL 内用 `free -h` 的 available 列确定构建可用的内存。先以单作业测到最终 LTO 链接。只有实测最低可用内存超过护栏下限的部分还能容纳同配置的一个重型作业时，再提高并发数。
+
+护栏检查可用 RAM、swap 增量和 Linux PSI 停顿。上例在可用 RAM 少于 2 GiB、swap 占用高于启动时，或内存／I/O full-stall 分别超过 20%／50% 持续 10 秒时停止。它需要 `/proc`、PSI、Python `os.pidfd_open`／`signal.pidfd_send_signal` 和 Linux child-subreaper。在 `--` 前添加 `--log <新文件>` 保存测量；`Ctrl+C` 会停止本次构建及其子进程。
 
 原生 Windows 使用保守任务数，并在任务管理器观察可用内存；Linux 保护器不在 Windows 上运行。有实际余量后再提高并行度。WSL 的 `free -h` 显示分配给 Linux 的内存，可能少于主机安装容量。
 
 <a id="optimization-compilers-and-target-gpus"></a>
 ## 优化、编译器与目标 GPU
 
-Release 使用所选编译器的优化及其支持的 LTO/IPO。GNU 构建使用 `-O3 -march=native`；MSVC 使用 Release 优化和 `/fp:strict`。共用浮点设置保留有限值检查、显式运算顺序和 CUDA 次正规数处理，关闭 fast-math 与隐式乘加融合。调整构建并行度无需改动这些设置。
+Release 使用工具链的默认优化，支持时启用 LTO/IPO。使用 GCC 和 NVCC 时，可以在配置阶段分别指定主机指令集和优化级别。每个值会替换对应语言的整组 Release 选项。若要沿用 Release 通常关闭断言的行为，请保留 `-DNDEBUG`。
 
-`CMAKE_CUDA_ARCHITECTURES=native` 选择配置时可见的 GPU。面向另一台机器时可指定工具包支持的代码映像列表，例如 `-DCMAKE_CUDA_ARCHITECTURES="80;86;90"`；ARCH 使用同一列表进行启动检查。映像越多，编译越慢。GNU CPU 代码也通过 `-march=native` 面向构建机器，换用其他 CPU 架构时应重新编译。
+```sh
+cmake --preset cuda-release \
+  -DCMAKE_CXX_FLAGS_RELEASE="-O2 -march=x86-64-v2 -DNDEBUG" \
+  -DCMAKE_CUDA_FLAGS_RELEASE="-O1 -Xcompiler=-march=x86-64-v2 -DNDEBUG"
+```
+
+共用浮点设置保留有限值检查、显式运算顺序和 CUDA 次正规数，关闭 fast-math 与隐式乘加融合。MSVC 使用 `/fp:strict`。
+
+`CMAKE_CUDA_ARCHITECTURES=native` 选择配置时可见的 GPU。面向另一台机器时可指定工具包支持的代码映像列表，例如 `-DCMAKE_CUDA_ARCHITECTURES="80;86;90"`。ARCH 使用同一列表进行启动检查。映像越多，编译越慢。
 
 CMake 找到 `ccache` 后会使用它。已有缓存可缩短重复构建；修改广泛引用的头文件仍会影响许多翻译单元。
 

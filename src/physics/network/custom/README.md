@@ -25,7 +25,7 @@ chooses:
 `aprox` or `iso` and other runtime-reserved names are rejected.
 
 First prepare a Python/pynucastro environment using the
-[network setup](../../../../validation/network/README.md#reproduce-the-records).
+[network setup](../../../../validation/README.md#burning-and-networks).
 Activate that environment before running the commands below so that `python`
 uses the intended pynucastro installation.
 
@@ -90,7 +90,7 @@ workspace and cuDSS factor storage within a memory budget, while sharing the
 BE_NR/ROS4/BD continuations. Memory requirements depend on sparse fill-in and
 the active workload. For very large networks, a model's scientific reliability
 depends on its isotope set, reaction data and range of applicability. See
-[network validation](../../../../validation/network/README.md) for coverage and
+[network validation](../../../../validation/README.md#burning-and-networks) for coverage and
 capacity records. Start expensive builds with `--parallel 1` and the
 [memory guard](../../../../README.md#build), then tune concurrency from measured
 compiler memory usage.
@@ -121,7 +121,7 @@ qualification for each generated network covers its RHS/Jacobian, tolerances,
 conservation, energy, and trajectory behavior. Pynucastro is a generation-time
 dependency only. Focused device math/solver smoke checks do not qualify a full
 burn trajectory or the final executable. Multi-size compatibility evidence is centralized in
-[`validation/network`](../../../../validation/network/README.md).
+[`validation/network`](../../../../validation/README.md#burning-and-networks).
 
 Recognized weak networks integrate a signed energy source as an additional ODE
 state, using the same BE_NR/BD/ROS4 stages, error control and rollback. Nuclear

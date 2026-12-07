@@ -20,7 +20,7 @@ dependencies centrally.
 | Reductions and checkpoint comparison | [compensated sum](numerics/test_compensated_sum.cu), [reduction contract](runtime/test_cuda_reduction_contract.cu), [checkpoint comparator](../host/io/test_cuda_single_level_validation.cpp) |
 
 [CMakeLists.txt](../../CMakeLists.txt) defines the executable targets and optional
-dependencies. [Network validation](../../validation/network/README.md) supplies
+dependencies. [Network validation](../../validation/README.md#burning-and-networks) supplies
 the generated-package setup. The shared [math witnesses](../math/README.md) and
 [fixtures](../fixtures/README.md) own reusable test data.
 
@@ -56,7 +56,7 @@ and `--pool-cells COUNT`; defaults remain 2/3 cells and a requested pool of 2.
 Non-default transcripts identify those controls and retain the same three ODE
 methods and numerical budgets. Completed production checks and separate
 experimental-provider capacity results are indexed in the
-[HPC-CUDA campaign summary](../../validation/backend/results/hpc-cuda-optimization/README.md).
+[HPC-CUDA campaign summary](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/hpc-cuda-optimization/README.md).
 
 The mpi_cuda_mixed_2 mode of [the Runtime witness](amr/test_cuda_mpi_runtime.cpp) covers a two-rank, five-leaf Cartesian ghost exchange. It retains the original CUDA AMR arithmetic tolerance and rejects stale flux-plan identity before Device mutation. The ghost mode itself does not validate a GPU Hydro macrostep.
 

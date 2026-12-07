@@ -1,4 +1,4 @@
-import {captureOwned} from './hostProcess.ts';
+import {linuxCoreEnvironment,captureOwned} from './hostProcess.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
 /**
  * Adapt the selected Core binary's schema and inspection protocol to Host.
@@ -100,7 +100,7 @@ export class ConfigurationAdapter {
                 }catch{throw new BuildError('Invalid Core configuration response.',502);}
             }
             return await new Promise((resolve, reject) => {
-                const child = execFile(binary, args, { cwd: build.root, shell: false, encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024, env: { PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', OMP_NUM_THREADS: '1', CUDA_VISIBLE_DEVICES: '' } }, (error, stdout) => {
+                const child = execFile(binary, args, { cwd: build.root, shell: false, encoding: 'utf8', timeout: 10000, maxBuffer: 8 * 1024 * 1024, env: linuxCoreEnvironment() }, (error, stdout) => {
                     // Core uses exit 3 for invalid/incomplete input and 7 for bounded evidence errors.
                     if (error && error.code !== 3 && error.code !== 7) {
                         reject(new BuildError('Configuration command failed or exceeded its limits.', 502));

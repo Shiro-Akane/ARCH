@@ -4,9 +4,13 @@
 
 ## Cite the version used
 
+For v1.4.3, cite Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamics* (Version 1.4.3) [Computer software]. [Tagged source release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.3) · [Zenodo DOI](https://doi.org/10.5281/zenodo.24786883)
+
+For v1.4.2, cite Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamics* (Version 1.4.2) [Computer software]. [Tagged source release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.2)
+
 For v1.4.1, use:
 
-Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamics* (Version 1.4.1) [Computer software]. GitHub. [Release of 2026-11-02](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.1).
+Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamics* (Version 1.4.1) [Computer software]. Zenodo. [Version DOI](https://doi.org/10.5281/zenodo.24524697) · [Source release of 2026-11-02](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.1).
 
 [CITATION.cff](../../CITATION.cff) provides the authors, ORCIDs, version, date and release URL in machine-readable form.
 
@@ -14,9 +18,10 @@ Ye, H., Jiang, E., & Ding, Y. (2026). *ARCH: Adaptive Reactive CUDA Hydrodynamic
 | --- | --- |
 | [10.5281/zenodo.23503924](https://doi.org/10.5281/zenodo.23503924) | ARCH series / all-versions DOI |
 | [10.5281/zenodo.23503925](https://doi.org/10.5281/zenodo.23503925) | Published v1.3.0 software record |
-| [GitHub v1.4.1](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.1) | v1.4.1 source release; a corresponding Zenodo version has not been published |
+| [10.5281/zenodo.24524697](https://doi.org/10.5281/zenodo.24524697) | Published v1.4.1 software record |
+| [10.5281/zenodo.24786883](https://doi.org/10.5281/zenodo.24786883) | v1.4.3 software record |
 
-引用时请注明实际使用的版本。v1.4.1 的软件发布日期为 2026-11-02，引用入口为 GitHub release；系列 DOI 用于 ARCH 整体，v1.3.0 DOI 只标识该版本。
+引用时请注明实际使用的版本。v1.4.3 的版本 DOI 为 `10.5281/zenodo.24786883`；系列 DOI 用于引用整个 ARCH 项目。
 
 ## Metadata and packages
 

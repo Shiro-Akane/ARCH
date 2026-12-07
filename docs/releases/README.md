@@ -4,6 +4,8 @@
 
 | Version | Main changes |
 | --- | --- |
+| [v1.4.3](V1.4.3.md) · [中文](V1.4.3.zh-CN.md) | Released 2026-12-03. Studio packaging dependency security fixes and safer configuration test fixtures. |
+| [v1.4.2](V1.4.2.md) · [中文](V1.4.2.zh-CN.md) | Released 2026-12-03. Studio over SSH on CPU clusters, standalone GUI packaging, build and solver updates. GPU-cluster execution awaits hardware validation. |
 | [v1.4.1](V1.4.1.md) · [中文](V1.4.1.zh-CN.md) | Simpler Linux/Windows builds, illustrated Studio guidance and shared cuDSS Run checks; published 2026-11-02 |
 | [v1.4.0](V1.4.0.md) · [中文](V1.4.0.zh-CN.md) | Native Windows 11 CPU/CUDA and Studio support; published 2026-10-27 |
 | [v1.3.1](V1.3.1.md) · [中文](V1.3.1.zh-CN.md) | Vite dependency update and source-package maintenance |
@@ -15,4 +17,4 @@
 
 Download source packages from [GitHub Releases](https://github.com/Shiro-Akane/ARCH/releases). Each version's notes describe its changes and compatibility. The [feature list](../Features.md) and [validation index](../../validation/README.md) describe scientific capabilities and tested combinations.
 
-GitHub v1.4.1 is available; a corresponding Zenodo version has not been published. The [citation guide](../zenodo/README.md) gives the release URL, date and available DOI records.
+The [citation guide](../zenodo/README.md) lists the archived Zenodo versions. Earlier GitHub source revisions are available under their [Git tags](https://github.com/Shiro-Akane/ARCH/tags).

@@ -4,6 +4,7 @@
  * Adoption describes the existing recipe; successful Studio Build must still
  * provide the dependency evidence needed to enable fresh Core actions.
  */
+import {validateSiteBuildTools,type SiteBuildTools} from './buildEnvironment.ts';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {readFile,stat} from 'node:fs/promises';
@@ -43,7 +44,7 @@ function booleanCache(values:Map<string,string>,key:string,required=false){
  * The launcher chooses the directory; browser requests receive an immutable
  * Host profile ID. Configure adds no -D overrides to this existing tree.
  */
-export async function existingBuildProfile(root:string,buildDirRelative:string,binaryRelative?:string,windowsTools?:WindowsHostTools){
+export async function existingBuildProfile(root:string,buildDirRelative:string,binaryRelative?:string,windowsTools?:WindowsHostTools,siteBuildTools?:SiteBuildTools){
  const nativeWindows=process.platform==='win32';
  const samePath=(value:unknown,expected:string)=>nativeWindows?sameCMakePath(value,expected):value===expected;
  selectedPath(buildDirRelative);
@@ -53,6 +54,11 @@ export async function existingBuildProfile(root:string,buildDirRelative:string,b
  if(!samePath(values.get('CMAKE_HOME_DIRECTORY'),root)||!samePath(values.get('CMAKE_CACHEFILE_DIR'),build))
   throw new Error('Existing CMake source/build binding differs; refusing to rebind it.');
  if(values.get('CMAKE_GENERATOR')!=='Ninja')throw new Error('Existing build selection requires its configured Ninja generator.');
+ if(siteBuildTools){
+  validateSiteBuildTools(siteBuildTools);
+  if(!samePath(values.get('CMAKE_COMMAND'),siteBuildTools.cmake)||!samePath(values.get('CMAKE_MAKE_PROGRAM'),siteBuildTools.ninja))
+   throw new Error('Existing CMake or Ninja differs from the site tools; reopen with the matching toolchain.');
+ }
  const cuda=booleanCache(values,'ARCH_ENABLE_CUDA',true);
  const output=values.get('ARCH_RUNTIME_OUTPUT_DIRECTORY');
  if(!output||!path.isAbsolute(output))throw new Error('Existing ARCH output directory identity is unavailable.');
@@ -75,13 +81,13 @@ export async function existingBuildProfile(root:string,buildDirRelative:string,b
   ...(observedInputScope?{observedInputScope}:{}),
   ...(emitLink?{linkDependencyFile:'ARCH.link.d'}:{}),...(retainLink?{retainGnuLtoInputs:true}:{}),
   trackedInputs:['CMakeLists.txt','CMakePresets.json',cacheRelative]};
- const configure:ConfigureProfile={id,sourceRoot:root,buildDirRelative,generator:'Ninja',definitions:{},...(windowsTools?{windowsTools}:{})};
+ const configure:ConfigureProfile={id,sourceRoot:root,buildDirRelative,generator:'Ninja',definitions:{},...(siteBuildTools?{siteBuildTools}:{}),...(windowsTools?{windowsTools}:{})};
  return {build:profile,configure};
 }
 
 /** Recheck binding before an explicit Build; a changed backend/output is rejected. */
-export async function validateExistingBuildProfile(root:string,profile:BuildProfile,windowsTools?:WindowsHostTools){
- const current=await existingBuildProfile(root,profile.buildDirRelative,profile.outputBinaryRelative,windowsTools);
+export async function validateExistingBuildProfile(root:string,profile:BuildProfile,windowsTools?:WindowsHostTools,siteBuildTools?:SiteBuildTools){
+ const current=await existingBuildProfile(root,profile.buildDirRelative,profile.outputBinaryRelative,windowsTools,siteBuildTools);
  const expected={...profile};delete expected.sourceRelativePath;
  expected.trackedInputs=expected.trackedInputs.filter(p=>p!==profile.sourceRelativePath);
  if(profileFingerprint(current.build)!==profileFingerprint(expected))throw new Error('Existing build profile binding changed; reopen the selected project explicitly.');

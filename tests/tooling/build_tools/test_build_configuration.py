@@ -1,7 +1,8 @@
-"""Public presets and small host-only linker/LTO configuration controls."""
+"""Public presets, caller-supplied Release flags and host linker/LTO controls."""
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -76,6 +77,34 @@ class BuildPresetTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         for name in ("cpu-release", "studio-cpu-release", "cuda-release", "cuda-debug"):
             self.assertIn('"' + name + '"', run.stdout)
+
+    @unittest.skipUnless(
+        os.name == "posix" and all(shutil.which(tool) for tool in ("cmake", "ninja", "cc", "c++")),
+        "POSIX C/C++, CMake and Ninja are required",
+    )
+    def test_release_uses_caller_flags_in_compilation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "cmake").symlink_to(ROOT / "cmake", target_is_directory=True)
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.22)\n"
+                "project(ReleaseOptions LANGUAGES C CXX)\n"
+                "include(cmake/project/BuildOptions.cmake)\n"
+                "add_executable(probe main.cpp)\n")
+            (root / "main.cpp").write_text("static_assert(ARCH_CALLER_RELEASE == 17);\nint main() {}\n")
+            build = root / "build"
+            configure = subprocess.run([
+                "cmake", "-S", str(root), "-B", str(build), "-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+                "-DCMAKE_CXX_FLAGS=", "-DCMAKE_CXX_FLAGS_RELEASE=-O1 -DARCH_CALLER_RELEASE=17",
+            ], text=True, capture_output=True, timeout=60)
+            self.assertEqual(configure.returncode, 0, configure.stdout + configure.stderr)
+            compile_probe = subprocess.run(["cmake", "--build", str(build)], text=True,
+                                           capture_output=True, timeout=60)
+            self.assertEqual(compile_probe.returncode, 0, compile_probe.stdout + compile_probe.stderr)
+            entries = json.loads((build / "compile_commands.json").read_text())
+            flags = shlex.split(entries[0]["command"])
+            self.assertEqual([flag for flag in flags if flag.startswith("-O")], ["-O1"])
+            self.assertNotIn("-march=native", flags)
 
 
 @unittest.skipUnless(os.name == "posix" and shutil.which("cmake")

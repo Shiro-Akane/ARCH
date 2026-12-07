@@ -10,127 +10,55 @@
 
 ARCH models compressible fluid motion, heat transfer and nuclear reactions. It uses finite-volume methods and adaptive mesh refinement (AMR) to resolve evolving flow structures. CPU and CUDA share the physics and mathematical implementation.
 
-**Linux is recommended**, including Linux under WSL2. Native Windows 11 x64 also supports the CPU/CUDA command-line program and the complete Studio workflow, but may still have platform-specific instability or bugs. See [platform support](docs/releases/PlatformSupport.md) for tested configurations and limitations. **Studio is optional** for scientific calculations.
-
-## Features and documentation
-
-- One- to three-dimensional fluid dynamics, dynamic AMR and Cartesian, spherical and cylindrical coordinates.
-- Ideal-gas and tabulated equations of state, thermal/viscous/species diffusion, nuclear reactions, and external/self gravity.
-- CPU/OpenMP and CUDA execution, HDF5 output and compatible checkpoint restart.
-- A desktop workbench for parameters, initial previews, builds, runs and output inspection.
-
-The [feature list](docs/Features.md) describes supported combinations. Use the [reference](docs/Reference.md) for parameters and interfaces, and [validation](validation/README.md) for reference problems, numerical errors and convergence.
-
-ARCH uses **CGS units**: length in cm, time in s, density in g/cm³, pressure and energy density in erg/cm³, specific internal energy in erg/g, temperature in K, and angles in rad. Inputs are not converted automatically. The [case guide](docs/guides/SimulationCase.md#units) explains units and output interpretation.
+Linux, including WSL2, is the recommended platform for scientific work. Native Windows 11 x64 also supports CPU and CUDA runs. You can run ARCH from the command line or use the optional Studio desktop. Tested configurations are listed in [platform support](docs/releases/PlatformSupport.md).
 
 ## Build
 
-Install the [platform tools](docs/guides/Build.md#tools-and-dependencies), then run these commands from the repository root. Preparation reuses or builds matching HDF5; configuration supplies HighFive and KLU through the shared CMake dependency setup.
+For a first calculation, build the CPU program. The Sod example runs on an ordinary computer with no GPU or external physics tables. Follow the instructions for your operating system. The three CMake commands prepare the libraries, configure the build, then compile ARCH. The first build may take a while to download and compile dependencies.
 
-| Requirement | Linux / WSL2 | Native Windows 11 x64 |
-| --- | --- | --- |
-| CPU | C++20 GCC, CMake 3.22+, Ninja and Git | GCC/UCRT64 and UCRT64 CMake/Ninja on the PowerShell PATH, native Git |
-| CUDA | CMake 3.25.2+, CUDA Toolkit 12.0+, compatible host compiler and GPU driver | NVCC, MSVC 14.44 x64 Developer terminal, Kitware Windows CMake, Windows SDK and compatible GPU driver |
-| Optional Studio | Native x64 Node 24+, npm and graphical session/WSLg | Native x64 Node 24+, npm and GNU objdump |
+### Linux or WSL2
 
-### Get the source
+On Ubuntu 24.04, open a Linux terminal and install the build tools:
+
+```bash
+sudo apt-get update
+sudo apt-get install --no-install-recommends build-essential cmake ninja-build git git-lfs libhdf5-dev
+```
+
+Choose a folder for the source and run the following commands. If you already have a checkout, open its `ARCH` directory and start at the first `cmake` line.
 
 ```bash
 git clone --branch main --single-branch https://github.com/Shiro-Akane/ARCH.git
 cd ARCH
-```
-
-An existing checkout can use `git pull --ff-only` after local changes are saved.
-
-### Option A: CPU
-
-Linux / WSL2:
-
-**Prepare dependencies**
-
-```bash
 cmake -DARCH_PROFILE=linux-core -P cmake/dependencies/Prepare.cmake
-```
-
-**Configure**
-
-```bash
 cmake --preset linux-core
-```
-
-**Build**
-
-```bash
 cmake --build --preset linux-core
 ```
 
-Windows PowerShell, with the [UCRT64 tool directory on PATH](docs/guides/Build.md#windows-cpu-installation):
+The program is now at `build/linux-core/bin/ARCH`. Keep this terminal open for the first run.
 
-**Prepare dependencies**
+### Native Windows 11 x64
 
-```powershell
+Install [Git for Windows](https://gitforwindows.org/) and [MSYS2](https://www.msys2.org/). With MSYS2 in its default folder, `C:\msys64`, open **MSYS2 UCRT64** from the Start menu. Update MSYS2 with `pacman -Syu`. If the update asks you to close the terminal, reopen UCRT64 and run the update again. Then install the compiler and build tools:
+
+```bash
+pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-libgomp mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+```
+
+In File Explorer, open a local folder where you can keep the source, for example `C:\src`. Type `cmd` in the address bar and press Enter to open **Command Prompt** there. The first line selects the UCRT64 tools for this window. If the source is already on your PC, run the `set` command, change to your existing `ARCH` directory and continue at the first `cmake` line.
+
+```bat
+set "PATH=C:\msys64\ucrt64\bin;%PATH%"
+git clone --branch main --single-branch https://github.com/Shiro-Akane/ARCH.git
+cd ARCH
 cmake -DARCH_PROFILE=windows-core -P cmake/dependencies/Prepare.cmake
-```
-
-**Configure**
-
-```powershell
 cmake --preset windows-core
-```
-
-**Build**
-
-```powershell
 cmake --build --preset windows-core
 ```
 
-Repeat only the build command after ordinary source edits. Executables are `build/linux-core/bin/ARCH` and `build/windows-core/bin/ARCH.exe`; the first run is shown below.
+The program is now at `build\windows-core\bin\ARCH.exe`. Keep Command Prompt open. The first run below starts by loading the DLL paths for this build.
 
-### Option B: CPU and CUDA
-
-Linux / WSL2, on the GPU machine:
-
-**Prepare dependencies**
-
-```bash
-cmake -DARCH_PROFILE=linux-core-with-cuda -P cmake/dependencies/Prepare.cmake
-```
-
-**Configure**
-
-```bash
-cmake --preset linux-core-with-cuda
-```
-
-**Build**
-
-```bash
-cmake --build --preset linux-core-with-cuda
-```
-
-Windows, in the [MSVC 14.44 x64 Developer Command Prompt](docs/guides/Build.md#windows-cuda-installation):
-
-**Prepare dependencies**
-
-```bat
-cmake -DARCH_PROFILE=windows-core-with-cuda -P cmake/dependencies/Prepare.cmake
-```
-
-**Configure**
-
-```bat
-cmake --preset windows-core-with-cuda
-```
-
-**Build**
-
-```bat
-cmake --build --preset windows-core-with-cuda
-```
-
-These builds provide **CPU and CUDA in the same executable**, under `build/<profile>/bin/`. Set `compute_backend = cpu`, `cuda` or `auto` in the parameter file to select execution at runtime. cuDSS is optional for sparse CUDA burning; ordinary GPU calculations and compact DenseLU burning work without it. The [build guide](docs/guides/Build.md) covers custom tool paths, dependencies and build memory.
-
-The first Sod case needs no EOS table. Helmholtz cases need table data: use `git lfs pull` in a checkout, or follow the [source-archive instructions](docs/guides/Build.md#source-archives-and-eos-tables).
+To enable GPU execution later, use `linux-core-with-cuda` on Linux or WSL2. On native Windows, use `windows-core-with-cuda` in the MSVC 14.44 x64 Developer Command Prompt. Both builds use NVCC. For CUDA or Studio builds, custom tool locations, and EOS tables, see the [build guide](docs/guides/Build.md).
 
 ## First run
 
@@ -143,7 +71,7 @@ export OMP_NUM_THREADS=4
 ./build/linux-core/bin/ARCH Sod simulation/Sod/Sod_beginner.par
 ```
 
-Windows Command Prompt; use the initialized Developer terminal for a CUDA build:
+In the same Windows Command Prompt, run:
 
 ```bat
 call build\windows-core\bin\arch-env.cmd
@@ -155,69 +83,38 @@ build\windows-core\bin\ARCH.exe Sod simulation/Sod/Sod_beginner.par
 
 `Sod` selects the compiled problem definition; the `.par` file supplies its parameters. `OMP_NUM_THREADS` controls CPU worker threads. To use a CUDA-enabled build, select its executable and change the existing `compute_backend` assignment in a copy of the input.
 
-The program prints time-step diagnostics and writes a log, Plotfiles (`*_plt_*.h5`) and restart checkpoints (`*_chk_*.h5`) under `output/first_sod/`. The beginner input uses 64 cells; `simulation/Sod/Sod.par` provides the 128-cell example.
+When the terminal prints `Simulation Done` with `Final Time: 1.50000e-01` (0.15 seconds of simulated time), the calculation is complete. Open `output/first_sod/` to find the log, field data (`*_plt_*.h5`) and restart checkpoints (`*_chk_*.h5`). This input uses 64 cells. Try `simulation/Sod/Sod.par` for the 128-cell example.
 
 **Paths inside `.par` files resolve from the calculation's working directory, not the parameter file's directory.** Relative paths such as `output/first_sod` work on both systems. Adapt absolute Linux/WSL paths before using the same file on Windows; see [paths in Studio and parameter files](docs/guides/Studio.md#paths-on-linux-and-windows).
 
 Continue with the [Simulation Case Guide](docs/guides/SimulationCase.md) to inspect output, adjust parameters and write `Setup`/`Init` for a new problem.
 
+## Features and documentation
+
+- One- to three-dimensional fluid dynamics, dynamic AMR and Cartesian, spherical and cylindrical coordinates.
+- Ideal-gas and tabulated equations of state, thermal/viscous/species diffusion, nuclear reactions, and external/self gravity.
+- CPU/OpenMP and CUDA execution, HDF5 output and compatible checkpoint restart.
+- A desktop workbench for parameters, initial previews, builds, runs and output inspection.
+
+The [feature list](docs/Features.md) describes supported combinations. Use the [reference](docs/Reference.md) for parameters and interfaces, and [validation](validation/README.md) for reference problems, numerical errors and convergence.
+
+ARCH uses **CGS units**: length in cm, time in s, density in g/cm³, pressure and energy density in erg/cm³, specific internal energy in erg/g, temperature in K, and angles in rad. Inputs are not converted automatically. The [case guide](docs/guides/SimulationCase.md#units) explains units and output interpretation.
+
 ## ARCH Studio
 
 Studio brings parameter editing, Configure/Build, initial-field and initial-AMR Preview, Run/Restart and read-only Plotfile viewing into one desktop workbench.
+
+If Core runs on a cluster, a single desktop can visit your registered builds in turn. [GUI-only installation](docs/guides/Build.md#package-the-desktop) · [Connect and check the target](docs/guides/Studio.md#run-on-a-cluster)
 
 ![ARCH Studio displaying a two-dimensional Sedov density field with adaptive mesh structure](docs/guides/images/studio-overview.png)
 
 *Inspect an evolved density field, display the adaptive mesh and query stored cell values. The [illustrated Studio guide](docs/guides/Studio.md) walks through configuration, preview and output inspection.*
 
-Add Studio to the Core build you already configured. Install its [desktop prerequisites](docs/guides/Build.md#studio-desktop), then enable the option, build and launch:
-
-Linux / WSL2:
-
-**Enable Studio in this Core tree**
-
-```bash
-cmake -S . -B build/linux-core -DARCH_BUILD_STUDIO=ON
-```
-
-**Build the desktop**
-
-```bash
-cmake --build build/linux-core --target arch-studio --parallel 1
-```
-
-**Open the empty start page**
-
-```bash
-build/linux-core/bin/arch-studio
-```
-
-Windows PowerShell, in the same compiler environment used for Core:
-
-**Enable Studio in this Core tree**
-
-```powershell
-cmake -S . -B build/windows-core -DARCH_BUILD_STUDIO=ON
-```
-
-**Build the desktop**
-
-```powershell
-cmake --build build/windows-core --target arch-studio --parallel 1
-```
-
-**Open the empty start page**
-
-```powershell
-& .\build\windows-core\bin\arch-studio.cmd
-```
-
-For an existing CUDA build, use `linux-core-with-cuda` or `windows-core-with-cuda` in these paths. Studio reuses that executable and its CPU/CUDA capabilities. The Windows launcher supplies its tool configuration automatically.
-
-The empty start page lets you choose the project, build, executable, model and `.par`. To open a model directly, use the [one-command Sedov example](docs/guides/Studio.md#launch-with-a-model-and-parameter-file). `--config` loads a parameter file into **Config**; **Configure** runs CMake, and **Build** compiles the program. The [build guide](docs/guides/Build.md#build-and-launch-the-desktop) also covers adding Studio to a manually configured build.
+To enable Studio in an existing Core build, follow [Build and launch the desktop](docs/guides/Build.md#build-and-launch-the-desktop). You can also [open the Sedov model and its parameter file directly](docs/guides/Studio.md#launch-with-a-model-and-parameter-file). Studio uses the selected executable and its CPU or CUDA capabilities.
 
 ## Extended models
 
-Tabular EOS uses the [table data contract](src/physics/eos/TabularEOS.md). The [generated-network guide](src/physics/network/custom/README.md) explains how to create and register a reaction network. [User boundaries](docs/guides/UserBoundaries.md) covers fluid and potential boundary conditions.
+For a tabulated equation of state (EOS), the [table guide](src/physics/eos/TabularEOS.md) lists the required fields and units. The [generated-network guide](src/physics/network/custom/README.md) explains how to create and register a reaction network. [User boundaries](docs/guides/UserBoundaries.md) covers fluid and potential boundary conditions.
 
 ## Repository map
 
@@ -235,9 +132,9 @@ See the [source guide](src/README.md) and [contributor guide](docs/development/R
 
 ## Citation
 
-For v1.4.1, cite Haonan Ye, Enjie Jiang and Yu Ding, *ARCH: Adaptive Reactive CUDA Hydrodynamics*, version 1.4.1, 2026-11-02, [GitHub release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.1).
+For v1.4.3, cite Haonan Ye, Enjie Jiang and Yu Ding, *ARCH: Adaptive Reactive CUDA Hydrodynamics*, version 1.4.3 (2026-12-03). [GitHub release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.3) · [Zenodo DOI](https://doi.org/10.5281/zenodo.24786883)
 
-[CITATION.cff](CITATION.cff) provides machine-readable metadata. The series DOI is [10.5281/zenodo.23503924](https://doi.org/10.5281/zenodo.23503924); the version DOI for v1.3.0 is [10.5281/zenodo.23503925](https://doi.org/10.5281/zenodo.23503925). A v1.4.1 Zenodo version has not been published. Cite the version used for your results; details are in the [citation guide](docs/zenodo/README.md).
+If you used a different version, cite that version. The [citation guide](docs/zenodo/README.md) lists the version and series identifiers, and [CITATION.cff](CITATION.cff) provides the machine-readable reference.
 
 ## License
 

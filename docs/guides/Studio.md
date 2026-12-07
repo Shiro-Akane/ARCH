@@ -2,7 +2,18 @@
 
 [中文](Studio.zh-CN.md) · [Build and installation](Build.md) · [Parameter reference](../Reference.md)
 
-Studio is a desktop workbench for preparing a calculation, previewing its initial state, running it and inspecting HDF5 output. Linux and Windows use the same workspaces. Linux is recommended for scientific runs; native Windows 11 supports the corresponding CPU/CUDA workflow, with newer platform support that may still have bugs. See [platform requirements](../releases/PlatformSupport.md).
+Use Studio to edit parameters, preview initial conditions, run a calculation and inspect HDF5 output. Core is the ARCH executable that runs the case. It can be on your own computer or on a cluster. The steps below apply to Linux and native Windows 11 desktops. [Tested platforms](../releases/PlatformSupport.md)
+
+## Run on a cluster
+
+**One desktop can connect to several Core builds in turn. It opens one target at a time.** A site, a project and an existing build together identify the target. Two clusters can have different site names, and a single project can register separate CPU and CUDA builds. For remote computing, the client needs the Studio desktop package and system OpenSSH. [Choose what to build](Build.md#studio-deployment)
+
+1. In **Open an existing build over SSH**, enter the **Site**, **Project** and **Existing build** names registered for your installation. For example, one project might offer `lab / demo / cpu` and `lab / demo / cuda`.
+2. On a first visit, choose **Connect read-only**. The status shows the site. Below it are the remote project root, build directory, relative executable path, SHA-256 and cases compiled into that executable. Compare these with the intended build. To check the exact binary, open the displayed project root on the approved remote node and run `sha256sum build/linux-core/bin/ARCH`, substituting the executable path shown. OpenSSH verifies the entry host key. Studio also checks the remote account, node and any configured allocation ID. [Site configuration and identity checks](../../studio/desktop/README.md#inspect-an-existing-build-over-ssh)
+3. To edit or run, select **Disconnect**, then choose **Open remote workbench** with the same three names. The window shows **Connected via SSH** and the site name. Under **Project / Remote Host → Executable → Fingerprint** you can check the SHA-256 again. **Project details → Root** shows the project directory. Open a remote project-relative `.par`, save it, prepare a Run and check the backend and output directory before confirming.
+4. To change Core, save any edits you want to keep, select **Disconnect** to return to the chooser, then enter another site or build. After a connection loss, select **Return to project chooser**. Each connection opens a fresh session. To see the original job, reconnect to its target and open **Saved run history**. A batch-owned run can continue while its allocation is active. Queued submissions can also be inspected or cancelled from history.
+
+**Using a GPU allocation.** The SSH code supports connecting to a Linux GPU node already allocated by the site. The node needs a CUDA-enabled Core, a compatible driver and the required runtime libraries. To check this path, save `compute_backend = cuda` in the remote parameter file. Run preparation should show both `Requested: cuda` and `Backend: CUDA`. An explicit request is rejected when the device is unavailable. If you choose `auto`, check which backend was selected. After the run starts, check its log and `*_backend_plan.txt` for the backend used. Initial Preview uses the CPU. Studio’s current Slurm submission requests CPUs, memory and wall time. Obtain GPU resources through the site’s allocation procedure first. The single-node CPU workflow has been tested end to end on XD2000. A real GPU-cluster run and a same-node CLI comparison are still pending.
 
 ## Open a project
 

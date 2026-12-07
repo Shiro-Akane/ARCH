@@ -6,10 +6,17 @@
 
 #include "driver/dispatch/capability/BackendCapabilities.h"
 
+class ProblemGenerator;
 struct SimConfig;
 struct SpeciesManager;
 
+namespace arch::boundary { struct ResolvedUserBoundaries; }
+
 namespace arch::dispatch {
+// Evolution callbacks carry the compiled Setup identity into restart provenance.
+boundary::ResolvedUserBoundaries ResolveEvolutionBoundaries(
+    const ProblemGenerator& problem, const SimConfig& config);
+
 struct ExecutionPreflight {
     ResolvedExecutionPlan plan;
     ExecutionRequirements requirements;

@@ -8,9 +8,9 @@ These are generator inputs, not emitted network packages:
 - [weak_urca.py](weak_urca.py): a compact Na23/Ne23 weak-table pair for interpolation,
   energy-loss and trajectory checks.
 - [audit150.py](audit150.py) and [audit200.py](audit200.py): larger-network recipes used by the
-  scaling and capacity measurements linked from [network validation](../README.md).
+  scaling and capacity measurements linked from [network validation](../../README.md#burning-and-networks).
 
-Follow the [tested environment and generation setup](../README.md#reproduce-the-records)
+Follow the [tested environment and generation setup](../../README.md#burning-and-networks)
 before invoking [GenerateNetwork.py](../../../tools/network/GenerateNetwork.py).
 The [custom-network contract](../../../src/physics/network/custom/README.md)
 describes package contents and registration.

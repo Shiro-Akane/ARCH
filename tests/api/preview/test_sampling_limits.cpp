@@ -19,22 +19,21 @@ int main() {
     using namespace arch::api;
     using detail::Json;
     PreviewRequest request;
-    request.case_id = "CellularDet";
-    auto plan = ResolveSampling(request);
+    auto plan = ResolveSampling(request, 2);
     require(plan.nx == 128 && plan.ny == 128 && plan.count == 16384, "2D defaults");
     request.samples_x1 = 256; request.samples_x2 = 256;
-    require(ResolveSampling(request).count == 65536, "2D maximum product");
+    require(ResolveSampling(request, 2).count == 65536, "2D maximum product");
     for (int n : {0, -1, 1, 257, std::numeric_limits<int>::max()}) {
         request.samples_x1 = n;
-        rejects([&] { ResolveSampling(request); });
+        rejects([&] { ResolveSampling(request, 2); });
     }
     request.samples_x1 = 2; request.samples_x2 = 3;
-    require(ResolveSampling(request).count == 6, "non-square shape");
+    require(ResolveSampling(request, 2).count == 6, "non-square shape");
     request.sample_count_provided = true;
-    rejects([&] { ResolveSampling(request); });
+    rejects([&] { ResolveSampling(request, 2); });
     request.sample_count_provided = false;
     request.samples_x2.reset();
-    rejects([&] { ResolveSampling(request); });
+    rejects([&] { ResolveSampling(request, 2); });
 
     PreviewRequest generic;
     generic.case_id = "Gaussian";

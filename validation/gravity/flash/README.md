@@ -1,6 +1,6 @@
 # ARCH and FLASH performance comparison
 
-[中文](README.zh-CN.md) · [Gravity validation](../README.md)
+[中文](README.zh-CN.md) · [Gravity validation](../../README.md#gravity)
 
 These measurements compare complete simulation costs for specified problems.
 The reference is a locally extended FLASH 4.8 Cellular application, with its
@@ -27,7 +27,7 @@ build, profiler or simulation.
 ## Measured CPU costs
 
 These values identify ARCH source `51f982ab` and the binaries recorded in
-[the measurement directory](results/o6-controls-20260927/final/). FLASH repeats
+[the measurement directory](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation/gravity/flash/results/o6-controls-20260927/final). FLASH repeats
 show initialization variability, so the comparison keeps its original reference
 samples as well as the repeat measurements.
 
@@ -86,7 +86,7 @@ self-gravity and changing AMR topology.
 
 The timings belong to their recorded source and geometry. In particular,
 2D cylindrical polar-plane measurements do not describe the current native
-axisymmetric `(r,z)` chart. See [native-chart validation](../README.md#native-cylindrical-meridian)
+axisymmetric `(r,z)` chart. See [native-chart validation](../../README.md#gravity)
 and [platform support](../../../docs/releases/PlatformSupport.md) for those
 capabilities. The current Helmholtz stellar closure supplies thermal conduction.
 
@@ -124,9 +124,9 @@ matching MPI launcher and, for Cellular, `--helm-binary`.
 
 ## Data and numerical controls
 
-- [Timing, field and work-count data](results/o6-controls-20260927/final/) identify the source, binary, inputs and individual samples behind the tables.
-- [Control and derivative checks](results/o6-controls-20260927/checks/) include CPU/CUDA contracts and device instrumentation.
-- [Subsequent CPU measurements](results/cpu-followup-20261003/README.md) record separate source identities for EOS reuse, table loading and multigrid scheduling.
+- [Timing, field and work-count data](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation/gravity/flash/results/o6-controls-20260927/final) identify the source, binary, inputs and individual samples behind the tables.
+- [Control and derivative checks](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation/gravity/flash/results/o6-controls-20260927/checks) include CPU/CUDA contracts and device instrumentation.
+- [Subsequent CPU measurements](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/gravity/flash/results/cpu-followup-20261003/README.md) record separate source identities for EOS reuse, table loading and multigrid scheduling.
 - [Complete source-bound study](https://github.com/Shiro-Akane/ARCH/blob/v1.4.0/validation/gravity/flash/O6ControlsAcceptanceReport.zh-CN.md) preserves compiler comparisons, rejected approximations, exact budgets and additional samples.
 
 Rejected face approximations are not runtime options. Production uses complete

@@ -5,14 +5,37 @@
  */
 import { desktop } from './desktop';
 import { HttpLocalHostAdapter } from './LocalHostAdapter';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { ProjectSnapshot } from './contracts';
 import { HostContext } from './hostContext';
 export function LocalHostProvider({ children }: {
     children: ReactNode;
-}) { const [snapshot, setSnapshot] = useState<ProjectSnapshot | null>(null); const [connected, setConnected] = useState(false); useEffect(() => { if (!desktop)
-    return; let alive = true; void new HttpLocalHostAdapter().connect().then(s => { if (alive) {
-    setSnapshot(s);
-    setConnected(true);
-} }).catch(() => { }); return () => { alive = false; }; }, []); return <HostContext.Provider value={{ snapshot, connected, update: s => { setSnapshot(s); setConnected(true); }, failed: () => setConnected(false) }}>{children}</HostContext.Provider>; }
+}) {
+    const [snapshot,setSnapshot] = useState<ProjectSnapshot|null>(null);
+    const [connected,setConnected] = useState(false);
+    const lost = useRef(false);
+    const [connectionLost,setConnectionLost] = useState(false);
+    useEffect(() => {
+        if (!desktop) return;
+        let mounted = true;
+        const unsubscribe = desktop.onSshLost?.(() => {
+            lost.current = true;
+            setConnectionLost(true);
+            setSnapshot(null);
+            setConnected(false);
+        });
+        void new HttpLocalHostAdapter().connect().then(value => {
+            if (mounted && !lost.current) {setSnapshot(value);setConnected(true);}
+        }).catch(() => {if (mounted && desktop?.sshSite) {lost.current=true;setConnectionLost(true);}});
+        return () => {mounted = false;unsubscribe?.();};
+    }, []);
+    return <HostContext.Provider value={{snapshot,connected,update: value => {
+        if (!lost.current) {setSnapshot(value);setConnected(true);}
+    },failed: () => setConnected(false)}}>
+        {desktop?.sshSite && <div className="workflow-actions"><span role="status">
+            {connectionLost ? 'SSH connection lost' : connected ? 'Connected via SSH' : 'Opening SSH project'} · {desktop.sshSite}
+        </span><button onClick={()=>void desktop?.closeSsh?.()}>{connectionLost ? 'Return to project chooser' : 'Disconnect'}</button></div>}
+        {children}
+    </HostContext.Provider>;
+}

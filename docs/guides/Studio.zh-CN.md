@@ -2,7 +2,18 @@
 
 [English](Studio.md) · [构建与安装](Build.zh-CN.md) · [参数参考](../Reference.zh-CN.md)
 
-Studio 是用于准备计算、预览初始状态、运行算例和查看 HDF5 输出的桌面工作台。Linux 与 Windows 使用相同的界面。推荐使用 Linux 进行科学计算；原生 Windows 11 提供对应的 CPU／CUDA 工作流，但适配较新，可能仍有平台相关 bug。具体要求见[平台支持](../releases/PlatformSupport.zh-CN.md)。
+Studio 可以编辑参数、预览初始状态、启动计算并查看 HDF5 输出。Core 是实际运行算例的 ARCH 程序，可以位于本机或集群。以下步骤适用于 Linux 和原生 Windows 11 桌面。[已测试的平台](../releases/PlatformSupport.zh-CN.md)
+
+## 在集群上运行
+
+**同一套桌面可以轮流连接多个 Core，每次打开一个目标。** 目标由站点、工程和已有构建共同确定。两个集群可以各有一个站点名；同一工程的 CPU 和 CUDA 构建也可以各有一个构建名。只在远端计算时，本机安装 Studio 桌面包和系统 OpenSSH 即可。[按用途选择构建方式](Build.zh-CN.md#studio-deployment)
+
+1. 在启动页的 **Open an existing build over SSH** 中，按照站点部署时登记的名称填写 **Site**、**Project**、**Existing build**。例如同一工程可以登记为 `lab / demo / cpu` 和 `lab / demo / cuda`。名称由站点配置决定。
+2. 第一次连接建议选 **Connect read-only**。状态栏显示所选站点；下方列出远端工程根目录、构建目录、执行物相对路径、SHA-256 和该程序实际包含的算例。把这些值与预期构建对照；需要核对具体二进制时，可在获准的远端节点进入所示工程根目录，运行 `sha256sum build/linux-core/bin/ARCH`，将示例路径换成界面所列的执行物。连接时 OpenSSH 校验入口主机密钥，Studio 另行核对远端账号、节点及已配置的作业分配号。[站点配置与身份检查](../../studio/desktop/README.md#inspect-an-existing-build-over-ssh)
+3. 要编辑或运行，点 **Disconnect**，用同一组名称选 **Open remote workbench**。窗口显示 **Connected via SSH** 和站点名；展开 **Project / Remote Host → Executable → Fingerprint** 可再次核对 SHA-256，**Project details → Root** 显示工程根目录。打开远端工程内的 `.par`，保存后准备 Run，核对后端与输出目录再确认。
+4. 要切换 Core，先保存希望保留的修改，点 **Disconnect** 回到选择页，再选另一站点或已有构建。连接意外中断后点 **Return to project chooser**。每次连接都会建立新会话。要观察原作业，重新选择原目标并打开 **Saved run history**。由批作业持有的计算在有效分配内可以继续；排队提交的作业也可在历史中查询或取消。
+
+**在 GPU 分配上使用。** SSH 连接在代码层面支持站点已授予的 Linux GPU 节点。该节点上需要 CUDA 版 Core、兼容的驱动和所需运行库。需要验证 GPU 路径时，在远端保存的参数文件中设置 `compute_backend = cuda`。Run 准备页应同时显示 `Requested: cuda` 和 `Backend: CUDA`；显式请求在设备不可用时会被拒绝；若使用 `auto`，请查看实际选中的后端。计算启动后，可在 Run 日志和 `*_backend_plan.txt` 核对实际后端。初始预览使用 CPU。当前 Studio 的 Slurm 提交表只请求 CPU、内存和时限，GPU 资源须先按站点流程取得。XD2000 已完成单节点 CPU 的端到端实测；真实 GPU 集群运行及同节点 CLI 对照仍待验证。
 
 ## 打开项目
 

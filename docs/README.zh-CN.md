@@ -2,7 +2,7 @@
 
 [English](README.md) · [项目首页](../README.zh-CN.md)
 
-建议从构建指南和小型 Sod 算例开始。ARCH 的输入、输出和物理常数统一使用 CGS 单位。推荐 Linux；Windows 11 提供相同的 CPU／CUDA 与 Studio 工作流程，已测试配置及限制见[平台支持](releases/PlatformSupport.zh-CN.md)。
+第一次使用 ARCH，可以先编译 CPU 程序，运行一个小型激波管算例 Sod。首页给出了 Linux、WSL2 和原生 Windows 11 的命令，也说明了去哪里找计算结果。[编译并运行第一个算例](../README.zh-CN.md#构建)
 
 ## 开始使用
 
@@ -18,11 +18,11 @@
 
 ## 结果与复现
 
-- [验证](../validation/README.zh-CN.md)：参考问题、误差预算、收敛和后端对比。
+- [验证](../validation/README.zh-CN.md)说明如何用参考解检查误差，以及怎样比较 CPU 和 GPU 的结果。
 - [物理说明](physics/README.md)与[EOS 表](../EOS_toolkit/README.zh-CN.md)：模型和数据来源。
 - [版本说明](releases/README.md)：功能变化与兼容性。
 - [引用](zenodo/README.md)与[许可](legal/README.zh-CN.md)：软件、代码和数据的署名要求。
 
 ## 开发与反馈
 
-修改实现时，可查阅[开发者指南](development/README.md)、[测试](../tests/README.zh-CN.md)和[工具](../tools/README.md)。[反馈指南](guides/Reporting.zh-CN.md)介绍如何整理可复现的构建、运行或数值问题。
+修改实现时，可查阅[开发者指南](development/README.md)、[测试](../tests/README.zh-CN.md)和[工具](../tools/README.zh-CN.md)。[反馈指南](guides/Reporting.zh-CN.md)介绍如何整理可复现的构建、运行或数值问题。

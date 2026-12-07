@@ -1,6 +1,6 @@
 # 均匀网格 Poisson 与 multigrid 契约
 
-本文定义 `CartesianPoisson`、`HostMultigrid` 和 `UniformGravity` 的离散约定与验收预算。复合 AMR 自引力见[实现职责](ImplementationOwnership.md#composite-self-gravity)和[引力验证](../../validation/gravity/README.md)。
+本文定义 `CartesianPoisson`、`HostMultigrid` 和 `UniformGravity` 的离散约定与验收预算。复合 AMR 自引力见[实现职责](ImplementationOwnership.md#composite-self-gravity)和[引力验证](../../validation/README.md#gravity)。
 
 ## 范围与归属
 
@@ -71,4 +71,4 @@ restriction 为 `2^dim` 个细格的体积平均；prolongation 为 cell-centere
 ## 验证入口
 
 `poisson_multigrid_contract` 与 `poisson_multigrid_analytic` 属于 CTest。
-[解析验证记录](../../validation/gravity/results/p2-20260922/README.md)保存网格序列、CGS 尺度、弱扰动与失败检查的输入和结果。
+[解析验证记录](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/gravity/results/p2-20260922/README.md)保存网格序列、CGS 尺度、弱扰动与失败检查的输入和结果。

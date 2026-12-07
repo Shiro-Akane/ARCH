@@ -2079,36 +2079,14 @@ void test_rk3_production_lane_uses_shared_plan()
 
 void test_rkl_production_lanes_use_shared_plan()
 {
-    const std::string rkl1 = read_source(
-        "src/numerics/diffusion/RKL1TimeIntegrator.h");
-    const std::string rkl2 = read_source(
-        "src/numerics/diffusion/RKL2TimeIntegrator.h");
-    const std::string stages = read_source(
-        "src/numerics/diffusion/DiffusionAMRStages.h");
-    expect(rkl1.find("advance_single_rkl(") != std::string::npos
-               && rkl1.find("RklMethod::RKL1") != std::string::npos,
-           "single RKL1 routes through shared descriptor executor");
-    expect(rkl2.find("advance_single_rkl(") != std::string::npos
-               && rkl2.find("RklMethod::RKL2") != std::string::npos,
-           "single RKL2 routes through shared descriptor executor");
-    expect(rkl1.find("advance_amr_rkl1(") != std::string::npos
-               && rkl1.find("advance_amr_rkl(amr_ctrl")
-                      != std::string::npos
-               && rkl1.find("RklMethod::RKL1") != std::string::npos,
-           "multi RKL1 routes through shared descriptor executor");
-    expect(rkl2.find("advance_amr_rkl2(") != std::string::npos
-               && rkl2.find("advance_amr_rkl(amr_ctrl")
-                      != std::string::npos
-               && rkl2.find("RklMethod::RKL2") != std::string::npos,
-           "multi RKL2 routes through shared descriptor executor");
-    expect(source_occurrences(stages, "execute_single_rkl1_lane(") == 1
-               && source_occurrences(stages,
-                                     "execute_single_rkl2_lane(") == 1
-               && source_occurrences(stages,
-                                     "execute_multi_rkl1_lane(") == 1
-               && source_occurrences(stages,
-                                     "execute_multi_rkl2_lane(") == 1,
-           "all four RKL production routes consume runtime-tested seams");
+    const auto driver = read_source("src/driver/stages/DriverStages.h");
+    const auto stages = read_source("src/numerics/diffusion/DiffusionAMRStages.h");
+    expect(driver.find("Numerics::Diffusion::advance_single_rkl(") != std::string::npos
+               && driver.find("Numerics::Diffusion::advance_amr_rkl(") != std::string::npos
+               && driver.find("scheduler::execute_rkl_lane(") != std::string::npos,
+           "the driver sends its selected method to the single, composite and device lanes");
+    expect(source_occurrences(stages, "execute_rkl_lane(") == 2,
+           "both host executors pass their selected method to the shared scheduler");
     expect(stages.find("execute_rkl_stage(") == std::string::npos
                && stages.find("rotate_slots(") == std::string::npos,
            "RKL physical adapters retain no private scheduler loop");
@@ -2212,17 +2190,6 @@ void test_production_lane_fingerprints_and_authority_absence()
                && sync.find("member, handles)")!=std::string::npos
                && sync.find("publish_ghost(")==std::string::npos,
            "shared boundary owner completes actual physical/exchange data while scheduler owns GhostValid");
-
-    const std::string rkl1 = read_source(
-        "src/numerics/diffusion/RKL1TimeIntegrator.h");
-    const std::string rkl2 = read_source(
-        "src/numerics/diffusion/RKL2TimeIntegrator.h");
-    expect(rkl1.find("for (") == std::string::npos
-               && rkl2.find("for (") == std::string::npos,
-           "RKL policy adapters retain no second stage loop");
-    expect(source_occurrences(rkl1, "RklMethod::RKL1") == 2
-               && source_occurrences(rkl2, "RklMethod::RKL2") == 2,
-           "single and multi RKL wrappers select their exact method");
 
     const std::string diffusion = read_source(
         "src/numerics/diffusion/DiffusionAMRStages.h");

@@ -72,6 +72,7 @@ order为x1-fastest，三维索引 (k*Ny+j)*Nx+i。
 
 data.coordinates.version="1"明确native-grid轴、native-orthonormal速度和原生轴单位；
 角坐标为rad、长度为cm。初始化点通过共享Grid展开为真实Cartesian PointCoords。
+能力公告的 `extensions.initialSampling.fieldCountByGeometry` 按几何列出一至三维的字段数。旧字段 `fieldCountByDimension` 保留默认序列 `[6,7,8]`。
 原生二维 cylindrical 使用 `(r,z)` 长度轴，保留三个物理速度与 `VELZ` 方位速度指标。初态／AMR 预览在 CPU 上执行；演化的 CPU／CUDA 受测范围见[功能清单](../../../docs/Features.zh-CN.md)。新 chart、三动量及旧产物拒绝规则统一见[坐标与边界约定](../../../docs/guides/UserBoundaries.zh-CN.md)，二维 spherical 保持 `(r,phi)` 极平面。
 非活动坐标由Grid的规则记录，不将所有x3一概解释为物理z。
 BurnOneZone标为uniform-state，不能把重复采样解释为反应轨迹。
@@ -118,17 +119,13 @@ graphicalBindings?: { version: "1", items }
 
 `configRevision` 是 **实际收到的原始 UTF-8 字节**的 SHA-256。换行、注释或空格变化也会改变摘要。Host 可与提交前的摘要比较，用于丢弃过期结果。
 
-当前新增接口与单位的实际响应见 [configuration 示例](../examples/configuration/README.md)。以下 初始采样与二维预览 示例保留为原交付归档，其中旧的 `unit=null` 不代表本版本仍未提供标准场单位：
-
-- [CellularDet 完整成功、EOS 失败、方向拒绝与超限响应](../examples/core-b/README.md)：包含对应输入与复现命令。
-- [Sod 成功响应](../examples/sod.json)：使用 `simulation/Sod/Sod.par`，4 个采样点。
-- [EOS 文件缺失响应](../examples/missing-eos.json)：同一输入末尾追加 `eos_type = helmholtz` 和 `eos_table_path = missing-eos-table.dat`。保留已确认的网格和 AMR 配置，场数据为 `null`。
+上面的 Sod 和 CellularDet 命令直接输出当前程序的响应。测试保留了二维采样方向、EOS 失败和超限的[协议夹具](../../../tests/api/fixtures/grid)。
 
 命令参数、编码、输入大小等错误可能发生在请求建立之前，此时 `identity/state/data` 为 `null`，也可能没有 `execution`。配置解析失败时，`state.configuration=not_loaded`；解析成功后的错误尽量保留已确认的状态，`data` 仍为 `null`。`status=error` 不发布部分曲线。
 
 ### Sod 初态检查：参数与位置绑定
 
-调用方式不变；执行到 Sod Setup 后，响应自动附带两个可选扩展。已有一维字段及含义保持不变，扩展与曲线共用同一份 `identity`。能力声明与完整示例见 [Sod 初态检查 示例](../examples/core-a/README.md)。
+调用方式不变；执行到 Sod Setup 后，响应自动附带两个可选扩展。已有一维字段及含义保持不变，扩展与曲线共用同一份 `identity`。[Sod 参数夹具](../../../tests/api/fixtures/parameters)覆盖显式值、缺省值与非法输入。
 
 能力查询的 `extensions.parameterMetadata`、`extensions.graphicalBindings` 分别提供 `version="1"` 及覆盖的 case/key 或 binding ID。客户端只启用自己支持的扩展版本；扩展不存在或版本未知时，仍可使用基础一维预览。顶层 `markers=true` 表示当前支持集合中已提供位置标记；其精确范围由扩展声明决定。`parameterTracing=false` 继续表示没有完整参数追踪。
 

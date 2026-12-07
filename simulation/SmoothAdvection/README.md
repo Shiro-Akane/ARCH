@@ -13,7 +13,7 @@ and [AMR inputs](../../validation/amr/inputs). They exercise reconstruction
 accuracy, transport across refinement boundaries and restart continuity using
 the same initializer.
 
-The [hydro](../../validation/hydro/README.md) and
-[AMR](../../validation/amr/README.md) summaries own reference methods and results.
+The [hydro](../../validation/README.md#hydrodynamics) and
+[AMR](../../validation/README.md#adaptive-mesh-refinement) summaries own reference methods and results.
 The backend manifest includes the native cylindrical axial convergence group;
 inputs are not duplicated in this directory.

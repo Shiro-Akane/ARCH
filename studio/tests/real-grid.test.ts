@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';
 import {validateCorePreview,validateModelCapabilities} from '../src/host/previewValidation.ts';
 import {realInitGrid,gridPoint,sampleEdges} from '../src/data/RealInitPreviewProvider.ts';
-const fixture=(name:string)=>JSON.parse(readFileSync(new URL('../../src/api/examples/core-b/'+name+'.json',import.meta.url),'utf8'));
+const fixture=(name:string)=>JSON.parse(readFileSync(new URL('../../tests/api/fixtures/grid/'+name+'.json',import.meta.url),'utf8'));
 test('actual Core B non-square responses preserve axes and j*Nx+i in both directions',()=>{
  for(const name of ['cellular-x1','cellular-x2']){const core=fixture(name);validateCorePreview(core,core.identity,core.data.sampling.shape);const result={core} as never;
  for(const field of core.data.fields){const g=realInitGrid(result,field.key);assert.notEqual(g.width,g.height);for(let j=0;j<g.height;j++)for(let i=0;i<g.width;i++){const point=gridPoint(g,g.x[i],g.y[j]);assert.ok(point);assert.equal(point.index,j*g.width+i);assert.equal(g.values[point.index],field.values[j*g.width+i]);}}
@@ -16,7 +16,7 @@ test('real structured errors retain identity and state without data',()=>{for(co
 test('bin centers map to heatmap edges without half-sample shift',()=>{const x=Float64Array.of(2.56,7.68,12.8,17.92,23.04);const edges=sampleEdges(x);assert.equal(edges.length,6);assert.ok(Math.abs(edges[0])<1e-12);assert.ok(Math.abs(edges[5]-25.6)<1e-12);for(let i=0;i<x.length;i++)assert.ok(Math.abs((edges[i]+edges[i+1])/2-x[i])<1e-12);});
 
 test('Core UI additive units contract preserves real Cellular 2D validation',()=>{
- const core=JSON.parse(readFileSync(new URL('../../src/api/examples/configuration/preview-cellular.json',import.meta.url),'utf8'));
+ const core=JSON.parse(readFileSync(new URL('../../tests/api/fixtures/grid/preview-cellular.json',import.meta.url),'utf8'));
  validateCorePreview(core,core.identity,core.data.sampling.shape);
  assert.equal(core.data.sampling.fixedCoordinates[0].unit,'cm');assert.equal(core.data.axes[0].unit,'cm');
  core.data.sampling.fixedCoordinates[0].unit=42;assert.throws(()=>validateCorePreview(core,core.identity));

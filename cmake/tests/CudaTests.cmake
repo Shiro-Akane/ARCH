@@ -19,7 +19,7 @@ if(MSVC)
     set(arch_cuda_host_language_option "/TP")
 else()
     set(arch_cuda_burn_host_options
-        "-Xcompiler=-march=native,-fno-inline,-fno-tree-vectorize,-fno-tree-slp-vectorize")
+        "-Xcompiler=-fno-inline,-fno-tree-vectorize,-fno-tree-slp-vectorize")
     set(arch_cuda_host_language_option "-x c++")
 endif()
 
@@ -156,7 +156,7 @@ foreach(custom_id IN LISTS ARCH_CUSTOM_CUDA_IDS)
             tests/cuda/generated/test_generated_sparse_burn.cpp
             tests/cuda/generated/test_generated_sparse_burn_factory.cu)
         arch_configure_generated_cuda_test(${sparse_test} "${custom_id}")
-        target_link_libraries(${sparse_test} PRIVATE arch_build_contract arch_cuda_sparse_provider)
+        target_link_libraries(${sparse_test} PRIVATE arch_klu arch_cuda_sparse_provider)
     endif()
     if(ARCH_CUSTOM_AUXILIARY_${custom_id} EQUAL 1
        AND ARCH_CUSTOM_EQUATIONS_${custom_id} LESS_EQUAL 31)
@@ -183,16 +183,12 @@ foreach(custom_id IN LISTS ARCH_CUSTOM_CUDA_IDS)
 endforeach()
 
 # Backend resource ownership, AMR transactions and geometric leaves.
-add_executable(arch_cuda_math_classification tests/cuda/numerics/test_math_classification.cu)
-arch_configure_cuda_math_test(arch_cuda_math_classification)
-target_link_libraries(arch_cuda_math_classification PRIVATE arch_build_contract CUDA::cudart)
-add_test(NAME cuda_math_classification COMMAND arch_cuda_math_classification)
-set_tests_properties(cuda_math_classification PROPERTIES SKIP_RETURN_CODE 77)
-add_executable(arch_cuda_fixed_array_fill tests/cuda/runtime/test_fixed_array_fill.cu)
-arch_configure_cuda_math_test(arch_cuda_fixed_array_fill)
-target_link_libraries(arch_cuda_fixed_array_fill PRIVATE arch_build_contract CUDA::cudart)
-add_test(NAME cuda_fixed_array_fill COMMAND arch_cuda_fixed_array_fill)
-set_tests_properties(cuda_fixed_array_fill PROPERTIES SKIP_RETURN_CODE 77)
+add_executable(arch_cuda_floating_point_bits tests/cuda/numerics/test_floating_point_bits.cu)
+arch_configure_cuda_math_test(arch_cuda_floating_point_bits)
+target_link_libraries(arch_cuda_floating_point_bits PRIVATE arch_build_contract CUDA::cudart)
+add_test(NAME cuda_math_classification COMMAND arch_cuda_floating_point_bits classification)
+add_test(NAME cuda_fixed_array_fill COMMAND arch_cuda_floating_point_bits fill)
+set_tests_properties(cuda_math_classification cuda_fixed_array_fill PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(arch_cuda_conservative_acceptance
     tests/cuda/numerics/test_conservative_acceptance.cu)
 target_link_libraries(arch_cuda_conservative_acceptance PRIVATE arch_build_contract CUDA::cudart)
@@ -234,7 +230,7 @@ add_test(NAME cuda_grid_metrics_cache COMMAND arch_cuda_grid_metrics_cache)
 set_tests_properties(cuda_grid_metrics_cache PROPERTIES SKIP_RETURN_CODE 77)
 if(TARGET arch_cuda_sparse_provider)
     add_executable(arch_cuda_sparse_burn_factory tests/cuda/microphysics/linalg/test_cuda_sparse_burn_factory.cpp)
-    target_link_libraries(arch_cuda_sparse_burn_factory PRIVATE arch_cuda_backend CUDA::cudart)
+    target_link_libraries(arch_cuda_sparse_burn_factory PRIVATE arch_klu arch_cuda_backend CUDA::cudart)
     add_test(NAME cuda_sparse_burn_factory COMMAND arch_cuda_sparse_burn_factory)
     set_tests_properties(cuda_sparse_burn_factory PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(arch_cuda_sparse_be_nr_batch tests/cuda/microphysics/linalg/test_sparse_be_nr_batch.cu)
@@ -419,7 +415,7 @@ target_compile_definitions(arch_cuda_burn_policy_parity PRIVATE
 # their actual objects without requiring the unrelated runtime/Hydro
 # matrix or compiling a second copy of any owner implementation.
 target_link_libraries(arch_cuda_burn_policy_parity PRIVATE
-    arch_cuda_backend_eos_helm
+    arch_klu arch_cuda_backend_eos_helm
     arch_cuda_backend_eos_species
     arch_cuda_backend_eos_utils
     arch_build_contract CUDA::cudart)
@@ -432,7 +428,7 @@ target_include_directories(arch_cuda_burn_controller_parity PRIVATE
 target_compile_definitions(arch_cuda_burn_controller_parity PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(arch_cuda_burn_controller_parity PRIVATE
-    arch_cuda_backend_eos_helm arch_cuda_backend_eos_species
+    arch_klu arch_cuda_backend_eos_helm arch_cuda_backend_eos_species
     arch_cuda_backend_eos_utils arch_build_contract CUDA::cudart)
 add_test(NAME burn_controller_parity COMMAND arch_cuda_burn_controller_parity)
 set_tests_properties(burn_controller_parity PROPERTIES SKIP_RETURN_CODE 77)
@@ -458,11 +454,11 @@ set_source_files_properties(tests/cuda/hydro/test_cuda_hydro_block.cu
     PROPERTIES
         LANGUAGE CXX
         COMPILE_FLAGS "${arch_cuda_host_language_option}")
-arch_configure_cuda_math_test(arch_cuda_hydro_block "${arch_cuda_host_native_option}")
+arch_configure_cuda_math_test(arch_cuda_hydro_block)
 target_compile_definitions(arch_cuda_hydro_block PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(arch_cuda_hydro_block PRIVATE
-    arch_cuda_backend arch_solver_dispatch CUDA::cudart)
+    arch_klu arch_cuda_backend arch_solver_dispatch CUDA::cudart)
 add_executable(arch_cuda_multiblock_hydro
     tests/cuda/hydro/test_cuda_multiblock_hydro.cu)
 set_source_files_properties(tests/cuda/hydro/test_cuda_multiblock_hydro.cu
@@ -495,7 +491,7 @@ target_include_directories(arch_cuda_multiblock_burn PRIVATE
 target_compile_definitions(arch_cuda_multiblock_burn PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(arch_cuda_multiblock_burn PRIVATE
-    arch_cuda_backend arch_solver_dispatch arch_driver_runtime)
+    arch_klu arch_cuda_backend arch_solver_dispatch arch_driver_runtime)
 add_executable(arch_cuda_store_lifecycle
     tests/cuda/runtime/test_cuda_store_lifecycle.cpp)
 target_compile_features(arch_cuda_store_lifecycle PRIVATE cxx_std_20)
@@ -513,7 +509,7 @@ target_link_libraries(arch_cuda_amr_exchange PRIVATE
 add_executable(arch_cuda_diffusion_rkl_parity
     tests/cuda/numerics/test_diffusion_rkl_parity.cu
     tests/cuda/numerics/test_diffusion_rkl_tabular.cu)
-arch_configure_cuda_math_test(arch_cuda_diffusion_rkl_parity "${arch_cuda_host_native_option}")
+arch_configure_cuda_math_test(arch_cuda_diffusion_rkl_parity)
 target_link_libraries(arch_cuda_diffusion_rkl_parity PRIVATE
     arch_cuda_backend)
 add_executable(arch_cuda_boundary_plan_parity
@@ -522,8 +518,7 @@ arch_configure_cuda_math_test(arch_cuda_boundary_plan_parity)
 add_executable(arch_cuda_policy_resolution
     tests/cuda/runtime/test_cuda_policy_resolution.cu)
 arch_configure_cuda_math_test(arch_cuda_policy_resolution)
-target_link_libraries(arch_cuda_policy_resolution PRIVATE
-    arch_build_contract)
+target_link_libraries(arch_cuda_policy_resolution PRIVATE arch_klu)
 # Bound test compiler/linker concurrency independently of registration below.
 if(ARCH_CUDA_HEAVY_JOB_POOL)
     # Focused CUDA validation is outside the production ARCH target,

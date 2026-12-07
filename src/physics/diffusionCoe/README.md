@@ -12,7 +12,7 @@ Preserve its source attribution and the applicable
 [retained license](../../../LICENSES/AMReX-Astro-Microphysics.txt).
 
 See the [Reference](../../../docs/Reference.md) and
-[diffusion validation](../../../validation/diffusion/README.md).
+[diffusion validation](../../../validation/README.md#diffusion).
 
 The current stellar closure supplies thermal conductivity only. Its caller in
 [DiffFlux.h](../../numerics/diffusion/DiffFlux.h) leaves stellar viscosity and

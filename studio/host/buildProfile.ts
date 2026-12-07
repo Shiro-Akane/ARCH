@@ -13,6 +13,7 @@ import {constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {checkedPath,selectedPath} from './files.ts';
 import type {BuildProfile} from '../src/host/contracts.ts';
+export type {SiteBuildTools} from './buildEnvironment.ts';
 export const CMAKE='/usr/bin/cmake';
 export function profileFingerprint(p:BuildProfile){return createHash('sha256').update(JSON.stringify(p)).digest('hex');}
 export async function validateProfile(root:string,p:BuildProfile,cmake=CMAKE,tools?:WindowsHostTools){

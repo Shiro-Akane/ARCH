@@ -12,7 +12,7 @@
 | Access | Open |
 | Language | English / eng |
 | Keywords | hydrodynamics; adaptive mesh refinement; CUDA; reactive flows; nuclear reaction networks; scientific computing; ARCH Studio |
-| Related work / identifier | [GitHub v1.3.0 Release](https://github.com/Shiro-Akane/ARCH/releases/tag/v1.3.0)，关系可用 Is supplement to，类型 Software |
+| Related work / identifier | GitHub v1.3.0 Release（[标签源码](https://github.com/Shiro-Akane/ARCH/tree/v1.3.0)），关系可用 Is supplement to，类型 Software |
 | Repository | [Shiro-Akane/ARCH](https://github.com/Shiro-Akane/ARCH) |
 | Source commit | `3063d883c1d7abf0b6bce5bb31df05af0a49cbac` |
 | 本版本 DOI | [10.5281/zenodo.23503925](https://doi.org/10.5281/zenodo.23503925)，用于引用 ARCH 1.3.0 |
@@ -42,6 +42,6 @@ AI-assisted tools were used for bug tracking and fixes, review of tolerance sett
 ## 引用与验收依据
 
 - [v1.3.0 发布说明](../releases/V1.3.0.md)与[中文说明](../releases/V1.3.0.zh-CN.md)。
-- [v1.3.0 验证记录](../../validation/backend/results/release-readiness/REL6CandidateAcceptance-20261020.json)：各检查的输入、构建身份与结果。
+- [v1.3.0 验证记录](https://github.com/Shiro-Akane/ARCH/blob/v1.4.1/validation/backend/results/release-readiness/REL6CandidateAcceptance-20261020.json)：各检查的输入、构建身份与结果。
 - [构建指南](../guides/Build.md)、[Studio 指南](../guides/Studio.md)、[法律索引](../legal/README.md)。
 - [AI 使用说明](AI_USAGE.md)。

@@ -27,6 +27,7 @@
 #include <numbers>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -331,7 +332,7 @@ std::vector<FluidState> run_route(DiffFunction::RKLOrder order, bool batched, st
                     +static_cast<long double>(value.mom_w)*value.mom_w)/(2.0L*value.rho);
             }
     const auto boundary_plan = make_boundary_plan(mode);
-    std::vector<arch::cuda::CudaBlockBinding> bindings(count);
+    std::vector<arch::backend::BackendTopologyBinding> bindings(count);
     for (std::size_t index = 0; index < bindings.size(); ++index)
         bindings[index] = {
             &blocks[index], handles[index], storage[index], &boundary_plan};
@@ -425,6 +426,24 @@ std::vector<FluidState> run_route(DiffFunction::RKLOrder order, bool batched, st
         const arch::scheduler::RklStageDescriptor& descriptor,
         arch::state::CompletionToken token) {
         const auto before = backend->counters();
+        if (batched && count == 3 && descriptor.stage == 1) {
+            const auto rejected = [&](const auto& candidate_plan, const auto& candidate_stage) {
+                try {
+                    (void)backend->execute_diffusion_stage_batch(
+                        current, candidate_plan, candidate_stage, dt, dt_fe, token);
+                } catch (const std::invalid_argument& error) {
+                    return std::string_view(error.what()) == "invalid diffusion stage contract";
+                }
+                return false;
+            };
+            using arch::scheduler::RklMethod;
+            const auto other = plan.method == RklMethod::RKL1 ? RklMethod::RKL2 : RklMethod::RKL1;
+            const auto wrong_order = arch::scheduler::make_rkl_plan(other, stages);
+            require(rejected(wrong_order, wrong_order.stages.front()), "CUDA accepted a mismatched RKL order");
+            auto wrong_stage = descriptor;
+            wrong_stage.output_slot = StateSlot::Current;
+            require(rejected(plan, wrong_stage), "CUDA accepted a mismatched RKL stage");
+        }
         if (batched) (void)backend->execute_diffusion_stage_batch(current, plan, descriptor, dt, dt_fe, token);
         else
         for (const auto& access : current)

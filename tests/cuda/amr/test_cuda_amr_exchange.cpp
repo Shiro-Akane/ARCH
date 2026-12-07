@@ -265,7 +265,7 @@ void run_dimension(int dimension, const std::string& geometry)
     species.add_species("trace", 12.0, 6.0, 1.4, 1.0);
     species.add_species("zero", 16.0, 8.0, 1.4, 1.0);
     IdealGas eos(1.4, species);
-    std::vector<arch::cuda::CudaBlockBinding> bindings;
+    std::vector<arch::backend::BackendTopologyBinding> bindings;
     bindings.reserve(active.size());
     for (std::size_t index = 0; index < active.size(); ++index) {
         bindings.push_back({
@@ -483,7 +483,7 @@ void run_coordinate_seam(int dimension, const std::string& geometry)
     const auto boundary = make_boundary_plan(dimension);
     std::vector<amr::BlockHandle> handles;
     std::vector<arch::backend::StorageGeneration> storage;
-    std::vector<arch::cuda::CudaBlockBinding> bindings;
+    std::vector<arch::backend::BackendTopologyBinding> bindings;
     arch::backend::StorageGenerationIssuer issuer{3000};
     for (std::size_t index = 0; index < active.size(); ++index) {
         auto& block = control.pool->GetBlock(active[index]);

@@ -3,7 +3,7 @@
  * Validate project snapshots and capabilities before publication; the renderer
  * receives typed file state rather than Node filesystem/process access.
  */
-import {hostEndpoint} from './desktop.ts';
+import {hostEndpoint,hostHeaders} from './desktop.ts';
 import {PROTOCOL_VERSION} from './contracts.ts';
 import type {LocalHostAdapter,ProjectSnapshot} from './contracts.ts';
 function record(v:unknown):v is Record<string,unknown>{return typeof v==='object'&&v!==null&&!Array.isArray(v);}
@@ -28,7 +28,7 @@ export class HttpLocalHostAdapter implements LocalHostAdapter {
  constructor(base=hostEndpoint,transport:typeof fetch=(...args)=>fetch(...args)){const url=new URL(base);if(url.protocol!=='http:'||url.hostname!=='127.0.0.1'||url.username||url.password||url.search||url.hash||url.pathname!=='/')throw new Error('Local Host URL must be a loopback HTTP origin');this.base=url.origin;this.transport=transport;}
  private async request(refresh:boolean):Promise<ProjectSnapshot>{
   let response:Response;
-  try{response=await this.transport(this.base+(refresh?'/api/project/refresh':'/api/project'),{method:refresh?'POST':'GET',headers:{'X-ARCH-Studio':'1','X-ARCH-Protocol':PROTOCOL_VERSION},credentials:'omit',redirect:'error',signal:AbortSignal.timeout(10000)});}catch{throw new Error('Local Host unavailable. Start the local service and check its authorized UI origin.');}
+  try{response=await this.transport(this.base+(refresh?'/api/project/refresh':'/api/project'),{method:refresh?'POST':'GET',headers:{...hostHeaders},credentials:'omit',redirect:'error',signal:AbortSignal.timeout(10000)});}catch{throw new Error('Local Host unavailable. Start the local service and check its authorized UI origin.');}
   if(!response.ok)throw new Error(`Local Host request failed (${response.status}); previous session retained.`);
   if(!response.headers.get('content-type')?.includes('application/json'))throw new Error('Malformed Local Host response');
   const reader=response.body?.getReader();if(!reader)throw new Error('Empty Local Host response');let bytes=0;const chunks:Uint8Array[]=[];

@@ -708,18 +708,14 @@ inline void advance_single_rkl(
     const auto rotate = [&](arch::state::SlotRotation rotation) {
         rotate_single_block(block, rotation);
     };
-    if (method == RklMethod::RKL1) {
-        (void)execute_single_rkl1_lane(
-            binding.context, binding.handles, stages, executor, reflux,
-            boundary, rotate);
-    } else {
-        (void)execute_single_rkl2_lane(
-            binding.context, binding.handles, stages, executor, reflux,
-            boundary, rotate);
-    }
+    (void)execute_rkl_lane(binding.context, binding.handles, method, stages,
+                           executor, reflux, boundary, rotate);
 }
 
 } // namespace detail
+
+using detail::advance_single_rkl;
+using detail::order_for;
 
 /**
  * Advance all AMR leaves through an RKL polynomial.  RKL2 re-evaluates the
@@ -865,15 +861,8 @@ inline void advance_amr_rkl(amr::AMRControl& amr_ctrl, double dt, double dt_diff
                     detail::rotate_single_block(block, rotation);
                 }
             };
-    if (method == RklMethod::RKL1) {
-        (void)execute_multi_rkl1_lane(
-            binding.context, binding.handles, stages, executor, reflux,
-            boundary, rotate);
-    } else {
-        (void)execute_multi_rkl2_lane(
-            binding.context, binding.handles, stages, executor, reflux,
-            boundary, rotate);
-    }
+    (void)execute_rkl_lane(binding.context, binding.handles, method, stages,
+                           executor, reflux, boundary, rotate);
     detail::synchronize(amr_ctrl, boundary_condition, &amr::Block::fluid_state);
     const arch::state::StateVersion final_version =
         binding.context.ledger.inspect(

@@ -7,7 +7,7 @@ recipe can provide `build_network(pynucastro)`.
 The [custom-network guide](../../src/physics/network/custom/README.md) explains
 generation, registration, solver selection and package contents. Prepare the
 tested Python/pynucastro environment using the
-[network setup](../../validation/network/README.md#reproduce-the-records), then
+[network setup](../../validation/README.md#burning-and-networks), then
 run the [generator](../../tools/network/GenerateNetwork.py).
 
 This is an editable starting recipe. Preserve the recipe used for a calculation

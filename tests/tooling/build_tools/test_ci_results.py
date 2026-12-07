@@ -18,8 +18,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from check_ci_results import (CPU_COVERAGE_ANCHORS, DRIVER_CUDA_COVERAGE_ANCHORS,
                               check_inventory, check_junit, check_node_tap,
-                              check_studio_scope, check_native_scope, check_tooling_result, main,
-                              scope_path_requires_studio, scope_path_requires_native)
+                              check_scope, check_tooling_result, main, scope_path_requires)
 
 
 class CiResultTests(unittest.TestCase):
@@ -48,80 +47,117 @@ class CiResultTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_tooling_result(result)
 
-    def test_native_scope_excludes_docs_but_keeps_all_scientific_and_build_inputs(self):
-        for path in ("README.md", "docs/Reference.md", "docs/notes.txt", "NOTICE.txt",
-                     "studio/README.md", "src/api/docs/PreviewApi.md", "tools/README.md", ".github/workflows/README.md",
-                     "validation/backend/results/release-readiness/Acceptance.json",
-                     "studio/tests/build-fixture.ts", "studio/tests/host-build.test.ts"):
-            with self.subTest(document=path):
-                self.assertFalse(scope_path_requires_native(path))
-        for path in ("src/numerics/update.h", "src/physics/gravity.cpp", "src/cuda/update.cu",
-                     "tests/host/case.cpp", "tests/cuda/case.cu", "tests/tooling/check.py",
-                     "validation/amr/gpu_cases.json", "simulation/Sod/Sod.par",
-                     "validation/backend/results/release-readiness/input.par",
-                     "validation/backend/results/release-readiness/inputs/config.json",
-                     "validation/backend/results/release-readiness.json",
-                     "CMakeLists.txt", "cmake/notes.md",
-                     ".github/workflows/ci.yml", "config/parameters.txt", "unknown",
-                     "requirements.txt", "notes/todo.txt", "studio/src/App.tsx",
-                     "studio/host/buildRunner.ts", "studio/tests/nested/helper.ts",
-                     "studio/tests/fixtures/schema.json", "studio/tests/fixture.mjs",
-                     "studio/tests/native.cpp", "studio/tests/input.par"):
-            with self.subTest(native_input=path):
-                self.assertTrue(scope_path_requires_native(path))
+    def test_path_consumers_select_native_and_studio(self):
+        # Each row states both expected consumers independently of the checker.
+        for native, studio, paths in (
+            (False, False, ("README.md", "README.txt", "LICENSE.txt", "NOTICE.txt", "docs/design.rst",
+                            "docs/notes.txt", "notes/guide.md", "studio/README.md", "src/api/docs/PreviewApi.md",
+                            "cmake/README.md", "tools/README.md", ".github/workflows/README.md",
+                            "validation/README.md")),
+            (False, True, ("studio/tests/build-fixture.ts", "studio/tests/host-build.test.ts")),
+            (True, False, ("src/cuda/kernel.cu", "src/numerics/update.h", "src/physics/gravity.cpp",
+                           "tests/cuda/device.cu", "tests/host/case.cpp", "validation/run.py",
+                           "validation/backend/cases.json", "validation/gravity/inputs/jens-short-contract.json")),
+            (True, True, ("src/grid/grid.cpp", "src/amr/refine.cpp", "src/driver/step.cpp", "src/io/writer.cpp",
+                          "src/api/client.cpp", "include/arch/header.hpp", "simulation/Sod/Sod.par",
+                          "tests/api/fixtures/configuration/sod-valid.par", "tests/api/fixtures/parameters/explicit.json",
+                          "tests/api/fixtures/grid/response-limit.json", "tests/api/fixtures/workflow/sod-mesh.json",
+                          "tests/tooling/check.py", "CMakeLists.txt", "cmake/toolchain.cmake", "cmake/notes.md",
+                          ".github/workflows/ci.yml", ".github/workflows/notes.txt", "tools/check_ci_results.py",
+                          "tools/not-a-readme.md", "tools/requirements.txt", "build/notes.txt",
+                          "config/settings.txt", "cmake/notes.txt", "requirements.txt", "notes/todo.txt",
+                          "src/numerics", "notes/todo.MD", "unknown", "studio/src/App.tsx",
+                          "studio/host/buildRunner.ts", "studio/tests/nested/helper.ts",
+                          "studio/tests/fixtures/schema.json", "studio/tests/fixture.mjs", "studio/tests/native.cpp",
+                          "studio/tests/input.par", None, "", "/README.md", "../README.md", "docs/../README.md",
+                          "docs//README.md", "./README.md", "docs\\README.md", "README.md\n")),
+        ):
+            for path in paths:
+                for lane, expected in (("native", native), ("studio", studio)):
+                    with self.subTest(path=path, lane=lane):
+                        self.assertEqual(scope_path_requires(path, lane), expected)
 
-    def test_both_scopes_reject_noncanonical_paths_and_malformed_refs(self):
-        for path in (None, "", "/README.md", "../README.md", "docs/../README.md",
-                     "docs//README.md", "./README.md", "docs\\README.md", "README.md\n"):
-            for predicate in (scope_path_requires_native, scope_path_requires_studio):
-                with self.subTest(path=path, predicate=predicate):
-                    self.assertTrue(predicate(path))
-        for check in (check_native_scope, check_studio_scope):
-            for base, head in ((None, "HEAD"), ("a" * 40, "HEAD\n"),
-                               ("a" * 40 + "\n", "HEAD"), ("a" * 40, "b" * 40 + "\n")):
-                with self.subTest(check=check, base=base, head=head):
-                    self.assertTrue(check(base, head)["required"])
+    def test_unavailable_diff_selects_both_lanes(self):
+        good = "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            for lane in ("native", "studio"):
+                for base, head in (("HEAD", "HEAD"), ("abc", "HEAD"), (None, "HEAD"), ("z"*40, "HEAD"),
+                                   (good+"\n", "HEAD"), (good, "HEAD\n"), (good, good+"\n"),
+                                   (good, None), (good, "main"), (good, "HEAD")):
+                    with self.subTest(lane=lane, base=base, head=head):
+                        result = check_scope(lane, base, head, directory)
+                        self.assertTrue(result["required"])
+                        self.assertEqual(result["changed_paths"], [])
+                        self.assertTrue(result["reason"])
 
     @unittest.skipUnless(shutil.which("git"), "git is required for real diff semantics")
-    def test_native_real_git_docs_mixed_deleted_and_unknown_refs(self):
+    def test_committed_diff_scopes_include_mixed_deleted_and_unknown_paths(self):
         root, git = self.git_repo()
-        (root / "studio").mkdir()
-        (root / "src/numerics").mkdir(parents=True)
-        (root / "studio/README.md").write_text("guide\n")
-        (root / "src/numerics/operator.h").write_text("int active;\n")
-        git("add", "-A"); git("commit", "-qm", "base")
-        base = self.head_of(root)
-        (root / "studio/README.md").write_text("updated guide\n")
-        git("add", "-A"); git("commit", "-qm", "docs")
-        docs = self.head_of(root)
-        for check in (check_native_scope, check_studio_scope):
-            self.assertFalse(check(base, docs, repo_root=root)["required"])
-            self.assertTrue(check(docs, docs, repo_root=root)["required"])
-            self.assertTrue(check("0" * 40, docs, repo_root=root)["required"])
-        records = root / "validation/backend/results/release-readiness"
-        records.mkdir(parents=True)
-        (records / "Acceptance.json").write_text('{"recorded": true}\n')
-        git("add", "-A"); git("commit", "-qm", "record outcomes")
-        recorded = self.head_of(root)
-        for check in (check_native_scope, check_studio_scope):
-            self.assertFalse(check(docs, recorded, repo_root=root)["required"])
-        (root / "studio/tests").mkdir()
-        (root / "studio/tests/helper.ts").write_text("export const testOnly = true;\n")
-        git("add", "-A"); git("commit", "-qm", "change Node test helper")
-        node_tests = self.head_of(root)
-        self.assertFalse(check_native_scope(recorded, node_tests, repo_root=root)["required"])
-        self.assertTrue(check_studio_scope(recorded, node_tests, repo_root=root)["required"])
-        # The same record accompanied by an input change still requires CPU.
-        (root / "simulation").mkdir()
-        (root / "simulation/input.par").write_text("density = 1\n")
-        git("add", "-A"); git("commit", "-qm", "change input")
-        self.assertTrue(check_native_scope(recorded, self.head_of(root), repo_root=root)["required"])
-        # Deleting numerical code remains a native change, even if every
-        # surviving changed file is documentation.
-        git("rm", "src/numerics/operator.h"); git("commit", "-qm", "delete operator")
-        mixed = check_native_scope(base, self.head_of(root), repo_root=root)
-        self.assertTrue(mixed["required"])
-        self.assertIn("src/numerics/operator.h", mixed["changed_paths"])
+        git("config", "diff.renames", "true")
+
+        def commit(path, content):
+            file = root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(content + "\n", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-qm", path)
+            return self.head_of(root)
+
+        def expect(base, head, native, studio, paths):
+            for lane, expected in (("native", native), ("studio", studio)):
+                with self.subTest(lane=lane, base=base, head=head):
+                    result = check_scope(lane, base, head, root)
+                    self.assertEqual(result["required"], expected)
+                    self.assertEqual(sorted(result["changed_paths"]), sorted(paths))
+
+        source = "studio/engine.cpp"
+        base = commit(source, "int engine;")
+        docs = commit("README.md", "guide")
+        expect(base, docs, False, False, ["README.md"])
+        expect(docs, docs, True, True, [])
+        expect("0"*40, docs, True, True, [])
+        helper = "studio/tests/helper.ts"
+        node = commit(helper, "export const testOnly = true;")
+        expect(docs, node, False, True, [helper])
+        fixture = "validation/amr/inputs/sedov.par"
+        active = commit(fixture, "density = 1")
+        expect(node, active, True, False, [fixture])
+        expect(docs, active, True, True, [helper, fixture])
+        moved = "src/numerics/engine.cpp"
+        (root / moved).parent.mkdir(parents=True)
+        git("mv", source, moved)
+        git("commit", "-qm", "move engine")
+        renamed = self.head_of(root)
+        expect(active, renamed, True, True, [source, moved])
+        git("rm", moved)
+        git("commit", "-qm", "delete source")
+        deleted = self.head_of(root)
+        expect(renamed, deleted, True, False, [moved])
+        shared = "tests/api/fixtures/grid/response-limit.json"
+        api = commit(shared, '{"limit": 512}')
+        expect(deleted, api, True, True, [shared])
+        unknown = commit("unknown/new-input", "data")
+        expect(api, unknown, True, True, ["unknown/new-input"])
+
+        if os.name == "posix":
+            previous = unknown
+            for path in ("docs/line\nbreak.md", "src/numerics/tab\tname.cpp"):
+                unusual = commit(path, "data")
+                expect(previous, unusual, True, True, [path])
+                previous = unusual
+            invalid_utf8 = commit(os.fsdecode(b"docs/invalid-\xff.md"), "data")
+            expect(previous, invalid_utf8, True, True, [])
+
+        # Exercise the same output-file protocol as both workflow jobs.
+        github_output = root / "step-output"
+        for head, required in ((docs, "false"), (unknown, "true")):
+            with patch("check_ci_results.REPO_ROOT", root), contextlib.redirect_stdout(io.StringIO()) as log, \
+                    contextlib.redirect_stderr(io.StringIO()) as diagnostic:
+                self.assertEqual(main(["--scope", "studio", "--base", base, "--head", head,
+                                       "--github-output", str(github_output)]), 0)
+            self.assertEqual(json.loads(log.getvalue())["required"], required == "true")
+            self.assertEqual("NOT_APPLICABLE" in diagnostic.getvalue(), required == "false")
+        self.assertEqual(github_output.read_text().splitlines(), ["required=false", "required=true"])
 
     def test_driver_cuda_requires_real_device_coverage_and_rejects_skips(self):
         # Independent literal prevents a self-consistent group union from
@@ -171,6 +207,15 @@ class CiResultTests(unittest.TestCase):
                        self.node_report() + "Bail out! interrupted\n"):
             with self.subTest(report=report), self.assertRaises(ValueError):
                 check_node_tap(report)
+
+    def test_complete_failed_and_truncated_tap_have_distinct_diagnostics(self):
+        failed = self.node_report(passed=1, failed=1).replace("ok 2 - second", "not ok 2 - second")
+        with self.assertRaisesRegex(ValueError, "failed test"):
+            check_node_tap(failed)
+        with self.assertRaisesRegex(ValueError, "does not match completed entries"):
+            check_node_tap(failed.replace("not ok 2 - second\n", ""))
+        with self.assertRaisesRegex(ValueError, "missing or repeated Node TAP counter"):
+            check_node_tap(failed.split("# fail")[0])
 
     def test_node_cli_failure_controls(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -335,102 +380,9 @@ class CiResultTests(unittest.TestCase):
         return subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
                               stdout=subprocess.PIPE, text=True).stdout.strip()
 
-    def test_studio_scope_only_known_unrelated_paths_may_skip(self):
-        # Documentation outside Studio/API text, standalone numerical code,
-        # Core-only tests and scientific validation tooling may skip Studio.
-        for path in ("README.md", "docs/design.rst", "docs/notes.txt", "notes/guide.md",
-                     "README.txt", "LICENSE.txt", "NOTICE.txt", "studio/README.md", "src/api/README.md",
-                     "tools/README.md", "cmake/README.md", ".github/workflows/README.md",
-                     "src/numerics/eos.py", "src/physics/gravity.cpp", "src/cuda/kernel.cu",
-                     "tests/host/host_case.cpp", "tests/cuda/device_case.cu", "validation/run.py"):
-            with self.subTest(skippable=path):
-                self.assertFalse(scope_path_requires_studio(path))
-        # Studio UI/API docs, interfaces, core/data/grid/amr/driver/io, include,
-        # simulation, cmake/workflow/config/build/tooling and unknown paths stay.
-        # Protected build/tool/config/workflow directories win over any doc
-        # suffix, and .txt is documentation only under docs/ or with an explicit
-        # README/LICENSE/NOTICE basename, so ambiguous notes/todo.txt stays.
-        for path in ("studio/ui/main.cpp", "src/api/client.cpp", "src/grid/grid.cpp", "src/amr/refine.cpp",
-                     "src/driver/step.cpp", "src/io/writer.cpp", "include/arch/header.hpp",
-                     "simulation/run.cc", "CMakeLists.txt", "cmake/toolchain.cmake",
-                     ".github/workflows/studio.yml", "tools/check_ci_results.py",
-                     "tools/requirements.txt", "tools/not-a-readme.md", "cmake/config.txt",
-                     "cmake/notes.txt", "config/settings.txt", "build/notes.txt",
-                     ".github/workflows/notes.txt", "requirements.txt", "notes/todo.txt",
-                     "src/numerics", "notes/todo.MD", "../escape.md", ""):
-            with self.subTest(required=path):
-                self.assertTrue(scope_path_requires_studio(path))
-
-    def test_studio_scope_malformed_refs_and_bad_diff_fall_back_to_studio(self):
-        good = "a" * 40
-        for base in ("HEAD", "abcdef1", "", None, "z" * 40, "a" * 39):
-            with self.subTest(base=base):
-                result = check_studio_scope(base, "HEAD")
-                self.assertTrue(result["required"])
-                self.assertEqual(set(result), {"required", "reason", "changed_paths"})
-                self.assertIsInstance(result["reason"], str)
-                self.assertEqual(result["changed_paths"], [])
-        for head in ("main", "abcdef1", "", None, "z" * 40):
-            with self.subTest(head=head):
-                self.assertTrue(check_studio_scope(good, head)["required"])
-        # A valid but non-repository root is a diff error, not a skip decision.
-        with tempfile.TemporaryDirectory() as directory:
-            self.assertTrue(check_studio_scope(good, "HEAD", repo_root=directory)["required"])
-
-    @unittest.skipUnless(shutil.which("git"), "git is required for real diff semantics")
-    def test_studio_scope_real_git_delete_missing_ref_and_empty_fall_back(self):
-        root, git = self.git_repo()
-        (root / "studio").mkdir()
-        (root / "README.md").write_text("docs\n", encoding="utf-8")
-        (root / "studio" / "engine.cpp").write_text("int main() {}\n", encoding="utf-8")
-        git("add", "-A")
-        git("commit", "-q", "-m", "base")
-        base = self.head_of(root)
-
-        # Same refs produce an empty change list -> conservative Studio fallback.
-        empty = check_studio_scope(base, base, repo_root=root)
-        self.assertTrue(empty["required"])
-        self.assertEqual(empty["changed_paths"], [])
-
-        # An exact-content rename would hide the old Studio path in normal
-        # --name-only output; --no-renames must retain the deletion.
-        git("config", "diff.renames", "true")
-        (root / "src" / "numerics").mkdir(parents=True)
-        git("mv", "studio/engine.cpp", "src/numerics/engine.py")
-        git("add", "-A")
-        git("commit", "-q", "-m", "move")
-        moved = check_studio_scope(base, self.head_of(root), repo_root=root)
-        self.assertTrue(moved["required"])
-        self.assertIn("studio/engine.cpp", moved["changed_paths"])
-
-        # A well-formed but missing commit ref is a diff failure, not a skip.
-        missing = check_studio_scope("0" * 40, self.head_of(root), repo_root=root)
-        self.assertTrue(missing["required"])
-        self.assertEqual(missing["changed_paths"], [])
-
-    @unittest.skipUnless(shutil.which("git"), "git is required for real diff semantics")
-    def test_studio_scope_real_git_docs_only_change_may_skip(self):
-        root, git = self.git_repo()
-        (root / "README.md").write_text("docs\n", encoding="utf-8")
-        (root / "src" / "numerics").mkdir(parents=True)
-        (root / "src" / "numerics" / "eos.py").write_text("x = 1\n", encoding="utf-8")
-        git("add", "-A")
-        git("commit", "-q", "-m", "base")
-        base = self.head_of(root)
-        (root / "README.md").write_text("more docs\n", encoding="utf-8")
-        (root / "src" / "numerics" / "eos.py").write_text("x = 2\n", encoding="utf-8")
-        git("add", "-A")
-        git("commit", "-q", "-m", "docs and numerics")
-        result = check_studio_scope(base, self.head_of(root), repo_root=root)
-        self.assertFalse(result["required"])
-        self.assertEqual(sorted(result["changed_paths"]),
-                         ["README.md", "src/numerics/eos.py"])
-        self.assertEqual(set(result), {"required", "reason", "changed_paths"})
-
     def test_studio_scope_cli_emits_json_and_rejects_mixed_modes(self):
         with contextlib.redirect_stdout(io.StringIO()) as stdout:
-            # The capsule is not a Git repository, so this exercises the diff
-            # error fallback: exit 0 with a conservative JSON decision, no PASS.
+            # A missing base object must select work and still emit a usable decision.
             code = main(["--scope", "studio", "--base", "0" * 40, "--head", "HEAD"])
         self.assertEqual(code, 0)
         payload = json.loads(stdout.getvalue())
@@ -445,6 +397,7 @@ class CiResultTests(unittest.TestCase):
         # paired with --node-tap/--inventory it is rejected, never ignored.
         for argv in (["--head", "HEAD"],
                      ["--node-tap", "unused", "--head", "HEAD"],
+                     ["--node-tap", "unused", "--github-output", "unused"],
                      ["--inventory", "unused", "--head", "HEAD"],
                      ["--node-tap", "unused", "--scope", "studio", "--base", "0" * 40]):
             with self.subTest(argv=argv), contextlib.redirect_stderr(io.StringIO()):

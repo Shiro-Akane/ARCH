@@ -10,6 +10,11 @@ The `arch_cuda_single_level_validation` comparison utility is a Host
 test target, available without CUDA. `Dependencies.cmake` attaches the existing
 HDF5 reader; comparison algorithms and CLI names remain shared with GPU runners.
 
+The Host and CUDA floating-point bit tests each build one executable.
+CTest selects classification or fixed-array filling by name. Both CUDA cases
+return 77 when no suitable device is present. Compensated summation retains
+its own compiler settings and cancellation reference cases.
+
 Register related cases together and reuse settings only when their compiler,
 linkage and test behavior really match. Some `.cu` fixtures deliberately compile
 as ordinary C++ and call the production backend; others instantiate shared

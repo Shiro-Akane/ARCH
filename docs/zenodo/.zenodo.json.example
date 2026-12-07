@@ -1,7 +1,7 @@
 {
   "title": "ARCH: Adaptive Reactive CUDA Hydrodynamics",
   "upload_type": "software",
-  "version": "1.4.1",
+  "version": "1.4.3",
   "access_right": "open",
   "license": "mit",
   "language": "eng",
@@ -21,7 +21,7 @@
       "orcid": "0009-0003-3677-6441"
     }
   ],
-  "description": "<p>ARCH (Adaptive Reactive CUDA Hydrodynamics) is a C++20 and CUDA simulation code for finite-volume compressible hydrodynamics, heat transfer and nuclear reactions with adaptive mesh refinement. CPU and CUDA backends share physical and numerical formulations. The optional ARCH Studio provides parameter editing, configuration and builds, initial-field and AMR previews, run and restart control, and read-only Plotfile inspection.</p><p>Version 1.4.1 simplifies Linux and native Windows dependency preparation and builds through shared Core and desktop profiles. Illustrated Studio guides explain model and parameter selection, Preview, Run and Plotfile inspection. The documentation separates build configuration from application usage and removes obsolete plans and intermediate development records.</p><p>cuDSS remains optional for ordinary CUDA and DenseLU calculations. Core and Studio share execution preflight checks that resolve the requested backend and solver before mesh construction. Required sparse dependencies are checked before Run, Windows launch environments check linked runtime DLLs, and strict GPU sparse qualification requires actual tests. Mathematical implementations, memory pools, scientific file readers and writers, and numerical thresholds are unchanged.</p><p>Linux remains recommended. Native Windows provides the corresponding CPU/CUDA and Studio workflows within the documented platform and scientific scope, with newer support that may still have instability or bugs. The software release date is 2026-11-02. GitHub provides the versioned source release; no v1.4.1 Zenodo record or version-specific DOI has been published. The citation DOI identifies the existing version series.</p><p>AI-assisted tools contributed to implementation, documentation and code review. Human contributors designed the overall software architecture and retain responsibility for scientific definitions, numerical acceptance, code review and release decisions.</p>",
+  "description": "<p>ARCH (Adaptive Reactive CUDA Hydrodynamics) is a C++20 and CUDA simulation code for finite-volume compressible hydrodynamics, heat transfer and nuclear reactions with adaptive mesh refinement. CPU and CUDA backends share physical and numerical formulations.</p><p>Studio can connect over SSH to registered Core builds. Single-node CPU runs, checkpoint restart, incremental builds and Slurm submission were verified on XD2000. A CUDA-enabled Core can be selected inside a GPU allocation. Execution on a GPU cluster awaits hardware validation.</p><p>Version 1.4.3 updates the Studio desktop packaging and lint dependencies to resolve four dependency advisories. The Host configuration test reads its schema, registry and example result as JSON data.</p><p>Release builds preserve user and toolchain optimization choices while enforcing strict floating-point requirements. The runtime shares topology binding for CUDA startup and regridding. The CI flow selects checks from actual Git changes.</p><p>AI-assisted tools contributed to implementation, documentation and code review. Human contributors designed the overall software architecture and retain responsibility for scientific definitions, numerical acceptance, code review and release decisions.</p>",
   "keywords": [
     "hydrodynamics",
     "adaptive mesh refinement",
@@ -33,10 +33,11 @@
   ],
   "related_identifiers": [
     {
-      "identifier": "https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.1",
+      "identifier": "https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.3",
       "relation": "isSupplementTo",
       "resource_type": "software"
     }
   ],
-  "publication_date": "2026-11-02"
+  "publication_date": "2026-12-03",
+  "doi": "10.5281/zenodo.24786883"
 }

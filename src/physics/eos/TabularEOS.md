@@ -158,7 +158,7 @@ half-printed-unit F/E/S residual budget. Therefore this representation must not
 be described as satisfying every printed column to that budget. Neither a
 state-dependent zero shift nor a fitted correction is used to hide that
 discrepancy. Valid-cell/source comparisons and inversion conditioning remain
-part of the [EOS validation](../../../validation/eos/README.md); sampled success
+part of the [EOS validation](../../../validation/README.md#equation-of-state); sampled success
 does not qualify the entire nuclear-matter domain.
 
 ## Native EOSDriver total tables
@@ -373,6 +373,6 @@ ctest --test-dir build -R tabular_eos_ideal_gas --output-on-failure
 Other external formats need documented provenance, units, energy convention,
 lepton/photon scope, composition definitions, valid masks, field transforms and
 refinement/error measurements before support can be claimed. The historical
-Shen assessment under [`validation/eos`](../../../validation/eos/README.md)
+Shen assessment under [`validation/eos`](../../../validation/README.md#equation-of-state)
 retains its original source and reconstruction results; native interface
 verification is separate from physical qualification of a real nuclear table.

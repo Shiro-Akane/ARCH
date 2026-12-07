@@ -16,20 +16,20 @@
 
 `tooling_contracts` is the Python suite's local CTest entry. The CPU lane excludes its `tooling` label because the Tooling job runs it separately. `npm test` owns the Node file selection, TAP reporter and single file worker; its Host tests are included. `npm run build` includes `tsc --noEmit`.
 
-The [result checker](../../tools/check_ci_results.py) requires a nonempty, unique CTest inventory and one passing JUnit result per selected test. Missing, extra, disabled, failed or skipped entries fail. The Node checker also rejects empty, incomplete, cancelled, skipped and TODO reports. Failed commands retain their failure status while the checker adds bounded excerpts to check annotations. Raw JUnit/TAP and runner logs provide the full diagnostics.
+The [result checker](../../tools/check_ci_results.py) requires a nonempty, unique CTest inventory and one passing JUnit result per selected test. Missing, extra, disabled, failed or skipped entries fail. The Node checker also rejects empty, incomplete, cancelled, skipped and TODO reports. A complete failing TAP report identifies the failed test. Missing counters or entries identify a truncated report. Failed commands retain their failure status while the checker adds bounded excerpts to check annotations. Raw JUnit/TAP and runner logs provide the full diagnostics.
 
 ## Change selection
 
-The CPU and Studio jobs always start. Each selects its work from the pull request's base SHA or the push event's `before` SHA:
+The CPU and Studio jobs always start. Each selects its work from the pull request's base SHA or the push event's `before` SHA. To reproduce the decision locally, run the applicable command.
 
 ```bash
 python3 tools/check_ci_results.py --scope native --base FULL_BASE_SHA --head HEAD
 python3 tools/check_ci_results.py --scope studio --base FULL_BASE_SHA --head HEAD
 ```
 
-Documentation-only changes can omit native and Node work. Flat JSON outcome records under `validation/backend/results/release-readiness/` and flat TypeScript test files under `studio/tests/` can omit native work. Standalone numerical, Device and Validation changes can omit Studio work. Core interfaces, data/grid/AMR/driver/IO, models and build changes require the affected full suites.
+Documentation-only changes can omit native and Node work. Flat TypeScript tests and helpers under `studio/tests/` select Studio. Standalone numerical, Device and Validation changes can omit Studio work. Core interfaces, data/grid/AMR/driver/IO, models and build changes require the affected full suites. Shared API fixtures under `tests/api/fixtures/` select both CPU and Studio. The workflow passes `--github-output "$GITHUB_OUTPUT"` to publish the decision and saves the same JSON to the lane's diagnostics.
 
-Unknown paths, malformed references, failed diffs, missing ancestors, non-UTF-8 paths and empty change lists select complete work. Rename detection is disabled so deleted source paths remain visible to selection. Omitted work records `NOT_APPLICABLE`; the job must still complete successfully for the aggregate check.
+Unknown paths, malformed references, failed diffs, missing ancestors, paths with control characters or invalid UTF-8, and empty change lists select complete work. Rename detection is disabled so deleted source paths remain visible to selection. Omitted work records `NOT_APPLICABLE`; the job must still complete successfully for the aggregate check.
 
 ## Resources and artifacts
 

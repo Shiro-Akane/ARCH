@@ -5,6 +5,7 @@ import {windowsConfigAvailable} from './windowsFilePublish.ts';
  * project identity. This composition layer supplies services to HTTP; it does
  * not duplicate their filesystem rules or Core numerical decisions.
  */
+import type {RunControllerHooks} from './runController.ts';
 import {RunController} from './runController.ts';
 import {RunPreparationRunner} from './runPreparation.ts';
 import {LOCAL_CPU_PROFILE_ID,localCpuProfile} from './localBuildProfile.ts';
@@ -27,7 +28,7 @@ import path from 'node:path';import {randomUUID} from 'node:crypto';
 import {fingerprint,projectRoot,selectedPath} from './files.ts';
 import {PROTOCOL_VERSION} from '../src/host/contracts.ts';
 import type {ProjectSnapshot,ProjectFileRef} from '../src/host/contracts.ts';
-export interface ProjectOptions { project:string; case?:string; config?:string; binary?:string; buildProfile?:string; configureProfile?:ConfigureProfile; trustedBuildProfile?:BuildProfile; selectedSource?:string; requestedCaseId?:string }
+export interface ProjectOptions { project:string; runHooks?:RunControllerHooks; case?:string; config?:string; binary?:string; buildProfile?:string; configureProfile?:ConfigureProfile; trustedBuildProfile?:BuildProfile; selectedSource?:string; requestedCaseId?:string }
 export async function openProject(options:ProjectOptions) {
  const root=await projectRoot(options.project);
  const local=options.buildProfile===LOCAL_CPU_PROFILE_ID&&!options.trustedBuildProfile?localCpuProfile(root):undefined;
@@ -47,9 +48,9 @@ export async function openProject(options:ProjectOptions) {
  const state=(file:ProjectFileRef|undefined)=>!file||file.error?'unknown' as const:!file.exists?'missing' as const:'available' as const;
  let result:ProjectSnapshot={host:{protocolVersion:PROTOCOL_VERSION,hostKind:'local',platform:process.platform,projectRoot:root,capabilities:{readProject:true,writeConfig:process.platform==='linux'||nativeWrites,build:false,preview:false,watchFiles:false}},session:{projectId:randomUUID(),displayName:path.basename(root),projectRoot:root,caseSource,parameterFile,executable,sourceState:state(caseSource),configFileState:state(parameterFile),binaryState:state(executable),mapping:'unknown',metadata:'unavailable',openedAt:new Date().toISOString(),refreshedAt:new Date().toISOString()}};
  const runPreparation=options.binary?new RunPreparationRunner(root,result.session.projectId,options.binary,()=>serial(()=>readConfig(root,options.config,result.session.projectId)),options.configureProfile?.windowsTools):undefined;
- const runs=runPreparation?new RunController(runPreparation,{windowsTools:options.configureProfile?.windowsTools}):undefined;
+ const runs=runPreparation?new RunController(runPreparation,{...options.runHooks,windowsTools:options.configureProfile?.windowsTools}):undefined;
  let build:BuildRunner|undefined;
- if(options.buildProfile){if(!selectedProfile)throw new Error('Unknown Host build profile');build=new BuildRunner(root,result.session.projectId,selectedProfile!,{windowsTools:options.configureProfile?.windowsTools});result.host.capabilities.build=(await build.initialize()).configured;}
+ if(options.buildProfile){if(!selectedProfile)throw new Error('Unknown Host build profile');build=new BuildRunner(root,result.session.projectId,selectedProfile!,{siteBuildTools:options.configureProfile?.siteBuildTools,windowsTools:options.configureProfile?.windowsTools});result.host.capabilities.build=(await build.initialize()).configured;}
  const configure=options.configureProfile?new ConfigureRunner(options.configureProfile):undefined;
  const previewProfiles=selectedProfile?PREVIEW_PROFILES.map(profile=>({...profile,buildProfileId:selectedProfile.id})):[];
  const preview=build?new PreviewRunner(build,previewProfiles[0],{windowsTools:options.configureProfile?.windowsTools},previewProfiles):undefined;
@@ -57,7 +58,7 @@ export async function openProject(options:ProjectOptions) {
  if(preview)preview.externalBusy=()=>(workflow?.isActive()??false)||(configure?.isActive()??false)||(runPreparation?.isActive()??false)||(runs?.isLaunching()??false);
  if(preview&&build){build.executionBlocked=()=>preview.isActive()||(workflow?.isActive()??false)||(configure?.isActive()??false)||(runPreparation?.isActive()??false)||(runs?.isLaunching()??false);result.host.capabilities.preview=(await preview.readiness()).ready;}
  if(build&&!preview)build.executionBlocked=()=>(configure?.isActive()??false)||(runPreparation?.isActive()??false)||(runs?.isLaunching()??false);
- if(options.trustedBuildProfile&&build){if(configure&&build.profile.id.startsWith('studio-existing-'))configure.beforeStart=()=>validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools);const retire=build.beforeStart;build.beforeStart=async()=>{if(build!.profile.id.startsWith('studio-existing-'))await validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools);await retire?.();};}
+ if(options.trustedBuildProfile&&build){if(configure&&build.profile.id.startsWith('studio-existing-'))configure.beforeStart=()=>validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools,options.configureProfile?.siteBuildTools);const retire=build.beforeStart;build.beforeStart=async()=>{if(build!.profile.id.startsWith('studio-existing-'))await validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools,options.configureProfile?.siteBuildTools);await retire?.();};}
  const baseline=structuredClone(result.session);
  const changed=(a:ProjectFileRef|undefined,b:ProjectFileRef|undefined)=>Boolean(a&&b&&(a.exists!==b.exists||a.sha256!==b.sha256||a.size!==b.size||a.modifiedTime!==b.modifiedTime));
  async function refresh(){

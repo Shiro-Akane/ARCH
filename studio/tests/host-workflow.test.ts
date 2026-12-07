@@ -9,7 +9,7 @@ import {WorkflowRunner} from '../host/workflow.ts';
 import {createHostServer,listenLocal} from '../host/server.ts';
 import {PROTOCOL_VERSION} from '../src/host/contracts.ts';
 const read=promisify(readFile),write=promisify(writeFile);
-const example=(n:string)=>JSON.parse(readFileSync(new URL('../../src/api/examples/local-workflow/'+n,import.meta.url),'utf8'));
+const example=(n:string)=>JSON.parse(readFileSync(new URL('../../tests/api/fixtures/workflow/'+n,import.meta.url),'utf8'));
 async function fixture(timeout=1000){
  const f=await previewFixture('ok',timeout);
  const cap={version:'1',supported:true,workerPlatform:'linux',transport:'ndjson',maxInFlight:1,maxRequests:256,maxRequestBytes:8388608,maxResponseBytes:9437184,maxConfigBytes:1048576,heavyRequestWallSeconds:360,meshRequestWallSeconds:45};

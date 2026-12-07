@@ -4,6 +4,7 @@
  * reads; ambiguous or incomplete evidence is an error or unknown freshness, not
  * a reason to infer the toolchain from a profile label.
  */
+import {siteBuildEnvironment,type SiteBuildTools} from './buildEnvironment.ts';
 import path from 'node:path';
 import {windowsEnvironment} from './hostProcess.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
@@ -73,10 +74,10 @@ export async function readCMakeConfigurationEvidence(sourceRoot:string,buildDire
 export const HOST_BUILD_PATH='/usr/local/cuda-12.8/bin:/usr/local/bin:/usr/bin:/bin';
 type CompilerProbe=(compiler:string,argument:string)=>Promise<string>;
 const compilerProbe:CompilerProbe=async(compiler,argument)=>compilerProbeWithTools(compiler,argument);
-async function compilerProbeWithTools(compiler:string,argument:string,tools?:WindowsHostTools){
+async function compilerProbeWithTools(compiler:string,argument:string,tools?:WindowsHostTools,site?:SiteBuildTools){
  if(process.platform==='win32'&&!tools)throw new Error('Trusted native compiler environment required.');
  const result=await promisify(execFile)(compiler,[argument],{
-  env:tools?{...windowsEnvironment(tools),LC_ALL:'C'}:{PATH:HOST_BUILD_PATH,LC_ALL:'C'},timeout:5000,maxBuffer:1024*1024,windowsHide:true,
+  env:tools?{...windowsEnvironment(tools),LC_ALL:'C'}:site?siteBuildEnvironment():{PATH:HOST_BUILD_PATH,LC_ALL:'C'},timeout:5000,maxBuffer:1024*1024,windowsHide:true,
  });
  return argument==='/?'?result.stdout+result.stderr:result.stdout;
 };
@@ -87,7 +88,7 @@ export function resourceCompilerVersion(output:string,msvc:boolean){
  if(!match)throw new Error((msvc?'Microsoft':'GNU')+' resource compiler version unavailable.');
  return {id:msvc?'Microsoft RC':'GNU windres',version:match[1]};
 }
-async function gnuComponents(compiler:string,language:string,probe:CompilerProbe,selectedProgram?:string,tools?:WindowsHostTools){
+async function gnuComponents(compiler:string,language:string,probe:CompilerProbe,selectedProgram?:string,tools?:WindowsHostTools,site?:SiteBuildTools){
  const plugin=process.platform==='win32'?'liblto_plugin.dll':'liblto_plugin.so';
  const components:{role:string;path:string;resolvedPath:string;sha256:string;size:number}[]=[];
  const query=async(argument:string)=>{
@@ -103,7 +104,7 @@ async function gnuComponents(compiler:string,language:string,probe:CompilerProbe
   if(!path.isAbsolute(value)){
    if(path.basename(value)!==value||role===plugin)throw new Error('GNU component cannot be resolved: '+program);
    filename='';
-   for(const dir of (tools?.path??HOST_BUILD_PATH).split(path.delimiter)){
+   for(const dir of (tools?.path??(site?siteBuildEnvironment().PATH:undefined)??HOST_BUILD_PATH).split(path.delimiter)){
     const candidate=path.join(dir,process.platform==='win32'&&!value.toLowerCase().endsWith('.exe')?value+'.exe':value);
     try{await stat(candidate);filename=candidate;break;}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
    }
@@ -123,8 +124,8 @@ async function gnuComponents(compiler:string,language:string,probe:CompilerProbe
  return {components,specsSha256:createHash('sha256').update(specs).digest('hex')};
 }
 /** Host-owned GNU subprocess identities; implicit libraries and per-invocation overrides remain separate evidence. */
-export async function readCMakeToolchainEvidence(buildDirectory:string,replyFile:string,probe:CompilerProbe=compilerProbe,selectedProgram?:string,tools?:WindowsHostTools){
- if(tools&&probe===compilerProbe)probe=(compiler,argument)=>compilerProbeWithTools(compiler,argument,tools);
+export async function readCMakeToolchainEvidence(buildDirectory:string,replyFile:string,probe:CompilerProbe=compilerProbe,selectedProgram?:string,tools?:WindowsHostTools,site?:SiteBuildTools){
+ if((tools||site)&&probe===compilerProbe)probe=(compiler,argument)=>compilerProbeWithTools(compiler,argument,tools,site);
  const build=await realpath(buildDirectory),reply=await realpath(replyFile);
  if(path.dirname(reply)!==path.join(build,'.cmake/api/v1/reply'))throw new Error('Toolchain reply outside selected build.');
  const bytes=await boundedFile(reply,8*1024*1024),data:unknown=JSON.parse(bytes.toString('utf8'));
@@ -147,7 +148,7 @@ export async function readCMakeToolchainEvidence(buildDirectory:string,replyFile
   const resolvedPath=await realpath(entry.compiler.path),content=await boundedFile(resolvedPath,128*1024*1024);
   compilers.push({language:entry.language,path:entry.compiler.path,resolvedPath,id,version,
    sha256:createHash('sha256').update(content).digest('hex'),size:content.length,
-   ...(entry.compiler.id==='GNU'&&['C','CXX'].includes(entry.language)?await gnuComponents(entry.compiler.path,entry.language,probe,entry.language==='CXX'?selectedProgram:undefined,tools):{})});
+   ...(entry.compiler.id==='GNU'&&['C','CXX'].includes(entry.language)?await gnuComponents(entry.compiler.path,entry.language,probe,entry.language==='CXX'?selectedProgram:undefined,tools,site):{})});
  }
  return {kind:'cmake-compiler-driver-identities' as const,replySha256:createHash('sha256').update(bytes).digest('hex'),compilers,
   dependenciesComplete:false as const,missingCoverage:['compiler-subprograms','linker','implicit-libraries']};
@@ -165,7 +166,7 @@ async function buildReply(buildDirectory:string,kind:string){
  return {build,replyFile:path.join(reply,entry.jsonFile)};
 }
 
-export async function readBuildToolchainEvidence(buildDirectory:string,tools?:WindowsHostTools){
+export async function readBuildToolchainEvidence(buildDirectory:string,tools?:WindowsHostTools,site?:SiteBuildTools){
  const {build,replyFile}=await buildReply(buildDirectory,'toolchains');
  // Read only the bounded descriptor to decide whether GNU CXX needs the
  // actual ARCH linker selection. Do not probe or hash the full toolchain yet.
@@ -177,7 +178,7 @@ export async function readBuildToolchainEvidence(buildDirectory:string,tools?:Wi
   object(entry.compiler)&&entry.compiler.id==='GNU');
  // Non-GNU fixtures retain their old contract: a codemodel is not required.
  const selectedProgram=hasGnuCxx?(await readBuildLinkerSelection(build)).programName:undefined;
- const evidence=await readCMakeToolchainEvidence(build,replyFile,(compiler,argument)=>compilerProbeWithTools(compiler,argument,tools),selectedProgram,tools);
+ const evidence=await readCMakeToolchainEvidence(build,replyFile,(compiler,argument)=>compilerProbeWithTools(compiler,argument,tools,site),selectedProgram,tools,site);
  // A descriptor replacement cannot change the GNU/selection decision midway.
  if(evidence.replySha256!==createHash('sha256').update(bytes).digest('hex'))
   throw new Error('Toolchain reply changed while selecting linker.');
@@ -213,11 +214,11 @@ export async function readBuildGeneratorEvidence(sourceRoot:string,buildDirector
  if(!(await boundedFile(cache,2*1024*1024)).equals(bytes))throw new Error('Generator cache changed while reading.');
  return tools;
 }
-export async function readBuildConfigurationInputs(sourceRoot:string,buildDirectory:string,tools?:WindowsHostTools){
+export async function readBuildConfigurationInputs(sourceRoot:string,buildDirectory:string,tools?:WindowsHostTools,site?:SiteBuildTools){
  if(process.platform==='win32'&&!tools?.ninja)throw new Error('Trusted native generator tools required.');
  const {build,replyFile}=await buildReply(buildDirectory,'cmakeFiles');
  const evidence=await readCMakeConfigurationEvidence(sourceRoot,build,replyFile);
- evidence.generatorTools=await readBuildGeneratorEvidence(sourceRoot,build,tools?.cmake,tools?.ninja);
+ evidence.generatorTools=await readBuildGeneratorEvidence(sourceRoot,build,tools?.cmake??site?.cmake,tools?.ninja??site?.ninja);
  return evidence;
 }
 export function sameConfigurationInputs(a:CMakeConfigurationEvidence|undefined,b:CMakeConfigurationEvidence|undefined){

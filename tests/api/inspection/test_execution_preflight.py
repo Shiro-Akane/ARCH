@@ -60,6 +60,19 @@ class ExecutionPreflight(unittest.TestCase):
         self.assertTrue(any('positive densities/pressures' in d['message'] for d in out['diagnostics']))
         self.call(BASE, 3, case='NoSuchRegisteredCase')
 
+    def test_missing_boundary_callback_rejects_check_and_run_before_output(self):
+        text = edit(BASE, x1l_boundary_type='user', out_dir='rejected-output')
+        error = "no physical boundary callback registered for case 'Sod'"
+        out = self.call(text, 3)
+        self.assertTrue(any(error in d['message'] for d in out['diagnostics']))
+        config = self.cwd / 'missing-boundary.par'
+        config.write_text(text)
+        process = subprocess.run([str(ARCH), 'Sod', str(config)], capture_output=True,
+                                 text=True, timeout=10, cwd=self.cwd)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn(error, process.stderr)
+        self.assertEqual(list(self.cwd.iterdir()), [config])
+
     def test_explicit_cuda_rejects_unavailable_device(self):
         self.call(edit(BASE, compute_backend='cuda', cuda_device=2147483647), 3)
 

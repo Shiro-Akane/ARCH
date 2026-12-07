@@ -10,7 +10,7 @@ Start with the [implementation ownership map](ImplementationOwnership.md). CPU a
 | Configuration and API | [Input contract](ConfigurationContractPlan.zh-CN.md), [API](../../src/api/README.md), [Reference](../Reference.md) | Missing/invalid input, schema and request/response tests |
 | Physics and numerics | [Source map](../../src/README.md), [ownership](ImplementationOwnership.md), [physics](../physics/README.md) | Independent references, conservation, convergence and Host/Device checks |
 | AMR and execution | [AMR](../../src/amr/README.md), [driver](../../src/driver/README.md), [CUDA](../../src/cuda/README.md) | Schedule, state transactions, failure handling and resource limits |
-| Files and continuation | [I/O](../../src/io/README.md), [restart](../../validation/restart/README.md) | Atomic publication, identity rejection and continuation comparisons |
+| Files and continuation | [I/O](../../src/io/README.md), [restart](../../validation/README.md#io-and-restart) | Atomic publication, identity rejection and continuation comparisons |
 | Studio | [Source boundaries](../../studio/README.md#source-layout), [tests](../../studio/tests/README.md) | Typed contracts, process lifecycle, file operations and desktop behavior |
 | Documentation | [Writing guide](CommentAndDocumentationStyle.md) | Accurate examples, translations, images and links |
 

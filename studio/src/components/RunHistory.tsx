@@ -3,10 +3,21 @@
  */
 import {useEffect,useState} from 'react';
 import {buildRequest} from '../host/BuildAdapter';
-import {validateRunHistory} from '../host/RunAdapter';
+import {scheduledRun,validateRunHistory} from '../host/RunAdapter';
+import type {SchedulerObservation} from '../host/runContracts';
 import type {RunHistoryRecord} from '../host/RunAdapter';
 export function RunHistory({projectId,refreshKey}:{projectId?:string;refreshKey?:string}){
  const [result,setResult]=useState<{projectId:string;records:RunHistoryRecord[];error?:string}>();
+ const [observations,setObservations]=useState<Record<string,SchedulerObservation>>({});
+ async function refreshJob(runId:string){
+  if(!projectId)return;
+  const key=projectId+'/'+runId;
+  try {
+   const answer=scheduledRun(await buildRequest('/api/run/'+runId),projectId,runId);
+   if(!answer)throw new Error('Scheduler response missing.');
+   setObservations(previous=>({...previous,[key]:answer.scheduled}));
+  }catch(error){setObservations(previous=>({...previous,[key]:{jobId:null,phase:'unknown',detail:error instanceof Error?error.message:'Scheduler unavailable.'}}));}
+ }
  const [stopping,setStopping]=useState<string>();
  useEffect(()=>{
   if(!projectId)return;
@@ -33,14 +44,17 @@ export function RunHistory({projectId,refreshKey}:{projectId?:string;refreshKey?
   {current?.error&&<p role="alert">{current.error}</p>}
   {!current&&<p role="status">Loading saved runs…</p>}
   {current&&!current.error&&!current.records.length&&<p>No saved runs.</p>}
-  <div style={{maxHeight:'25vh',overflow:'auto'}}>{current?.records.map(item=><details key={item.runId}>
-   <summary>{item.caseId??'Unknown model'} · {item.state?.state??'status unknown'} · {item.runId}</summary>
+  <div style={{maxHeight:'25vh',overflow:'auto'}}>{current?.records.map(item=>{const scheduled=observations[projectId+'/'+item.runId]??item.scheduled;return <details key={item.runId}>
+   <summary>{item.caseId??'Unknown model'} · {scheduled?.phase??item.state?.state??'status unknown'} · {item.runId}</summary>
    <p>Config: {item.configPath??'unavailable'} · Created: {item.createdAt??'unknown'}</p>
    <p>Input SHA-256: <code>{item.configSha??'unavailable'}</code></p>
-   {item.diagnostic&&<p role="alert">{item.diagnostic}</p>}
+   {scheduled && <div><p>Slurm job {scheduled.jobId??'unconfirmed'} · {scheduled.detail}</p>
+    <button onClick={()=>void refreshJob(item.runId)}>Refresh scheduler status</button>
+    {['pending','running'].includes(scheduled.phase)&&<button disabled={!!stopping} onClick={()=>void stop(item.runId)}>Cancel scheduled job</button>}</div>}
+   {!scheduled&&item.diagnostic&&<p role="alert">{item.diagnostic}</p>}
    {item.state?.error&&<p role="alert">{item.state.error}</p>}
    {item.state&&<p>Core PID: {item.state.processId??'not started'} · Exit: {item.state.exitCode??item.state.signal??'pending'}</p>}
    {item.state&&!item.state.finishedAt&&<button disabled={!!stopping} onClick={()=>void stop(item.runId)}>{stopping===item.runId?'Requesting Stop…':'Stop this run'}</button>}
-  </details>)}</div>
+  </details>;})}</div>
  </details>;
 }

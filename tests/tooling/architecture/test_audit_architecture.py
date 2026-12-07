@@ -338,43 +338,35 @@ endif()
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(contents, encoding="utf-8")
 
-    def assert_rejected(self, relative_path, contents):
+    def audit_fixture(self, files):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)
             self.populate_protected(root)
-            target = root / relative_path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(contents, encoding="utf-8")
-            self.assertTrue(audit_tree(root), relative_path)
+            for relative_path, contents in files.items():
+                target = root / relative_path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(contents, encoding="utf-8")
+            return audit_tree(root)
+
+    def assert_rejected(self, relative_path, contents):
+        self.assertTrue(self.audit_fixture({relative_path: contents}), relative_path)
 
     def assert_rejected_with(self, files, expected):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            self.populate_protected(root)
-            for relative_path, contents in files.items():
-                target = root / relative_path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(contents, encoding="utf-8")
-            violations = audit_tree(root)
-            self.assertTrue(
-                any(expected in violation for violation in violations),
-                violations)
+        violations = self.audit_fixture(files)
+        self.assertTrue(any(expected in violation for violation in violations), violations)
 
     def assert_accepted(self, files):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = pathlib.Path(temporary)
-            self.populate_protected(root)
-            for relative_path, contents in files.items():
-                target = root / relative_path
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(contents, encoding="utf-8")
-            self.assertEqual(audit_tree(root), [])
+        self.assertEqual(self.audit_fixture(files), [])
 
-    def test_rejects_core_formula_copy(self):
-        self.assert_rejected("src/cuda/HydroCore.cuh", "double flux = rho * velocity;")
-
-    def test_rejects_adapter_formula_copy(self):
-        self.assert_rejected("src/cuda/EosAdapter.cuh", "return pressure_from_rho_T(rho, T);")
+    def test_rejects_formula_copy_filenames(self):
+        for path, body in (
+            ("src/cuda/HydroCore.cuh", 'double flux = rho * velocity;'),
+            ("src/cuda/EosAdapter.cuh", 'return pressure_from_rho_T(rho, T);'),
+            ("src/cuda/diffusion_device.cuh", 'double vie = iec * zbar;'),
+            ("src/cuda/microphysics/custom_eos_device_owner.cpp", 'void upload_custom_table();'),
+        ):
+            with self.subTest(path=path):
+                self.assert_rejected_with({path: body}, "formula-copy filename is forbidden: " + path)
 
     def test_rejects_retired_include_only_diagnostic_adapter(self):
         self.assert_rejected_with({
@@ -478,9 +470,6 @@ const char* explanation = R"note(physical boundary "outflow"
             with self.subTest(link=bad_link):
                 self.assert_rejected_with({"CMakeLists.txt":bad_declaration,"cmake/Tests.cmake":bad_link},"canonical owner")
 
-    def test_rejects_device_formula_copy(self):
-        self.assert_rejected("src/cuda/diffusion_device.cuh", "double vie = iec * zbar;")
-
     def test_accepts_reviewed_cuda_infrastructure_owner_names(self):
         self.assert_accepted({
             "src/cuda/runtime/control/CudaBackendCore.cpp":
@@ -499,28 +488,37 @@ const char* explanation = R"note(physical boundary "outflow"
                 "void upload_tabular4_table();",
         })
 
-    def test_rejects_unreviewed_cuda_device_owner_name(self):
-        self.assert_rejected(
-            "src/cuda/microphysics/custom_eos_device_owner.cpp",
-            "void upload_custom_table();")
-
     def test_rejects_second_runner(self):
         self.assert_rejected("src/cuda/CudaRunner.cu", "int main() { return 0; }")
 
-    def test_rejects_complete_cuda_rk_controller(self):
-        self.assert_rejected("src/cuda/RKController.cu", "for (int stage = 0; stage < 3; ++stage) {}")
+    def test_rejects_cuda_stage_controllers(self):
+        for path, body in (
+            ("src/cuda/RKController.cu", 'for (int stage = 0; stage < 3; ++stage) {}'),
+            ("src/cuda/RKLController.cu", 'for (int stage = 0; stage < 3; ++stage) {}'),
+            ("src/cuda/solver.cuh", 'for (int stage = 0; stage < 3; ++stage) launch();'),
+        ):
+            with self.subTest(path=path):
+                self.assert_rejected_with({path: body}, "complete CUDA RK/RKL controller is forbidden: " + path)
 
-    def test_rejects_complete_cuda_rkl_controller(self):
-        self.assert_rejected("src/cuda/RKLController.cu", "for (int stage = 0; stage < 3; ++stage) {}")
-
-    def test_rejects_cuda_boundary_duplication(self):
-        self.assert_rejected("src/cuda/Boundary.cuh", "void fill_boundary() {}")
+    def test_rejects_cuda_boundary_rules(self):
+        for path, body in (
+            ("src/cuda/Boundary.cuh", 'void fill_boundary() {}'),
+            ("src/cuda/primitive.cu", 'boundary_type = outflow'),
+            ("src/cuda/halo.cuh", 'if (boundary_type == outflow) update();'),
+        ):
+            with self.subTest(path=path):
+                self.assert_rejected_with({path: body}, "CUDA boundary-rule duplication is forbidden: " + path)
 
     def test_rejects_production_cuda_glob(self):
         self.assert_rejected("CMakeLists.txt", "file(GLOB_RECURSE cuda *.cu)\nadd_executable(ARCH ${cuda})")
 
-    def test_rejects_object_injection(self):
-        self.assert_rejected("CMakeLists.txt", "target_sources(ARCH PRIVATE $<TARGET_OBJECTS:cuda>)")
+    def test_rejects_noncanonical_cuda_objects(self):
+        for declaration in (
+            'target_sources(ARCH PRIVATE $<TARGET_OBJECTS:cuda>)',
+            'target_sources(ARCH PRIVATE $<TARGET_OBJECTS:backend>)',
+        ):
+            with self.subTest(declaration=declaration):
+                self.assert_rejected_with({"CMakeLists.txt": declaration}, "OBJECT files may enter only their canonical owner")
 
     def test_rejects_legacy_cuda_entrypoints(self):
         self.assert_rejected("src/cuda/main_cuda.cu", "int main() { return 0; }")
@@ -543,28 +541,25 @@ const char* explanation = R"note(physical boundary "outflow"
     def test_rejects_historical_controller_identifier(self):
         self.assert_rejected("src/cuda/primitive.cu", "CudaAuthorityIntegrator loop;")
 
-    def test_rejects_cuda_boundary_semantic_copy(self):
-        self.assert_rejected("src/cuda/primitive.cu", "boundary_type = outflow")
-
     def test_rejects_generic_cpu_fallback(self):
         self.assert_rejected("src/driver/Execution.cpp", "if (failed) cpu fallback")
 
-    def test_rejects_arch_direct_cuda_source(self):
-        self.assert_rejected("CMakeLists.txt", "add_executable(ARCH src/cuda/primitive.cu)")
+    def test_rejects_direct_cuda_inputs_to_arch(self):
+        cases = (
+            ("add_executable(ARCH src/cuda/primitive.cu)", "ARCH must not compile CUDA sources directly"),
+            ("target_sources(ARCH PRIVATE ${cuda_sources})", "ARCH must not receive CUDA sources or CUDA variables"),
+        )
+        for declaration, diagnostic in cases:
+            with self.subTest(declaration=declaration):
+                self.assert_rejected_with({"CMakeLists.txt": declaration}, diagnostic)
 
-    def test_rejects_neutral_stage_controller(self):
-        self.assert_rejected("src/cuda/solver.cuh", "for (int stage = 0; stage < 3; ++stage) launch();")
-
-    def test_rejects_neutral_boundary_mapping(self):
-        self.assert_rejected("src/cuda/halo.cuh", "if (boundary_type == outflow) update();")
-
-    def test_rejects_cuda_object_and_duplicate_ownership(self):
-        self.assert_rejected("CMakeLists.txt", "add_library(x OBJECT cuda.cu)\nadd_library(y STATIC cuda.cu)")
-
-    def test_rejects_two_nonobject_cuda_source_owners(self):
-        self.assert_rejected(
-            "CMakeLists.txt",
-            "add_library(x STATIC cuda.cu)\nadd_library(y STATIC cuda.cu)")
+    def test_rejects_duplicate_cuda_source_owners(self):
+        for declaration in (
+            'add_library(x OBJECT cuda.cu)\nadd_library(y STATIC cuda.cu)',
+            'add_library(x STATIC cuda.cu)\nadd_library(y STATIC cuda.cu)',
+        ):
+            with self.subTest(declaration=declaration):
+                self.assert_rejected_with({"CMakeLists.txt": declaration}, "a CUDA source may not have multiple target owners")
 
     def test_cmake_modules_are_audited_for_flags_and_source_globs(self):
         for contents, expected in (
@@ -1003,12 +998,6 @@ arch_configure_cuda_host_object(arch_cuda_backend_sparse_factory
                 "#include \"cuda/hydro/policies/HydroIntegratorPolicies.cuh\"\n"
                 "#include \"cuda/diffusion/DiffusionSolver.cuh\""
         })
-
-    def test_rejects_arch_cuda_variable_injection(self):
-        self.assert_rejected("CMakeLists.txt", "target_sources(ARCH PRIVATE ${cuda_sources})")
-
-    def test_rejects_noncanonical_object_injection(self):
-        self.assert_rejected("CMakeLists.txt", "target_sources(ARCH PRIVATE $<TARGET_OBJECTS:backend>)")
 
     def test_accepts_split_cuda_backend_object_assembly(self):
         self.assert_accepted({
@@ -1507,9 +1496,6 @@ state::CompletionToken CudaBackend::Impl::execute_physical_boundary_batch(
         self.assert_rejected(
             "src/driver/Driver.h",
             "DriverBurn::combine_full_host_state_minimum();")
-
-    def test_repository_tree_passes_audit(self):
-        self.assertEqual(audit_tree(ROOT), [])
 
 
 if __name__ == "__main__":

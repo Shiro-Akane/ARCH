@@ -52,5 +52,5 @@ python3 tools/smoke_cuda_amr_runtime.py --arch build-cuda/bin/ARCH \
 
 The curved smoke cases check execution and restart on an initially refined mesh.
 Runtime refinement/coarsening is covered by the
-[AMR lifecycle records](../../validation/amr/README.md#what-the-tests-cover),
+[AMR lifecycle records](../../validation/README.md#adaptive-mesh-refinement),
 together with shared migration and intermediate-state tests.

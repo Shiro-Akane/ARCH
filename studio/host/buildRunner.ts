@@ -5,6 +5,9 @@
  * success and stable input checks. Closing a client does not abandon a compiler.
  */
 import {readToolRuntimeEvidence,toolRuntimeRoots,changedRuntimeInputs,runtimeFingerprint,runtimeEvidenceFiles,validRuntimeEvidence} from './toolRuntimeEvidence.ts';
+import {lockSiteBuild,unresolvedSiteBuild} from './buildAttempt.ts';
+import type {FileHandle} from 'node:fs/promises';
+import {siteBuildEnvironment,siteBuildParallelism,type SiteBuildTools} from './buildEnvironment.ts';
 import {mkdir,stat} from 'node:fs/promises';
 import {checkedPath} from './files.ts';
 import {readBuildToolchainEvidence,readBuildConfigurationInputs,sameConfigurationInputs,HOST_BUILD_PATH} from './cmakeEvidence.ts';
@@ -27,13 +30,14 @@ function sameRecordedInputs(now:InputFingerprint[],recorded:InputFingerprint[]){
   item.relativePath===recorded[index].relativePath&&same(item.fingerprint,recorded[index].fingerprint));
 }
 // Module-only seam for deterministic negative tests; never exposed to HTTP.
-export interface RunnerHooks { cmake?:string; spawn?:typeof spawn; windowsTools?:WindowsHostTools }
+export interface RunnerHooks { cmake?:string; spawn?:typeof spawn; siteBuildTools?:SiteBuildTools; windowsTools?:WindowsHostTools }
 export class BuildRunner {
  readonly profile:BuildProfile; readonly root:string; readonly projectId:string;
+ private unresolvedAttempt=false;
  private freshnessQuery:Promise<BuildSnapshot>|null=null;
  private hooks:RunnerHooks; private current:BuildSnapshot; private child?:ChildProcess; private log?:BuildLog;
  constructor(root:string,projectId:string,profile:BuildProfile,hooks:RunnerHooks={}){
-  this.root=root;this.projectId=projectId;this.profile=structuredClone(profile);this.hooks={...hooks,...(hooks.windowsTools?{windowsTools:structuredClone(hooks.windowsTools)}:{})};
+  this.root=root;this.projectId=projectId;this.profile=structuredClone(profile);this.hooks={...hooks,...(hooks.siteBuildTools?{siteBuildTools:structuredClone(hooks.siteBuildTools)}:{}),...(hooks.windowsTools?{windowsTools:structuredClone(hooks.windowsTools)}:{})};
   this.current={protocolVersion:PROTOCOL_VERSION,projectId,profile:this.profile,configured:false,state:'not-configured',mappingState:profile.caseId?'configured':'unknown',binaryState:'freshness-unknown',freshnessReason:'No successful Studio build manifest.',changedInputs:[]};
  }
  async initialize(){await this.validate();this.current.lastSuccessfulBuild=await loadManifest(this.profile);return this.refreshFreshness();}
@@ -61,7 +65,7 @@ export class BuildRunner {
     if(this.profile.compilerDependencyMode==='ninja'){
      if(!m.configurationInputs||!m.configurationInputs.generatorTools||m.configurationInputError||m.configurationInputsStableDuringBuild!==true)configurationUnknown=true;
      else try{
-      const now=await readBuildConfigurationInputs(this.root,this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools);
+      const now=await readBuildConfigurationInputs(this.root,this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools,this.hooks.siteBuildTools);
       if(!sameConfigurationInputs(m.configurationInputs,now)){
        const tools=new Map(m.configurationInputs.generatorTools.map(t=>[t.role,t]));
        for(const t of now.generatorTools??[]){const old=tools.get(t.role);if(!old||old.path!==t.path||old.resolvedPath!==t.resolvedPath||old.sha256!==t.sha256||old.size!==t.size)evidence.changedInputs.push(t.path);}
@@ -76,7 +80,7 @@ export class BuildRunner {
     if(this.profile.compilerDependencyMode==='ninja'){
      if(this.profile.observedInputScope&&(!m.compilerInputs||m.compilerInputError||m.compilerInputsStableDuringBuild!==true))compilerUnknown=true;
      if(m.compilerInputs)try{
-      const now=await fingerprintNinjaDependencies(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools);
+      const now=await fingerprintNinjaDependencies(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools,this.hooks.siteBuildTools);
       if(!sameCompilerInputs(m.compilerInputs,now)){
        const previous=new Map(m.compilerInputs.files.map(f=>[f.path,f]));
        for(const file of now.files){const old=previous.get(file.path);if(!old||old.sha256!==file.sha256||old.size!==file.size)evidence.changedInputs.push(file.path);previous.delete(file.path);}
@@ -92,7 +96,7 @@ export class BuildRunner {
      if(m.compilerDriversStableDuringBuild===undefined)toolchainUnknown=true;
      if(!m.compilerDrivers?.length||m.compilerDriverError)toolchainUnknown=true;
      else try{
-      const now=(await readBuildToolchainEvidence(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools)).compilers;
+      const now=(await readBuildToolchainEvidence(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools,this.hooks.siteBuildTools)).compilers;
       const previous=new Map(m.compilerDrivers.map(c=>[c.language,c]));
       for(const driver of now){
        const old=previous.get(driver.language);
@@ -123,9 +127,9 @@ export class BuildRunner {
      if(!m.toolRuntime||m.toolRuntimeError||m.toolRuntimeStableDuringBuild!==true)runtimeUnknown=true;
      else try{
       for(const old of runtimeEvidenceFiles(m.toolRuntime)){try{const f=await runtimeFingerprint(old.path);if(f.resolvedPath!==old.resolvedPath||f.sha256!==old.sha256||f.size!==old.size)evidence.changedInputs.push(old.path);}catch{evidence.changedInputs.push(old.path);}}
-      const configuration=await readBuildConfigurationInputs(this.root,this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools);
-      const drivers=(await readBuildToolchainEvidence(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools)).compilers;
-      const now=await readToolRuntimeEvidence(toolRuntimeRoots(configuration,drivers,this.hooks.windowsTools),undefined,this.hooks.windowsTools);
+      const configuration=await readBuildConfigurationInputs(this.root,this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools,this.hooks.siteBuildTools);
+      const drivers=(await readBuildToolchainEvidence(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools,this.hooks.siteBuildTools)).compilers;
+      const now=await readToolRuntimeEvidence(toolRuntimeRoots(configuration,drivers,this.hooks.windowsTools),undefined,this.hooks.windowsTools,this.hooks.siteBuildTools);
       evidence.changedInputs.push(...changedRuntimeInputs(m.toolRuntime,now));
       runtimeUnknown=now.unresolved.length>0||this.profile.dependenciesComplete;
       // Coverage gaps do not exempt any recorded physical candidate from hashes.
@@ -180,6 +184,13 @@ export class BuildRunner {
   }catch{evidence.binaryState='missing';evidence.freshnessReason='Expected executable missing or unreadable; no readiness claim.';}
   // Publish only a completed scan of the still-current manifest. Polling must
   // never observe a cleared or partially rebuilt changed-input list.
+  if(this.hooks.siteBuildTools){
+   this.unresolvedAttempt=await unresolvedSiteBuild(this.root+'/'+this.profile.buildDirRelative,m?.buildId);
+   if(this.unresolvedAttempt&&this.current.latestResult?.state!=='failed'){
+    evidence.binaryState='freshness-unknown';
+    evidence.freshnessReason='The last site Build has no matching successful manifest; its outcome is unknown to this Host.';
+   }
+  }
   if(this.current.lastSuccessfulBuild===m&&(!this.isActive()||finalizing))Object.assign(this.current,evidence);
   return this.snapshot();
  }
@@ -197,6 +208,7 @@ export class BuildRunner {
   const configured=await this.validate();
   const refreshed=await this.refreshFreshness();
   const manifest=this.current.lastSuccessfulBuild;
+  if(this.unresolvedAttempt)throw new BuildError('The last site Build has no matching successful manifest.',409);
   if(!configured.configured||!this.current.configured||this.isActive())throw new BuildError('Build unavailable or active.',409);
   if(this.profile.id!==profileId)throw new BuildError('Preview profile does not match the configured Build.',409);
   if(refreshed.binaryState==='needs-build')throw new BuildError('Tracked source or compiler inputs changed. Build required before real preview.',409);
@@ -214,7 +226,7 @@ export class BuildRunner {
    throw new BuildError('Build identity changed during readiness verification.',409);
   return structuredClone(manifest);
  }
- async validate(){try{await validateProfile(this.root,this.profile,this.hooks.windowsTools?.cmake??this.hooks.cmake??CMAKE,this.hooks.windowsTools);this.current.configured=true;this.current.reason=undefined;if(this.current.state==='not-configured')this.current.state='ready';}catch(e){this.current.configured=false;this.current.reason=e instanceof Error?e.message:'Build profile unavailable';if(!this.current.activeBuildId)this.current.state='not-configured';}return this.snapshot();}
+ async validate(){try{await validateProfile(this.root,this.profile,this.hooks.windowsTools?.cmake??this.hooks.siteBuildTools?.cmake??this.hooks.cmake??CMAKE,this.hooks.windowsTools);this.current.configured=true;this.current.reason=undefined;if(this.current.state==='not-configured')this.current.state='ready';}catch(e){this.current.configured=false;this.current.reason=e instanceof Error?e.message:'Build profile unavailable';if(!this.current.activeBuildId)this.current.state='not-configured';}return this.snapshot();}
  executionBlocked?:()=>boolean;
  beforeStart?:()=>Promise<void>;
  async start(projectId:string,profileId:string){
@@ -222,13 +234,17 @@ export class BuildRunner {
   if(projectId!==this.projectId||profileId!==this.profile.id)throw new BuildError('Unknown project or build profile.');
   if(this.current.activeBuildId)throw new BuildError('build-busy',409);
   const id=randomUUID(),startedAt=new Date().toISOString();this.current.activeBuildId=id;this.current.state='queued';
-  try{await this.beforeStart?.();await this.validate();if(!this.current.configured)throw new BuildError(this.current.reason??'Not configured');}
+  let lease:FileHandle|undefined;
+  try{
+   await this.beforeStart?.();await this.validate();if(!this.current.configured)throw new BuildError(this.current.reason??'Not configured');
+   if(this.hooks.siteBuildTools)lease=await lockSiteBuild(await checkedPath(this.root,this.profile.buildDirRelative),id);
+  }
   catch(e){delete this.current.activeBuildId;this.current.state='not-configured';throw e;}
   this.log=new BuildLog(this.projectId,id);this.log.append('state',undefined,'building');this.current.state='building';
-  void this.run(id,startedAt);
+  void this.run(id,startedAt,lease);
   return {protocolVersion:PROTOCOL_VERSION,projectId:this.projectId,buildId:id,profileId,startedAt};
  }
- private async run(id:string,startedAt:string){
+ private async run(id:string,startedAt:string,lease?:FileHandle){
   const result:BuildResult={projectId:this.projectId,buildId:id,startedAt,finishedAt:'',state:'failed'};
   try{
    let retainedTmp:string|undefined;
@@ -241,22 +257,24 @@ export class BuildRunner {
     retainedTmp=await checkedPath(this.root,relative);
    }
    const before:InputFingerprint[]=await inputs(this.profile);const preBinary:FileFingerprint|undefined=await inspect(this.root,this.profile.outputBinaryRelative,true).catch(()=>undefined);const git=await gitIdentity(this.root);
-   const configurationBefore=this.profile.compilerDependencyMode==='ninja'?await readBuildConfigurationInputs(this.root,this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools).catch(()=>undefined):undefined;
-   const compilerBefore=this.profile.compilerDependencyMode==='ninja'?await fingerprintNinjaDependencies(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools).catch(()=>undefined):undefined;
-   const toolchainBefore=this.profile.compilerDependencyMode==='ninja'?(await readBuildToolchainEvidence(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools).catch(()=>undefined))?.compilers:undefined;
-   const runtimeBefore=this.profile.compilerDependencyMode==='ninja'?await Promise.resolve().then(()=>readToolRuntimeEvidence(toolRuntimeRoots(configurationBefore,toolchainBefore,this.hooks.windowsTools),undefined,this.hooks.windowsTools)).catch(()=>undefined):undefined;
+   const configurationBefore=this.profile.compilerDependencyMode==='ninja'?await readBuildConfigurationInputs(this.root,this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools,this.hooks.siteBuildTools).catch(()=>undefined):undefined;
+   const compilerBefore=this.profile.compilerDependencyMode==='ninja'?await fingerprintNinjaDependencies(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools,this.hooks.siteBuildTools).catch(()=>undefined):undefined;
+   const toolchainBefore=this.profile.compilerDependencyMode==='ninja'?(await readBuildToolchainEvidence(this.root+'/'+this.profile.buildDirRelative,this.hooks.windowsTools,this.hooks.siteBuildTools).catch(()=>undefined))?.compilers:undefined;
+   const runtimeBefore=this.profile.compilerDependencyMode==='ninja'?await Promise.resolve().then(()=>readToolRuntimeEvidence(toolRuntimeRoots(configurationBefore,toolchainBefore,this.hooks.windowsTools),undefined,this.hooks.windowsTools,this.hooks.siteBuildTools)).catch(()=>undefined):undefined;
    await new Promise<void>((resolve,reject)=>{
-    const program=this.hooks.windowsTools?.cmake??this.hooks.cmake??CMAKE;
-    const args=['--build',this.root+'/'+this.profile.buildDirRelative,'--target',this.profile.target,'--parallel',String(this.profile.parallelism)];
+    const program=this.hooks.windowsTools?.cmake??this.hooks.siteBuildTools?.cmake??this.hooks.cmake??CMAKE;
+    const jobs=this.hooks.siteBuildTools?siteBuildParallelism(this.hooks.siteBuildTools):this.profile.parallelism;
+    if(this.hooks.siteBuildTools)this.log?.append('state','Site build parallelism: '+jobs+'\n','building');
+    const args=['--build',this.root+'/'+this.profile.buildDirRelative,'--target',this.profile.target,'--parallel',String(jobs)];
     const options:SpawnOptions={cwd:this.root,shell:false,
-     env:{PATH:HOST_BUILD_PATH,HOME:process.env.HOME??'/home/arch',LANG:'C.UTF-8',...(retainedTmp?{TMPDIR:retainedTmp}:{})},
-     stdio:['ignore','pipe','pipe']};
+     env:{...(this.hooks.siteBuildTools?siteBuildEnvironment():{PATH:HOST_BUILD_PATH,HOME:process.env.HOME??'/home/arch',LANG:'C.UTF-8'}),...(retainedTmp?{TMPDIR:retainedTmp}:{})},
+     stdio:lease?['ignore','pipe','pipe',lease.fd]:['ignore','pipe','pipe']};
     const child=this.hooks.spawn?this.hooks.spawn(program,args,options):
      spawnOwned(program,args,options,this.hooks.windowsTools,retainedTmp);
     this.child=child;
     for(const [stream,kind] of [[child.stdout,'stdout'],[child.stderr,'stderr']] as const){const decoder=new StringDecoder('utf8');stream?.on('data',(chunk:Buffer)=>this.log?.append(kind,decoder.write(chunk)));stream?.on('end',()=>{const tail=decoder.end();if(tail)this.log?.append(kind,tail);});}
     child.once('error',()=>reject(new Error('Build process could not start.')));child.once('close',(code,signal)=>{result.exitCode=code;result.signal=signal;if(code===0)resolve();else reject(new Error('Build exited unsuccessfully.'));});
-   });const manifest=await makeManifest(this.profile,this.projectId,id,startedAt,before,preBinary,git,compilerBefore,toolchainBefore,configurationBefore,runtimeBefore,this.hooks.windowsTools);await saveManifest(this.profile,manifest,this.hooks.windowsTools);this.current.lastSuccessfulBuild=manifest;result.state='succeeded';
+   });const manifest=await makeManifest(this.profile,this.projectId,id,startedAt,before,preBinary,git,compilerBefore,toolchainBefore,configurationBefore,runtimeBefore,this.hooks.windowsTools,this.hooks.siteBuildTools);await saveManifest(this.profile,manifest,this.hooks.windowsTools);this.current.lastSuccessfulBuild=manifest;result.state='succeeded';
   }catch(e){result.error=e instanceof Error?e.message:'Build failed';}
   finally{
    // The compiler has ended, but the build remains busy until the final
@@ -273,6 +291,7 @@ export class BuildRunner {
    // Publish this one completed terminal snapshot synchronously, after all
    // fallible final evidence work. Retain captured manifests and precise process
    // exit/signal provenance; a failed scan never grants executable readiness.
+   await lease?.close();
    result.finishedAt=new Date().toISOString();
    delete this.current.activeBuildId;
    this.current.latestResult=result;this.current.state=result.state;

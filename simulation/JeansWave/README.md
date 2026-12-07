@@ -19,7 +19,7 @@ The example rejects unstable parameters. Plot output includes potential and
 cell acceleration; inspect `gravity_solves.tsv` and `state_repairs.txt` alongside
 fluid fields. This example exercises a periodic Jeans mode. For production
 isolated boundaries and coupled CPU/CUDA inputs, see [GravityBox](../GravityBox/README.md)
-and the [gravity validation](../../validation/gravity/README.md).
+and the [gravity validation](../../validation/README.md#gravity).
 
 Run the independent reference checks with
 `python3 validation/gravity/run_self_gravity.py --arch ./build-cpu/bin/ARCH --output /tmp/jeans-validation`

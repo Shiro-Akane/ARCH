@@ -197,7 +197,7 @@ std::vector<FluidState> run_route(arch::dispatch::OdeSolverId ode, const char* n
         storage.push_back({601 + i});
     }
     const auto boundary_plan = make_boundary_plan();
-    std::vector<arch::cuda::CudaBlockBinding> bindings(count);
+    std::vector<arch::backend::BackendTopologyBinding> bindings(count);
     for (std::size_t index = 0; index < bindings.size(); ++index)
         bindings[index] = {
             &blocks[index], handles[index], storage[index], &boundary_plan};

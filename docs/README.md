@@ -2,7 +2,7 @@
 
 [中文](README.zh-CN.md) · [Project homepage](../README.md)
 
-Start with the build guide and a small Sod calculation. ARCH uses CGS units for inputs, outputs and physical constants. Linux is recommended; Windows 11 supports the same CPU/CUDA and Studio workflows, with the tested configurations and limitations listed in [Platform support](releases/PlatformSupport.md).
+If this is your first time using ARCH, build the CPU program and run Sod, a small shock-tube calculation. The quick start includes Linux, WSL2 and native Windows 11 commands and shows where to find the output. [Build and run your first case](../README.md#build)
 
 ## Getting started
 
@@ -18,7 +18,7 @@ The [simulation catalogue](../simulation/README.md) contains runnable examples. 
 
 ## Results and reproducibility
 
-- [Validation](../validation/README.md): reference problems, error budgets, convergence and backend comparisons.
+- [Validation](../validation/README.md) shows how to compare a calculation with a reference solution and check CPU and GPU results.
 - [Physics notes](physics/README.md) and [EOS tables](../EOS_toolkit/README.md): scientific models and data sources.
 - [Release notes](releases/README.md): version changes and compatibility.
 - [Citation](zenodo/README.md) and [licenses](legal/README.md): attribution for software, code and data.

@@ -4,7 +4,7 @@
 // validation/hydro/roe_reference.py. Entries: five Euler fluxes, two rho-X fluxes.
 // P1.5 HLL bounds enclose both endpoint spectra and the Roe spectrum.
 // These replace physically invalid historical Roe-family snapshots, which are
-// preserved under validation/hydro/results/sedov-first-law-20260907/.
+// preserved in the v1.4.1 validation/hydro/results/sedov-first-law-20260907/ tree.
 namespace RoeFluxReference {
 inline constexpr double hll[7] = {
     0.517672377599914379616663412805764240834456231249417716324909,

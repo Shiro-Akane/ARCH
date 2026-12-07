@@ -19,7 +19,7 @@ test(`Studio ${generator} installs once per locked runtime, rebuilds assets inde
  await mkdir(path.join(root,'cmake','studio'),{recursive:true});
  await mkdir(path.join(root,'cmake','project'),{recursive:true});
  await cp(new URL('cmake/project/WindowsRuntime.cmake',repository),path.join(root,'cmake','project','WindowsRuntime.cmake'));
- for(const name of ['Studio.cmake','WindowsTools.cmake','EnsureDependencies.cmake','arch-studio.in','arch-studio.cmd.in'])
+ for(const name of ['Studio.cmake','WindowsTools.cmake','EnsureDependencies.cmake','EnsureAssets.cmake','arch-studio.in','arch-studio.cmd.in'])
   await cp(new URL('cmake/studio/'+name,repository),path.join(root,'cmake','studio',name));
  for(const name of ['index.html','tsconfig.json','vite.config.ts'])await writeFile(path.join(studio,name),'');
  await writeFile(path.join(studio,'package.json'),'{}');
@@ -28,6 +28,7 @@ test(`Studio ${generator} installs once per locked runtime, rebuilds assets inde
  const npm=path.join(root,'npm-test.mjs');
  await writeFile(npm,`#!${process.execPath}
 import {appendFileSync,existsSync,mkdirSync,readFileSync,rmSync,writeFileSync} from 'node:fs';
+import path from 'node:path';
 const [command,...args]=process.argv.slice(2);
 if(command==='ci'){
  if(JSON.stringify(args)!==JSON.stringify(['--ignore-scripts','--no-audit','--no-fund']))throw new Error('Install flags changed');
@@ -37,7 +38,14 @@ if(command==='ci'){
  for(const dir of ['typescript/bin','vite','electron'])mkdirSync('node_modules/'+dir,{recursive:true});
  for(const file of ['.package-lock.json','typescript/bin/tsc','vite/package.json','electron/package.json'])writeFileSync('node_modules/'+file,'{}');
 }else if(command==='run'&&args[0]==='build'){
- appendFileSync('calls.log','build\\n');mkdirSync('dist',{recursive:true});writeFileSync('dist/index.html',readFileSync('src/example.ts'));
+ if(args[1]!=='--'||args[2]!=='--outDir'||!args[3])throw new Error('Missing build output directory');
+ const dist=args[3];
+ appendFileSync('calls.log','build\\n');
+ mkdirSync(dist,{recursive:true});
+ writeFileSync(path.join(dist,'index.html'),readFileSync('src/example.ts'));
+ if(existsSync('fail-build'))process.exit(4);
+ writeFileSync(path.join(dist,'bundle.js'),'compiled');
+ if(existsSync('public/logo.txt'))writeFileSync(path.join(dist,'logo.txt'),readFileSync('public/logo.txt'));
 }else throw new Error('Unexpected npm command');
 `,{mode:0o755});
  await writeFile(path.join(root,'CMakeLists.txt'),`cmake_minimum_required(VERSION 3.22)
@@ -70,12 +78,38 @@ include(cmake/studio/Studio.cmake)
  await rm(path.join(studio,'node_modules'),{recursive:true});await build();
  assert.deepEqual(await calls(),['ci','build','build','ci','build','ci','build']);
  await configure('build-b');await build('build-b');
- assert.equal((await calls()).filter(x=>x==='ci').length,3,'build trees share the installed dependencies');
+ assert.deepEqual(await calls(),['ci','build','build','ci','build','ci','build'],
+  'a second build tree reuses both the install and the complete asset bundle');
  await writeFile(path.join(studio,'package-lock.json'),'{"revision":2}');
  await Promise.all([build('build-a'),build('build-b')]);
- assert.equal((await calls()).filter(x=>x==='ci').length,4,'concurrent build trees serialize one install');
+ assert.deepEqual((await calls()).slice(7),['ci','build'],'concurrent trees publish one install and one bundle');
  await writeFile(path.join(studio,'fail-install'),'fail');await writeFile(path.join(studio,'package-lock.json'),'{"revision":3}');
  await assert.rejects(build(),/Command failed/);
  await rm(path.join(studio,'fail-install'));await build();
  assert.equal((await calls()).filter(x=>x==='ci').length,6,'failed install is retried');
+ await writeFile(path.join(studio,'fail-build'),'fail');
+ await writeFile(path.join(studio,'src','example.ts'),'next version');
+ await assert.rejects(build(),/Command failed/);
+ assert.equal(await readFile(path.join(studio,'dist/index.html'),'utf8'),'edited source',
+  'a rejected build cannot publish its partial output');
+ await rm(path.join(studio,'fail-build'));await build('build-b');
+ assert.equal(await readFile(path.join(studio,'dist/index.html'),'utf8'),'next version');
+ await rm(path.join(studio,'dist/bundle.js'));await build();
+ assert.equal(await readFile(path.join(studio,'dist/bundle.js'),'utf8'),'compiled');
+ await writeFile(path.join(studio,'dist/bundle.js'),'damaged');await build();
+ assert.equal(await readFile(path.join(studio,'dist/bundle.js'),'utf8'),'compiled');
+ const stamp=path.join(studio,'dist/.arch-assets');
+ for(const broken of ['', 'truncated']) {
+  await writeFile(stamp,broken);await build();
+  const fields=(await readFile(stamp,'utf8')).trimEnd().split(/\r?\n/);
+  assert.equal(fields.length,2);
+  for(const digest of fields)assert.match(digest,/^[0-9a-f]{64}$/);
+ }
+ await mkdir(path.join(studio,'public'));
+ await writeFile(path.join(studio,'public/logo.txt'),'untracked icon');await build();
+ assert.equal(await readFile(path.join(studio,'dist/logo.txt'),'utf8'),'untracked icon');
+ const published=await calls();
+ await writeFile(path.join(studio,'.env.production'),'VITE_ARCH_NAME=example');await build();
+ assert.deepEqual((await calls()).slice(published.length),['build']);
+ const repaired=await calls();await build('build-b');assert.deepEqual(await calls(),repaired);
 });
