@@ -1,0 +1,489 @@
+{
+  "baseline_commit": "5b22c516a948c10664534a59102b2589e1e724c8",
+  "qualified_h100": {
+    "commit": "5b22c516a948c10664534a59102b2589e1e724c8",
+    "tree": "4b0da5ce9072c6931c74b902464501500aef2e63",
+    "reports": {
+      "merged-3d-acceptance.json": "7588ac2f8c0f67bf2e769b44104b69116bfe04ba8956b4e3b9109ed4a2f67ebe",
+      "level3-archive-recheck-20261207T111111Z.json": "90c1b7f79035e8f8bb3cba1f4bf8cd10c46d08609103cd8bb56bc4385c965b86",
+      "app-rank-placements.json": "08b3c1dc1d0234a912ea6cde606442593eb2dac8ca11670ea9ef2e778f32beef"
+    },
+    "cases": [
+      {
+        "ranks": 2,
+        "max_level": 2,
+        "exercised_device_regrids": 3,
+        "remote_faces": 32,
+        "native_comparisons": 13,
+        "accepted_steps": 5,
+        "rejection_count": 1,
+        "checkpoint_steps": [
+          0,
+          4,
+          8,
+          12
+        ],
+        "max_scaled_field_error": 0,
+        "conservation_drift": 1.5070410197548512e-17,
+        "restart_bitwise": true,
+        "uuid_by_rank": {
+          "0": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ],
+          "1": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ]
+        }
+      },
+      {
+        "ranks": 2,
+        "max_level": 3,
+        "exercised_device_regrids": 4,
+        "remote_faces": 64,
+        "native_comparisons": 15,
+        "accepted_steps": 6,
+        "rejection_count": 1,
+        "checkpoint_steps": [
+          0,
+          4,
+          8,
+          12
+        ],
+        "max_scaled_field_error": 0,
+        "conservation_drift": 2.2768245622195593e-17,
+        "restart_bitwise": true,
+        "uuid_by_rank": {
+          "0": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ],
+          "1": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ]
+        }
+      },
+      {
+        "ranks": 4,
+        "max_level": 2,
+        "exercised_device_regrids": 3,
+        "remote_faces": 32,
+        "native_comparisons": 13,
+        "accepted_steps": 5,
+        "rejection_count": 1,
+        "checkpoint_steps": [
+          0,
+          4,
+          8,
+          12,
+          16,
+          20,
+          24
+        ],
+        "max_scaled_field_error": 0,
+        "conservation_drift": 1.5070410197548512e-17,
+        "restart_bitwise": true,
+        "uuid_by_rank": {
+          "0": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ],
+          "1": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ],
+          "2": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ],
+          "3": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ]
+        }
+      },
+      {
+        "ranks": 4,
+        "max_level": 3,
+        "exercised_device_regrids": 4,
+        "remote_faces": 80,
+        "native_comparisons": 15,
+        "accepted_steps": 6,
+        "rejection_count": 1,
+        "checkpoint_steps": [
+          0,
+          4,
+          8,
+          12,
+          16,
+          20,
+          24
+        ],
+        "max_scaled_field_error": 0,
+        "conservation_drift": 2.45029690981724e-17,
+        "restart_bitwise": true,
+        "uuid_by_rank": {
+          "0": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ],
+          "1": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ],
+          "2": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ],
+          "3": [
+            "GPU-34672d91-ed45-11f1-a3e8-9de316ce8c81"
+          ]
+        }
+      }
+    ],
+    "level3_restarts": [
+      {
+        "ranks": 2,
+        "restart_step": 8,
+        "end_step": 12,
+        "final_leaves": 196,
+        "fields_bitwise": [
+          "rho",
+          "mom_u",
+          "mom_v",
+          "mom_w",
+          "eng",
+          "enuc_rate",
+          "X",
+          "rhoX"
+        ],
+        "shards_per_collection": 2,
+        "archive_sha256": "a5b7c0e240bb35e79192909e31781ab7e057a00029b02ebb987a853c37198fcc",
+        "restored_verified_files": 10
+      },
+      {
+        "ranks": 4,
+        "restart_step": 12,
+        "end_step": 24,
+        "final_leaves": 196,
+        "fields_bitwise": [
+          "rho",
+          "mom_u",
+          "mom_v",
+          "mom_w",
+          "eng",
+          "enuc_rate",
+          "X",
+          "rhoX"
+        ],
+        "shards_per_collection": 4,
+        "archive_sha256": "8cdc8a83d95a0eae40620eedaad40ba28f90c60d338730bd54f990dcafab84ba",
+        "restored_verified_files": 16
+      }
+    ]
+  },
+  "combined_cpu": {
+    "state": "passed",
+    "report_sha256": "58a1275f91a7d7f874a96be0b512a5c4d4626cbd95ad5281aec1ac011c18c590",
+    "binary_sha256": "6e54b434c2ff27905cf84c78b67353b2bb1e1972db854a2a863fb3aaf3e0e618",
+    "fixture_sha256": "7c3704c546fcfb869658691b821b2e7af2f348c018aa4aa3587bedc1d8f29fd7",
+    "runner_sha256": "67ef513600d875f7ceb53e94a34ad664514269870515c1750b41f496b4a8fe4b",
+    "test_driver_inputs": {
+      "DriverIO.cpp": "b548a577c66c5c61c74fac0e6b016dddaf4e968cdc8e9cf33905e7207137681b",
+      "SolverDispatch.cpp": "84355dc01a3c4dba479bc1eff7eae0f961c17ce64c6f57f45c364aa84264cf80"
+    },
+    "comparisons": [
+      [
+        "control",
+        "fault",
+        0
+      ],
+      [
+        "control",
+        "fault",
+        2
+      ],
+      [
+        "control",
+        "fault",
+        4
+      ],
+      [
+        "control",
+        "fault",
+        6
+      ],
+      [
+        "control",
+        "fault",
+        8
+      ],
+      [
+        "control",
+        "fault",
+        10
+      ],
+      [
+        "control",
+        "fault",
+        12
+      ],
+      [
+        "control",
+        "resume-control",
+        4
+      ],
+      [
+        "control",
+        "resume-control",
+        6
+      ],
+      [
+        "control",
+        "resume-control",
+        8
+      ],
+      [
+        "control",
+        "resume-control",
+        10
+      ],
+      [
+        "control",
+        "resume-control",
+        12
+      ],
+      [
+        "fault",
+        "resume-control",
+        4
+      ],
+      [
+        "fault",
+        "resume-control",
+        6
+      ],
+      [
+        "fault",
+        "resume-control",
+        8
+      ],
+      [
+        "fault",
+        "resume-control",
+        10
+      ],
+      [
+        "fault",
+        "resume-control",
+        12
+      ],
+      [
+        "control",
+        "resume-fault",
+        4
+      ],
+      [
+        "control",
+        "resume-fault",
+        6
+      ],
+      [
+        "control",
+        "resume-fault",
+        8
+      ],
+      [
+        "control",
+        "resume-fault",
+        10
+      ],
+      [
+        "control",
+        "resume-fault",
+        12
+      ],
+      [
+        "fault",
+        "resume-fault",
+        4
+      ],
+      [
+        "fault",
+        "resume-fault",
+        6
+      ],
+      [
+        "fault",
+        "resume-fault",
+        8
+      ],
+      [
+        "fault",
+        "resume-fault",
+        10
+      ],
+      [
+        "fault",
+        "resume-fault",
+        12
+      ],
+      [
+        "resume-control",
+        "resume-fault",
+        4
+      ],
+      [
+        "resume-control",
+        "resume-fault",
+        6
+      ],
+      [
+        "resume-control",
+        "resume-fault",
+        8
+      ],
+      [
+        "resume-control",
+        "resume-fault",
+        10
+      ],
+      [
+        "resume-control",
+        "resume-fault",
+        12
+      ]
+    ],
+    "control_origin": "cpu-4/control; rechecked by cpu-5",
+    "arms": {
+      "control": {
+        "steps": [
+          0,
+          2,
+          4,
+          6,
+          8,
+          10,
+          12
+        ],
+        "levels": [
+          1,
+          3,
+          3,
+          3,
+          3,
+          3,
+          3
+        ],
+        "leaves": [
+          84,
+          196,
+          196,
+          196,
+          196,
+          196,
+          196
+        ],
+        "transferred": [
+          1,
+          0,
+          24,
+          6,
+          6
+        ],
+        "maximum_conservation_drift": 3.922643460052555e-16
+      },
+      "fault": {
+        "steps": [
+          0,
+          2,
+          4,
+          6,
+          8,
+          10,
+          12
+        ],
+        "levels": [
+          1,
+          3,
+          3,
+          3,
+          3,
+          3,
+          3
+        ],
+        "leaves": [
+          84,
+          196,
+          196,
+          196,
+          196,
+          196,
+          196
+        ],
+        "transferred": [
+          1,
+          0,
+          24,
+          6,
+          6
+        ],
+        "maximum_conservation_drift": 3.922643460052555e-16
+      },
+      "resume-control": {
+        "steps": [
+          4,
+          6,
+          8,
+          10,
+          12
+        ],
+        "levels": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ],
+        "leaves": [
+          196,
+          196,
+          196,
+          196,
+          196
+        ],
+        "transferred": [
+          1,
+          0,
+          24,
+          6,
+          6
+        ],
+        "maximum_conservation_drift": 3.922643460052555e-16
+      },
+      "resume-fault": {
+        "steps": [
+          4,
+          6,
+          8,
+          10,
+          12
+        ],
+        "levels": [
+          3,
+          3,
+          3,
+          3,
+          3
+        ],
+        "leaves": [
+          196,
+          196,
+          196,
+          196,
+          196
+        ],
+        "transferred": [
+          1,
+          0,
+          24,
+          6,
+          6
+        ],
+        "maximum_conservation_drift": 3.922643460052555e-16
+      }
+    }
+  },
+  "combined_cuda": "paused_before_launch"
+}

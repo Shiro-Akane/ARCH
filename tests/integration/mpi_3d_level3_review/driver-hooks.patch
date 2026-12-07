@@ -1,0 +1,29 @@
+--- a/src/driver/SolverDispatch.cpp
++++ b/src/driver/SolverDispatch.cpp
+@@ -354,7 +354,7 @@
+             // the sole owner of new fine-cell states; re-running a problem
+             // initializer here would replace those cell averages and change
+             // conserved integrals.
+-            amr_ctrl.tree->DeferInitialRefinement(config.amr.lrefinemax);
++            amr_ctrl.tree->DeferInitialRefinement(1);
+         }
+     }
+
+--- a/src/driver/io/DriverIO.cpp
++++ b/src/driver/io/DriverIO.cpp
+@@ -29,6 +29,7 @@
+ #include "numerics/state/StateAdmissibility.h"
+ #include "physics/species/Species.h"
+
++#include "../../../tests/integration/mpi_3d_level3_review/CombinedLevel3-v3.h"
+ namespace arch::driver {
+ namespace {
+ /** Finish diagnostic streams explicitly; destructors cannot propagate buffered failures. */
+@@ -114,6 +115,7 @@
+ void DriverIO::write_checkpoint(double dt_burn_global, bool resume_after_regrid,
+     const std::function<void(OutputPhase)>& observer)
+ {
++    arch::combined_level3_test::at_checkpoint(runtime,ctrl);
+     if(runtime.control().tree->PartitionSize()>1) {
+         write_distributed_output(true,dt_burn_global,resume_after_regrid,{},observer); return;
+     }
