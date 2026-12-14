@@ -46,11 +46,11 @@ export function StandardCatalog({ schema, values, inspection, pathChecks, errors
         const shown = choice && typeof choice.value === 'string' ? choice.value : value;
         return <div className="parameter-field" key={p.key} data-standard-key={p.key} onFocus={() => onSelect(sourceKey)}>
    <div className="parameter-label-row"><span className="parameter-label" title={p.presentation?.description}>{p.presentation?.displayName ?? p.key.replaceAll('_', ' ')}</span>{unit && <small className="parameter-unit">{unit}</small>}</div>
-   {toggle && <label className="parameter-toggle"><input type="checkbox" aria-label={p.key + ' enabled'} checked={Number(value) > 0} onChange={event => onEdit(sourceKey, event.target.checked ? '' : String(toggle.offValue))}/>Enabled</label>}
+   {toggle && <label className="parameter-toggle"><input type="checkbox" aria-label={p.key + ' enabled'} checked={value.trim() !== '' && (toggle.enabledWhen === 'value >= 0' ? Number(value) >= 0 : Number(value) > 0)} onChange={event => onEdit(sourceKey, event.target.checked ? '' : String(toggle.offValue))}/>Enabled</label>}
    <fieldset className="parameter-control" disabled={unavailable || coefficientBlocked}>
     <ConfigControl optionLabels={labels} name={p.key} value={shown} authoritative meta={{ group: 'Runtime', type: p.type === 'string' ? 'text' : p.type, evidence: 'ARCH --config-schema', options: catalogOptions(p) }} error={errors[sourceKey] ?? errors[p.key]} onChange={next => onEdit(sourceKey, next)}/>
    </fieldset>
-   {toggle && value === '' && <small>Enter a positive value to enable; no value is invented.</small>}
+   {toggle && value === '' && <small>Enter a {toggle.enabledWhen === 'value >= 0' ? 'non-negative' : 'positive'} value to enable; no value is invented.</small>}
    {parsed?.applicability.state === 'unknown-dependency' && <small>Applicability unresolved: {parsed.applicability.missingDependencies.join(', ')}</small>}
    {parsed?.applicability.state === 'not-applicable' && explicit && <small>Not applicable in current inspection. Existing text retained.</small>}
    {(errors[sourceKey] ?? errors[p.key]) && <small className="validation-error">{errors[sourceKey] ?? errors[p.key]}</small>}

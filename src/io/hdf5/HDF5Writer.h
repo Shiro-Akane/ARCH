@@ -120,7 +120,7 @@ struct PlotFieldMetadata {
 void write_hdf5_plt_impl(const std::string& filepath, double current_time, int dim, const std::string& geom,
                          const std::vector<size_t>& dims,
                          const std::vector<double>& coord_x, const std::vector<double>& coord_y, const std::vector<double>& coord_z,
-                         const std::vector<int>& block_levels, const std::vector<int>& block_mortons,
+                         const std::vector<int>& block_levels, const std::vector<std::uint64_t>& block_mortons,
                          const std::map<std::string, std::vector<double>>& data_map,
                          const PlotNativeGrid* native_grid = nullptr,
                          const PlotSourceIdentity* source_identity = nullptr,

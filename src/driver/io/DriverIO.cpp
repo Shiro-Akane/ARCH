@@ -187,6 +187,7 @@ void DriverIO::write_measurements(std::span<const CudaDiffusionScheduleRecord> c
                     : hydro_budget[k]+diffusion_budget[k]);
             fluxes << '\n';
         }
+        close_diagnostic(fluxes, "boundary flux diagnostics");
     }
     const auto* compute_backend = runtime.backend();
     const auto& regrid_measurements = runtime.regrid_records();
@@ -322,7 +323,9 @@ void DriverIO::write_measurements(std::span<const CudaDiffusionScheduleRecord> c
                     << record.diffusion_dt << '\t'
                     << record.dt_forward_euler << '\n';
             }
-            if (!schedule_output || cuda_diffusion_schedule.empty())
+            const bool advanced_in_process =
+                ctrl.step_count > runtime.diffusion_activity_totals().process_start_step;
+            if (!schedule_output || (advanced_in_process && cuda_diffusion_schedule.empty()))
                 throw std::runtime_error(
                     "failed writing CUDA diffusion schedule");
             close_diagnostic(schedule_output, "CUDA diffusion schedule");

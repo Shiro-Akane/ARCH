@@ -93,7 +93,7 @@ struct SimulationController
 
     bool reached_step_limit() const
     {
-        return config.io.max_steps > 0
+        return config.io.max_steps >= 0
             && step_count >= config.io.max_steps;
     }
 

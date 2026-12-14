@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
@@ -99,7 +100,7 @@ void write_plt(amr::AMRControl &amr_ctrl,
 
     std::vector<double> coord_x(total_cells), coord_y(total_cells), coord_z(total_cells);
     std::vector<int> block_levels(num_blocks);
-    std::vector<int> block_mortons(num_blocks);
+    std::vector<std::uint64_t> block_mortons(num_blocks);
 
     io::PlotNativeGrid native_grid;
     const bool has_native_grid = io::supports_plot_native_grid(first_b.grid);

@@ -1,3 +1,4 @@
+#include "core/config/ConfigValidation.h"
 #include "core/files/FileFingerprint.h"
 #include "core/files/RunIdentity.h"
 #include <regex>
@@ -371,13 +372,19 @@ int main(int argc, char** argv) {
     };
     // Sod-shaped 1D layout uses the same unchanged [block,x1] storage.
     auto one = root / "sod-layout.h5";
+    const std::uint64_t high_morton_a = (std::uint64_t{11} << 60) | 0x0fedcba987654321ULL;
+    const std::uint64_t high_morton_b = (std::uint64_t{15} << 60) | 0x0123456789abcdefULL;
     io::write_hdf5_plt_impl(one.string(),0,1,"cartesian",{2,5},
         {0,1,2,3,4,5,6,7,8,9},std::vector<double>(10,0),std::vector<double>(10,0),
-        {0,1},{7,2},{{"DENS",{1,1,1,1,1,.125,.125,.125,.125,.125}}});
+        {11,15},{high_morton_a,high_morton_b},{{"DENS",{1,1,1,1,1,.125,.125,.125,.125,.125}}});
     {
         HighFive::File f(one.string(),HighFive::File::ReadOnly);
         require(f.getDataSet("Data/DENS").getSpace().getDimensions()==std::vector<size_t>{2,5},
                 "Sod-shaped 1D layout changed");
+        std::vector<std::uint64_t> restored_mortons;
+        f.getDataSet("Grid/morton").read(restored_mortons);
+        require(restored_mortons == std::vector<std::uint64_t>{high_morton_a, high_morton_b},
+                "64-bit Grid/morton high level/coordinate bits were truncated");
     }
     auto check=[&]() {
         HighFive::File f(target.string(),HighFive::File::ReadOnly);
@@ -405,6 +412,75 @@ int main(int argc, char** argv) {
         check();
         for(auto& e:std::filesystem::directory_iterator(root))
             require(e.path().filename().string().find(".partial-")==std::string::npos,"failure temporary leaked");
+    }
+    // Regression for R4-08: write_hdf5_chk_impl must also check flush/H5Fclose
+    // and replace the destination atomically without corrupting a prior checkpoint.
+    {
+        io::CheckpointData chk;
+        chk.state_controls = arch::config::StateControlIdentity(SimConfig{});
+        chk.time = 0.5;
+        chk.dt_old = 0.01;
+        chk.dt_burn = 0.02;
+        chk.step_count = 12;
+        chk.chk_file_index = 2;
+        chk.plt_file_index = 3;
+        chk.dim = 1;
+        chk.num_species = 0;
+        chk.repairs.reset(0);
+        chk.geometry = "cartesian";
+        chk.cells_per_block = 2;
+        chk.has_timestep_state = true;
+        chk.resume_after_regrid = false;
+        chk.has_enuc_rate = true;
+        chk.has_mass_fractions = false;
+        chk.provenance.available = true;
+        chk.provenance.eos_type = "ideal";
+        chk.provenance.boundary_identity = "builtin-outflow";
+        chk.provenance.gravity_type = "none";
+        chk.provenance.gravity_boundary = "none";
+        chk.provenance.ideal_gamma = 1.4;
+        chk.provenance.burn_enabled = false;
+        chk.provenance.active_network = "none";
+        chk.provenance.nse_enabled = false;
+        chk.levels = {0};
+        chk.logical_x1 = {0};
+        chk.logical_x2 = {0};
+        chk.logical_x3 = {0};
+        chk.rho = {1.25, 2.5};
+        chk.mom_u = {0.5, -0.5};
+        chk.mom_v = {0.0, 0.0};
+        chk.mom_w = {0.0, 0.0};
+        chk.eng = {4.0, 8.0};
+        chk.enuc_rate = {0.0, 0.0};
+
+        const auto chk_target = root / "atomic-checkpoint.h5";
+        io::write_hdf5_chk_impl(chk_target.string(), chk);
+        for (Fault stage : {Fault::Write, Fault::Flush, Fault::Close}) {
+            const auto original_digest = arch::core::file_sha256(chk_target.string());
+            auto updated = chk;
+            updated.step_count = 99;
+            updated.rho = {9.0, 18.0};
+            fault = stage;
+            injected = 0;
+            bool propagated = false;
+            std::ostringstream captured;
+            auto* original_output = std::cout.rdbuf(captured.rdbuf());
+            try { io::write_hdf5_chk_impl(chk_target.string(), updated); }
+            catch (const std::exception&) { propagated = true; }
+            std::cout.rdbuf(original_output);
+            require(propagated && injected == 1 && fault == Fault::None,
+                    "Checkpoint HDF5 failure injection missed/swallowed");
+            require(captured.str().find("Saved CHK") == std::string::npos,
+                    "Checkpoint printed false success after HDF5 failure");
+            require(arch::core::file_sha256(chk_target.string()) == original_digest,
+                    "Checkpoint failure overwrote or corrupted prior published bytes");
+            const auto restored = io::read_hdf5_chk_impl(chk_target.string());
+            require(restored.step_count == 12 && restored.rho == chk.rho,
+                    "Prior checkpoint state degraded after failed overwrite");
+            for (auto& e : std::filesystem::directory_iterator(root))
+                require(e.path().filename().string().find(".partial-") == std::string::npos,
+                        "Checkpoint failure temporary leaked");
+        }
     }
     std::cout<<"PASS injected HDF5 write/flush/close failures; no false success; previous file unchanged"<<std::endl;
 #endif

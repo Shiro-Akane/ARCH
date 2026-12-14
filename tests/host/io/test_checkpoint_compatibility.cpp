@@ -8,6 +8,7 @@
 #include "amr/AMRControl.h"
 #include "core/config/ConfigValidation.h"
 #include "core/files/FileFingerprint.h"
+#include "driver/schedule/DriverControl.h"
 #include "io/IO.h"
 #include "numerics/curvilinear/GridMetrics.h"
 #include "io/chk/CheckpointCompatibility.h"
@@ -856,6 +857,26 @@ int main(int argc, char** argv)
             "legacy cylindrical two-dimensional checkpoint accepted");
         expect_rejected([&]{io::require_checkpoint_geometry_compatible(2,"cylindrical",{2,"axisymmetric-rz"});},
             "retired cylindrical two-dimensional checkpoint accepted");
+        {
+            // Regression for R4-20: max_steps = 0 with tmax > 0 must immediately
+            // satisfy reached_step_limit() / is_finished() without advancing to tmax,
+            // while max_steps = -1 disables the step limit.
+            SimConfig zero_step_cfg;
+            zero_step_cfg.io.tmax = 10.0;
+            zero_step_cfg.io.max_steps = 0;
+            RunState fresh_start{};
+            SimulationController zero_ctrl(zero_step_cfg, fresh_start);
+            expect(zero_ctrl.reached_step_limit() && !zero_ctrl.reached_target_time()
+                       && zero_ctrl.is_finished(),
+                   "max_steps = 0 must finish immediately before entering macro steps");
+
+            SimConfig unlimited_cfg;
+            unlimited_cfg.io.tmax = 10.0;
+            unlimited_cfg.io.max_steps = -1;
+            SimulationController unlimited_ctrl(unlimited_cfg, fresh_start);
+            expect(!unlimited_ctrl.reached_step_limit() && !unlimited_ctrl.is_finished(),
+                   "max_steps = -1 must remain disabled until tmax");
+        }
         std::cout << "checkpoint compatibility tests passed\n";
         return 0;
     } catch (const std::exception& error) {

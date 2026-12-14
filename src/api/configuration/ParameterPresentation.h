@@ -87,7 +87,7 @@ inline detail::Json ParameterPresentation(const config::ParameterDefinition& def
         {"refine_threshold", {"Refinement threshold", "Refines blocks when their indicator exceeds this threshold."}},
         {"derefine_threshold", {"Coarsening threshold", "Coarsens eligible block families when their indicators fall below this threshold."}},
         {"tmax", {"End time", "Requested simulation end time."}},
-        {"max_steps", {"Step limit", "Stops after this many steps when positive; zero or -1 disables this limit."}},
+        {"max_steps", {"Step limit", "Stops after this many steps when non-negative; -1 disables this limit."}},
         {"out_dir", {"Output directory", "Directory for simulation output. Preview does not create it."}},
         {"base_name", {"Output base name", "Prefix for simulation output files."}},
         {"plt_dt", {"Plot time interval", "Writes plot output at this positive time interval; -1 disables this trigger."}},
@@ -123,7 +123,9 @@ inline detail::Json ParameterPresentation(const config::ParameterDefinition& def
     auto result = detail::Json::object({{"displayName", entry.first}, {"description", entry.second},
         {"subgroup", amr ? "AMR" : std::string(definition.group)}});
     if (key == "max_steps" || key == "plt_dt" || key == "plt_dstep" || key == "chk_dt" || key == "chk_dstep")
-        result["toggle"] = detail::Json::object({{"enabledWhen", "value > 0"}, {"offValue", -1},
+        result["toggle"] = detail::Json::object({
+            {"enabledWhen", key == "max_steps" ? "value >= 0" : "value > 0"},
+            {"offValue", -1},
             {"preserveUneditedInput", true}, {"enabledValueRequired", true}});
     if (key == "alpha_therm" || key == "nu_visc" || key == "D_spec")
         result["enabledBy"] = key == "alpha_therm" ? "use_thermal_diff" : key == "nu_visc" ? "use_viscous_diff" : "use_species_diff";
