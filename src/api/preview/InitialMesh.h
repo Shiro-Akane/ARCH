@@ -68,6 +68,8 @@ MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
     // EOS used by the bounded refinement pass. Preview enters no time loop.
     amr::BindRefinementThermodynamics(*control.tree, eos);
     BCHandler boundaries(config);
+    boundaries.bind(eos, species);
+    boundaries.configure_stage(0.0, arch::boundary::BoundaryPurpose::Hydro);
     bool complete = true;
     int passes = 0;
     std::uint64_t epoch = 1;

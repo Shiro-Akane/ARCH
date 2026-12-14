@@ -16,6 +16,7 @@
 #include "amr/exchange/HostBoundaryPlan.h"
 #include "driver/runtime/TopologyIdentityRegistry.h"
 #include "driver/schedule/StageScheduler.h"
+#include "numerics/diffusion/DiffFlux.h"
 #include "numerics/integrator/HydroBoundaryAuthority.h"
 #include "physics/boundary/PhysicalBoundary.h"
 #include "physics/boundary/PhysicalBoundaryHandler.h"
@@ -1058,6 +1059,61 @@ void test_handler_domain_and_stage_time()
         "heat-only callback erased tangential wall state");
 }
 
+void test_diffusion_purpose_changes_adaptive_dt(const Fixture& fixture)
+{
+    // Regression for R4-15: on a reflecting Hydro wall with a user diffusion
+    // boundary state, evaluating ghosts under BoundaryPurpose::Hydro skips
+    // the Diffusion callback and overestimates adaptive_dt_diff when the
+    // Diffusion boundary increases face density / transport capacity.
+    auto cfg = fixture.config;
+    cfg.grid.dim = 1;
+    cfg.grid.x1_min = 0.0;
+    cfg.grid.x1_max = 16.0;
+    cfg.grid.x1l_boundary_type = "reflecting";
+    cfg.grid.x1r_boundary_type = "reflecting";
+    cfg.physics.diffusion.use_diffusion = true;
+    cfg.physics.diffusion.use_thermal_diffusion = true;
+    cfg.physics.diffusion.use_viscous_diffusion = false;
+    cfg.physics.diffusion.use_species_diffusion = false;
+    cfg.physics.diffusion.alpha_therm = 1.0;
+
+    ResolvedUserBoundaries callbacks;
+    callbacks.physical = [&](const PhysicalBoundaryContext& context) {
+        PhysicalBoundaryData data;
+        if (context.purpose == BoundaryPurpose::Diffusion) {
+            auto wall = context.interior;
+            wall.rho = 20.0 * context.interior.rho;
+            data.hydro = std::move(wall);
+        }
+        return data;
+    };
+    ScopedUserBoundarySelection selected(callbacks, cfg, fixture.species);
+    BCHandler handler(cfg);
+    handler.bind(fixture.eos, fixture.species);
+
+    auto grid = make_grid(1, "cartesian");
+    FluidState state;
+    state.Preallocate(grid.GetTotalSize());
+    state.InitSpecies(fixture.species.count());
+    const auto base = interior_state(fixture, kComposition);
+    for (int cell = 0; cell < grid.GetTotalSize(); ++cell) {
+        state.set(cell, base);
+        for (int s = 0; s < fixture.species.count(); ++s) state.X(s, cell) = kComposition[s];
+    }
+
+    handler.configure_stage(0.25, BoundaryPurpose::Hydro);
+    handler.apply(state, grid);
+    const double dt_under_hydro = DiffFlux::adaptive_dt_diff(state, fixture.eos, grid, cfg, 1.0);
+
+    handler.configure_stage(0.25, BoundaryPurpose::Diffusion);
+    handler.apply(state, grid);
+    const double dt_under_diffusion = DiffFlux::adaptive_dt_diff(state, fixture.eos, grid, cfg, 1.0);
+
+    require(std::isfinite(dt_under_hydro) && std::isfinite(dt_under_diffusion)
+                && dt_under_diffusion > 0.0 && dt_under_diffusion < 0.25 * dt_under_hydro,
+            "dense Diffusion wall must reduce adaptive_dt_diff compared to Hydro ghost state");
+}
+
 } // namespace
 
 void test_user_physical_boundary()
@@ -1071,5 +1127,6 @@ void test_user_physical_boundary()
     test_invalid_hydro_requests(fixture);
     test_diffusion_ghost_rules(fixture);
     test_channel_misuse(fixture);
+    test_diffusion_purpose_changes_adaptive_dt(fixture);
     std::cout << "user physical boundary contract passed\n";
 }

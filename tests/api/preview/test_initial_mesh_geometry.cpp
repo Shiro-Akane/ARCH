@@ -76,5 +76,69 @@ int main() {
     catch (const std::invalid_argument&) { overflow_rejected = true; }
     require(overflow_rejected && problem.initializations == 1,
         "root overflow is an error before allocation, not a completed/limited mesh");
+
+    // Regression for R4-11: BuildInitialMesh with custom user boundary and
+    // lrefinemax > 0 must bind EOS/species before refinement ghost passes.
+    SimConfig user_bc_cfg;
+    user_bc_cfg.grid.dim = 1;
+    user_bc_cfg.grid.geometry = "cartesian";
+    user_bc_cfg.grid.nblockx1 = 2;
+    user_bc_cfg.grid.nblockx2 = 1;
+    user_bc_cfg.grid.nblockx3 = 1;
+    user_bc_cfg.grid.x1_min = 0.0;
+    user_bc_cfg.grid.x1_max = 2.0;
+    user_bc_cfg.grid.x1l_boundary_type = "user";
+    user_bc_cfg.grid.x1r_boundary_type = "outflow";
+    user_bc_cfg.grid.amr_max_blocks = 16;
+    user_bc_cfg.amr.lrefinemin = 0;
+    user_bc_cfg.amr.lrefinemax = 2;
+    user_bc_cfg.amr.refine_on_rho = true;
+    ValidateInitialPreviewGrid(user_bc_cfg.grid, user_bc_cfg.amr);
+
+    class StepRefineFixture final : public ProblemGenerator {
+    public:
+        void Setup(SimConfig&, SpeciesManager&) override {}
+        void InitializeData(amr::AMRControl& control, const SimConfig&,
+                            const SpeciesManager&, ProblemInitializationContext) override {
+            for (int id : control.tree->GetActiveBlocks()) {
+                auto& b = control.pool->GetBlock(id);
+                auto& state = b.fluid_state;
+                for (int i = 0; i < b.grid.GetTotalX(); ++i) {
+                    const double x = b.grid.GetPhysicalCoords(i, 0, 0).x;
+                    const int idx = b.grid.GetIndex(i, 0, 0);
+                    state.rho[idx] = (x < 0.35) ? 4.0 : 1.0;
+                    state.eng[idx] = (x < 0.35) ? 10.0 : 2.5;
+                    state.X(0, idx) = 1.0;
+                }
+            }
+        }
+    };
+
+    int user_bc_calls = 0;
+    arch::boundary::ResolvedUserBoundaries callbacks;
+    callbacks.physical = [&](const arch::boundary::PhysicalBoundaryContext& ctx) {
+        ++user_bc_calls;
+        require(ctx.purpose == arch::boundary::BoundaryPurpose::Hydro,
+                "preview initial mesh must evaluate user physical boundary under Hydro purpose");
+        arch::boundary::PhysicalBoundaryData data;
+        auto prim = ctx.interior;
+        prim.rho = 4.0;
+        prim.u = 0.0;
+        prim.p = 4.0;
+        data.hydro = prim;
+        return data;
+    };
+    arch::boundary::ScopedUserBoundarySelection scoped_user_bc(callbacks, user_bc_cfg, species);
+    StepRefineFixture step_problem;
+    PreviewRequest user_req;
+    user_req.mesh_max_blocks = 16;
+    user_req.mesh_memory_mib = 128;
+    const auto user_mesh = BuildInitialMesh(step_problem, user_bc_cfg, species,
+        arch::dispatch::EosId::Ideal, eos, user_req);
+    require(user_mesh.constructed && user_mesh.complete && user_bc_calls > 0,
+        "BuildInitialMesh with user physical boundary and lrefinemax > 0 must bind EOS and complete refinement");
+    require(user_mesh.data.dump().find("\"level\":2") != std::string::npos,
+        "user-boundary preview mesh must refine to lrefinemax = 2");
+
     std::cout << "Real initial root topology: third-axis budget, identity and geometry passed\n";
 }

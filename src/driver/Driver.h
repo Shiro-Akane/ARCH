@@ -188,7 +188,7 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
 
         const auto candidates = [&] {
             CpuStageTimer timed(cpu_stages, CpuStage::Timestep, time_cpu_stages);
-            return calculate_timestep_candidates(runtime, workspace, eos, diffusion_method);
+            return calculate_timestep_candidates(runtime, workspace, eos, diffusion_method, ctrl.t_current);
         }();
         // Freeze scalar caps from this accepted entry before any rejected
         // macro invalidates gravity. Regrid/output above are not replayed.
@@ -215,13 +215,21 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                 };
             runtime.bind_boundary_accounting(stage_context);
             ScopedStageBinding stage_binding(stage_context, runtime.handles());
+            bool second_diffusion_half = false;
             execute_driver_macro_step(runtime,stage_context,hydro,has_burn,
                 [&](BurnHalf half,double half_dt,arch::state::CompletionToken token) {
                     return execute_burn_half(runtime,workspace,eos,burn,half,half_dt,dt_burn_global,token);
                 },
                 [&](double half_dt) {
+                    double effective_dt_diff_fe = candidates.diffusion_forward_euler;
+                    if (second_diffusion_half && diffusion_method && bc_handler.has_user()) {
+                        effective_dt_diff_fe = std::min(
+                            effective_dt_diff_fe,
+                            evaluate_diffusion_forward_euler_dt(runtime, workspace, eos));
+                    }
+                    second_diffusion_half = true;
                     advance_diffusion(runtime,workspace,stage_context,eos,diffusion_method,
-                        ctrl.step_count,half_dt,candidates.diffusion_forward_euler);
+                        ctrl.step_count,half_dt,effective_dt_diff_fe);
                 },
                 [&](double hydro_dt) {
                     advance_hydro(runtime,workspace,stage_context,&plan,hydro_dt,

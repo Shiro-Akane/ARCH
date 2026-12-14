@@ -888,6 +888,138 @@ void test_spherical_polar_real_mixed_rkl2()
         <<" real_EOS=1 zero_repairs=1 thermal_activity=0 continuous_PDE_reference=0\n";
 }
 
+struct NoOpBurnerPolicy {
+    static constexpr int NEQ = 2;
+    bool integrate(double*, double, double dt_target, const IdealGas&,
+                   const BurnConfig&, double& dt_recommended,
+                   double* energy_change) const noexcept {
+        dt_recommended = dt_target;
+        if (energy_change) *energy_change = 0.0;
+        return true;
+    }
+};
+
+void test_driver_diffusion_dt_purpose_and_burn_no_bc()
+{
+    using namespace arch;
+    SimConfig config;
+    config.grid.dim = 1;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 0;
+    config.grid.nblockx3 = 0;
+    config.grid.x1_min = 0.0;
+    config.grid.x1_max = 16.0;
+    config.grid.x1l_boundary_type = "reflecting";
+    config.grid.x1r_boundary_type = "reflecting";
+    config.grid.amr_max_blocks = 4;
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 0;
+    config.numerics.sml_rho = 1.0e-24;
+    config.numerics.min_eint = 1.0e-14;
+    config.numerics.max_eint = 1.0e14;
+    config.numerics.cfl = 0.4;
+    config.io.tmax = 1.0;
+    config.physics.diffusion.use_diffusion = true;
+    config.physics.diffusion.use_thermal_diffusion = true;
+    config.physics.diffusion.alpha_therm = 1.0;
+    config.physics.burn.use_burn = true;
+    config.physics.burn.network_name = "aprox13";
+    config.physics.burn.nuclearTempMin = 0.0;
+    config.physics.burn.nuclearDensMin = 1.0e-6;
+
+    SpeciesManager species;
+    species.add_species("fuel", 12.0, 6.0, 5.0 / 3.0, 1.0);
+    IdealGas eos(5.0 / 3.0, species);
+
+    std::size_t hydro_bc_calls = 0;
+    std::size_t diffusion_bc_calls = 0;
+    double last_diffusion_time = -1.0;
+    boundary::ResolvedUserBoundaries callbacks;
+    callbacks.identity = "reflecting-hydro-dense-diffusion-wall";
+    callbacks.physical = [&](const boundary::PhysicalBoundaryContext& ctx) {
+        boundary::PhysicalBoundaryData data;
+        if (ctx.purpose == boundary::BoundaryPurpose::Hydro) {
+            ++hydro_bc_calls;
+        } else if (ctx.purpose == boundary::BoundaryPurpose::Diffusion) {
+            ++diffusion_bc_calls;
+            last_diffusion_time = ctx.time;
+            auto wall = ctx.interior;
+            wall.rho = 20.0 * ctx.interior.rho;
+            data.hydro = std::move(wall);
+        }
+        return data;
+    };
+    boundary::ScopedUserBoundarySelection scoped_bc(callbacks, config, species);
+
+    amr::AMRControl control(4, 1);
+    control.tree->LoadLeafGrid(config, 1, {0, 0}, {0, 1}, {0, 0}, {0, 0});
+    control.flux_register.EnsureSpecies(1);
+    for (int id : control.tree->GetActiveBlocks()) {
+        auto& b = control.pool->GetBlock(id);
+        for (auto* field : std::array<FluidState*, 3>{
+                 &b.fluid_state, &b.state_next, &b.state_scratch}) {
+            field->stage_repairs.reset(1);
+            for (int cell = 0; cell < b.grid.GetTotalSize(); ++cell) {
+                field->set(cell, {1.0, 0.0, 0.0, 0.0, 100.0});
+                field->X(0, cell) = 1.0;
+            }
+            field->enuc_rate.assign(b.grid.GetTotalSize(), 0.0);
+        }
+    }
+
+    RunState start_state{};
+    start_state.repairs.reset(1);
+    start_state.time = 0.625;
+    SimulationController controller(config, start_state);
+    BCHandler bc_handler(config);
+    bc_handler.bind(eos, species);
+    bc_handler.configure_stage(controller.t_current, boundary::BoundaryPurpose::Hydro);
+    driver::DriverRuntime runtime(control, bc_handler, config, species, controller);
+    runtime.initialize_topology();
+    runtime.ensure_fluid_ghosts();
+
+    // Baseline forward-Euler diffusion dt if evaluated under stale Hydro ghosts:
+    double stale_hydro_dt_diff = 1e99;
+    for (int id : control.tree->GetActiveBlocks()) {
+        const auto& b = control.pool->GetBlock(id);
+        stale_hydro_dt_diff = std::min(
+            stale_hydro_dt_diff,
+            DiffFlux::adaptive_dt_diff(b.fluid_state, eos, b.grid, config, 1.0));
+    }
+
+    driver::DriverStageWorkspace workspace;
+    diffusion_bc_calls = 0;
+    const auto candidates = driver::calculate_timestep_candidates(
+        runtime, workspace, eos, scheduler::RklMethod::RKL2, controller.t_current);
+
+    expect(diffusion_bc_calls > 0 && last_diffusion_time == 0.625,
+           "calculate_timestep_candidates must evaluate user diffusion boundary at current stage time");
+    expect(candidates.diffusion_forward_euler < 0.25 * stale_hydro_dt_diff,
+           "calculate_timestep_candidates must reflect dense user Diffusion boundary in dt_diff_fe");
+    expect(bc_handler.snapshot_stage_context().purpose() == boundary::BoundaryPurpose::Hydro
+               && bc_handler.snapshot_stage_context().time() == 0.625,
+           "calculate_timestep_candidates must restore boundary stage context after dt_diff_fe evaluation");
+
+    // Regression for R2-3.3 Part 1: CPU execute_burn_half must not invoke
+    // single-block bc_handler.apply(), matching CUDA's interior-only contract.
+    auto stage_context = runtime.stage_context();
+    scheduler::ScopedStageBinding stage_binding(stage_context, runtime.handles());
+    const auto burner = BurnerHandle<IdealGas>::bind<NoOpBurnerPolicy>();
+    double dt_burn_global = 1e99;
+    const std::size_t before_hydro = hydro_bc_calls;
+    const std::size_t before_diff = diffusion_bc_calls;
+    (void)scheduler::execute_burn_first_lane(
+        stage_context, runtime.handles(),
+        [&](state::CompletionToken token) {
+            return driver::execute_burn_half(
+                runtime, workspace, eos, burner, driver::BurnHalf::First,
+                1.0e-4, dt_burn_global, token);
+        });
+    expect(hydro_bc_calls == before_hydro && diffusion_bc_calls == before_diff,
+           "CPU execute_burn_half must perform zero physical boundary evaluations");
+}
+
 } // namespace
 
 int main()
@@ -904,6 +1036,7 @@ int main()
         // The retired ring tests left unused loop headers here. This ordinary
         // polar witness has no such parameters; execute its full coverage once.
         test_spherical_polar_real_mixed_rkl2();
+        test_driver_diffusion_dt_purpose_and_burn_no_bc();
         std::cout << "AMR_FLUX_SURFACE_PLAN_PASS\n";
         return 0;
     } catch (const std::exception& error) {
