@@ -19,9 +19,10 @@
 #include "physics/eos/tabular/Tabular3DEOS.h"
 #include "physics/eos/tabular/Tabular4DEOS.h"
 
-// CPU inspection only. Retain one table owner, with an owned copy of its
-// species metadata. Request-local views are rebound to the live registry;
-// neither a previous model nor a borrowed SpeciesManager survives a request.
+// Scoped EOS table owner for runtime dispatch, preview, and case inspection.
+// Retains at most one immutable table owner with an owned value copy of its
+// species metadata. Request-local views are rebound to the live registry only
+// during the dispatch callback; no borrowed SpeciesManager pointer survives.
 class InspectionEosCache {
     using Owners = std::variant<std::monostate, std::unique_ptr<HelmEos>,
         std::unique_ptr<Tabular3DEOS>, std::unique_ptr<Tabular4DEOS>>;
@@ -30,6 +31,7 @@ class InspectionEosCache {
     std::string key_, digest_;
 public:
     std::uint64_t loads = 0, hits = 0;
+    bool announced = false;
     InspectionEosCache() = default;
     InspectionEosCache(const InspectionEosCache&) = delete;
     InspectionEosCache& operator=(const InspectionEosCache&) = delete;

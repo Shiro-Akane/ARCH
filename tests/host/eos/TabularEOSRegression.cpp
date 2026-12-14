@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 #include <highfive/H5File.hpp>
 #include "core/files/FileFingerprint.h"
@@ -260,8 +261,7 @@ int main(int argc,char** argv) {
             reloaded_digest=std::string(digest);
         });
     if(reloaded_digest==first_digest
-       || reloaded_digest!=tabular_source_fingerprint(pcache.string())
-       || EOSDispatcher::cached_table_sha256!=reloaded_digest)
+       || reloaded_digest!=tabular_source_fingerprint(pcache.string()))
         throw std::runtime_error("changed table content did not invalidate the EOS cache");
 
     // The cached Host view and the 3D target-species id both depend on the
@@ -314,4 +314,100 @@ int main(int argc,char** argv) {
     }
     if(!corrupt_rejected)
         throw std::runtime_error("changed invalid table reused the stale EOS cache");
+
+    // Stack-local SpeciesManager lifetime + value-copied SpeciesManager reuse:
+    // Simulates SetupChecked copying SpeciesManager by value into PreparedConfiguration
+    // after the setup stack frame unwinds. Must hit the scoped cache (loads == 1)
+    // and never dereference the destroyed stack SpeciesManager.
+    write3(pcache, "species:test");
+    {
+        InspectionEosCache runtime_cache;
+        EOSDispatcher::CacheScope runtime_scope(runtime_cache);
+        std::optional<SpeciesManager> prepared_copy;
+        double setup_pressure = 0.0;
+        {
+            SpeciesManager setup_local;
+            setup_local.add_species("test", 2.0, 1.0, gamma_gas, cv_gas);
+            EOSDispatcher::dispatch_eos(
+                arch::dispatch::EosId::Tabular3D, dispatch_config, setup_local,
+                [&](auto&& eos) {
+                    if (eos.get_species_manager() != &setup_local)
+                        throw std::runtime_error("dispatch view did not bind setup_local");
+                    setup_pressure = eos.get_pressure_from_rho_T(10.0, 1.0e7, x);
+                });
+            prepared_copy.emplace(setup_local);
+        }
+        // Pollute stack space after setup_local destruction, then dispatch with
+        // the value-copied registry at a different address.
+        volatile double stack_scrub[32]{};
+        for (int k = 0; k < 32; ++k) stack_scrub[k] = -999.0 * (k + 1);
+        (void)stack_scrub;
+        double runtime_pressure = 0.0;
+        EOSDispatcher::dispatch_eos(
+            arch::dispatch::EosId::Tabular3D, dispatch_config, *prepared_copy,
+            [&](auto&& eos) {
+                if (eos.get_species_manager() != &*prepared_copy)
+                    throw std::runtime_error("dispatch view retained destroyed setup_local pointer");
+                runtime_pressure = eos.get_pressure_from_rho_T(10.0, 1.0e7, x);
+            });
+        if (runtime_cache.loads != 1 || runtime_cache.hits != 1
+            || runtime_pressure != setup_pressure) {
+            throw std::runtime_error(
+                "value-copied SpeciesManager failed to reuse scoped EOS cache safely");
+        }
+    }
+
+    // Multithreaded concurrent dispatch_eos across independent stack SpeciesManagers:
+    // zero shared static cache races across Tabular3D, Tabular4D, and IdealGas.
+    {
+        SimConfig cfg3 = dispatch_config;
+        cfg3.physics.eos_table_path = p3.string();
+        SimConfig cfg4 = dispatch_config;
+        cfg4.physics.eos_table_path = p4.string();
+        std::vector<std::exception_ptr> thread_errors(4);
+        std::vector<std::thread> workers;
+        for (int t = 0; t < 4; ++t) {
+            workers.emplace_back([&, t] {
+                try {
+                    for (int iter = 0; iter < 6; ++iter) {
+                        SpeciesManager local_species;
+                        local_species.add_species("test", 2.0, 1.0, gamma_gas, cv_gas);
+                        const double local_x[1]{1.0};
+                        EOSDispatcher::ConditionalCacheScope thread_cache;
+                        if ((t + iter) % 3 == 0) {
+                            EOSDispatcher::dispatch_eos(
+                                arch::dispatch::EosId::Tabular3D, cfg3, local_species,
+                                [&](auto&& eos) {
+                                    const double p = eos.get_pressure_from_rho_T(10.0, 1.0e7, local_x);
+                                    if (rel(p, 10.0 * R * 1.0e7) > 1.0e-3)
+                                        throw std::runtime_error("concurrent Tabular3D mismatch");
+                                });
+                        } else if ((t + iter) % 3 == 1) {
+                            EOSDispatcher::dispatch_eos(
+                                arch::dispatch::EosId::Tabular4D, cfg4, local_species,
+                                [&](auto&& eos) {
+                                    const double p = eos.get_pressure_from_rho_T(10.0, 1.0e7, local_x);
+                                    if (rel(p, 10.0 * R * 1.0e7) > 1.0e-3)
+                                        throw std::runtime_error("concurrent Tabular4D mismatch");
+                                });
+                        } else {
+                            EOSDispatcher::dispatch_eos(
+                                ideal_config, local_species,
+                                [&](auto&& eos) {
+                                    const double p = eos.get_pressure_from_rho_T(10.0, 1.0e7, local_x);
+                                    if (rel(p, 10.0 * R * 1.0e7) > 1.0e-12)
+                                        throw std::runtime_error("concurrent IdealGas mismatch");
+                                });
+                        }
+                    }
+                } catch (...) {
+                    thread_errors[static_cast<std::size_t>(t)] = std::current_exception();
+                }
+            });
+        }
+        for (auto& worker : workers) worker.join();
+        for (const auto& err : thread_errors) {
+            if (err) std::rethrow_exception(err);
+        }
+    }
 }

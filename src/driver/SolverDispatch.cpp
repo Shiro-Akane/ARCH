@@ -30,6 +30,7 @@
 #include "numerics/curvilinear/GridMetrics.h"
 #include "interface/ProblemGenerator.h"
 #include "physics/boundary/UserBoundary.h"
+#include "physics/eos/eosdispatch.h"
 #include "io/IO.h"
 #include "io/chk/CheckpointCompatibility.h"
 #include "driver/dispatch/ExecutionPreflight.h"
@@ -185,6 +186,7 @@ void DispatchSolver(ProblemGenerator &problem,
     if (requested_config.LoadedInput()->purpose != arch::config::ConfigurationPurpose::Evolution)
         throw std::invalid_argument("Initial-state preparation cannot start time evolution.");
     const auto& specs = prepared.species();
+    EOSDispatcher::ConditionalCacheScope eos_cache;
     // Own the effective configuration for the complete driver lifetime. Auto
     // selection must reach CPU and device views, initialisation and restart IO.
     SimConfig effective = requested_config;

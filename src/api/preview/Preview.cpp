@@ -150,6 +150,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
     int exit_code = 2;
     std::string error_code = "INVALID_REQUEST";
     try {
+        EOSDispatcher::ConditionalCacheScope eos_cache;
         EOSDispatcher::InspectionScope eos_sources;
         if (request.config_text.size() > max_config_bytes || request.config_text.empty()
             || request.request_id.size() > 128 || request.case_id.size() > 128)

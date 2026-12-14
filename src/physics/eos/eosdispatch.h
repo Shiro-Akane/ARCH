@@ -42,10 +42,11 @@ int inspect_eos_table_rank(const std::string& path);
 
 struct EOSDispatcher
 {
-    // Only CPU initialization inspection/preview installs this scope. Ordinary
-    // dispatch keeps its uncached content checks at every query.
+    // Scoped thread-local bindings only; zero process-wide mutable table or
+    // species caches survive outside an active runtime/preview/inspection scope.
     inline static thread_local arch::core::InspectionSources* inspection_sources = nullptr;
     inline static thread_local InspectionEosCache* inspection_cache = nullptr;
+    static bool has_cache_scope() noexcept { return inspection_cache != nullptr; }
     class CacheScope {
         InspectionEosCache* previous_;
     public:
@@ -54,9 +55,20 @@ struct EOSDispatcher
         CacheScope(const CacheScope&) = delete;
         CacheScope& operator=(const CacheScope&) = delete;
     };
+    class ConditionalCacheScope {
+        InspectionEosCache owned_;
+        std::optional<CacheScope> scope_;
+    public:
+        ConditionalCacheScope() {
+            if (!has_cache_scope()) scope_.emplace(owned_);
+        }
+        ConditionalCacheScope(const ConditionalCacheScope&) = delete;
+        ConditionalCacheScope& operator=(const ConditionalCacheScope&) = delete;
+    };
     class InspectionScope {
         arch::core::InspectionSources sources_;
         arch::core::InspectionSources* previous_;
+        ConditionalCacheScope cache_scope_;
     public:
         InspectionScope() : previous_(inspection_sources) { inspection_sources = &sources_; }
         ~InspectionScope() { inspection_sources = previous_; }
@@ -66,70 +78,6 @@ struct EOSDispatcher
     };
     static std::string inspected_source(const std::string& key, std::function<std::string()> read) {
         return inspection_sources ? inspection_sources->fingerprint(key, std::move(read)) : read();
-    }
-
-    struct SpeciesCacheIdentity
-    {
-        const SpeciesManager* owner;
-        const GasProperty* data;
-        std::size_t size;
-        std::vector<GasProperty> ordered_values;
-    };
-
-    inline static bool is_first_call = true;
-    inline static int table_dimension = 0; // 0 is unloaded; 3 and 4 identify table rank.
-    inline static std::unique_ptr<HelmEos> cached_helm = nullptr;
-    inline static std::unique_ptr<Tabular3DEOS> cached_3d = nullptr;
-    inline static std::unique_ptr<Tabular4DEOS> cached_4d = nullptr;
-    inline static std::string cached_helm_path;
-    inline static std::string cached_helm_sha256;
-    inline static SpeciesCacheIdentity cached_helm_species{
-        nullptr, nullptr, 0, {}};
-    inline static std::string cached_table_path;
-    inline static std::string cached_table_sha256;
-    inline static SpeciesCacheIdentity cached_species{
-        nullptr, nullptr, 0, {}};
-
-    static SpeciesCacheIdentity species_identity(const SpeciesManager& specs)
-    {
-        SpeciesCacheIdentity result;
-        result.owner = &specs;
-        result.data = specs.species_list.empty()
-            ? nullptr : specs.species_list.data();
-        result.size = specs.species_list.size();
-        result.ordered_values = specs.species_list;
-        return result;
-    }
-
-    static bool same_species_identity(const SpeciesCacheIdentity& left,
-                                      const SpeciesCacheIdentity& right)
-    {
-        if (left.owner != right.owner || left.data != right.data
-            || left.size != right.size
-            || left.ordered_values.size() != right.ordered_values.size()) {
-            return false;
-        }
-        for (std::size_t index = 0; index < left.ordered_values.size(); ++index) {
-            const GasProperty& lhs = left.ordered_values[index];
-            const GasProperty& rhs = right.ordered_values[index];
-            if (lhs.name != rhs.name || lhs.A != rhs.A || lhs.Z != rhs.Z
-                || lhs.gamma_ref != rhs.gamma_ref
-                || lhs.Cv_ref != rhs.Cv_ref) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    static void require_species_identity_unchanged(
-        const SpeciesCacheIdentity& before,
-        const SpeciesCacheIdentity& after, const char* label)
-    {
-        if (!same_species_identity(before, after)) {
-            throw std::runtime_error(
-                std::string(label)
-                + " species registry changed while the EOS was loading");
-        }
     }
 
     template <typename Func, typename Eos>
@@ -187,7 +135,11 @@ struct EOSDispatcher
                              const SpeciesManager& specs, Func&& func)
     {
         using arch::dispatch::EosId;
-        if (is_first_call) {
+        InspectionEosCache transient_cache;
+        InspectionEosCache& active_cache =
+            inspection_cache ? *inspection_cache : transient_cache;
+        if (!active_cache.announced) {
+            active_cache.announced = true;
             std::cout << "[EOS Dispatch] Resolving EOS Policy: "
                       << config.physics.eos_type << std::endl;
         }
@@ -200,120 +152,61 @@ struct EOSDispatcher
         }
         case EosId::Helmholtz: {
             const std::string path = table_path(config, "Helmholtz");
-            const std::string before = inspected_source("helm:" + path, [path] { return arch::core::file_sha256(path); });
-            if (inspection_cache) {
-                auto& owner = inspection_cache->owner<HelmEos>(path + ":coulomb:" +
-                    std::to_string(std::bit_cast<std::uint64_t>(config.physics.eos_coulomb_mult)), before, specs,
-                    [&](const SpeciesManager* owned) { return std::make_unique<HelmEos>(path, owned, config.physics.eos_coulomb_mult); },
-                    [&] { return arch::core::file_sha256(path); });
-                InspectionEosCache::HelmBinding binding(owner, specs);
-                invoke_callback(std::forward<Func>(func), owner, before);
-                break;
-            }
-            const auto species_before = species_identity(specs);
-            if (!cached_helm || cached_helm->coulomb_mult != config.physics.eos_coulomb_mult
-                || cached_helm_path != path
-                || cached_helm_sha256 != before
-                || !same_species_identity(
-                    cached_helm_species, species_before)) {
-                auto replacement = std::make_unique<HelmEos>(path, &specs, config.physics.eos_coulomb_mult);
-                const std::string after = arch::core::file_sha256(path);
-                const auto species_after = species_identity(specs);
-                if (before != after) {
-                    throw std::runtime_error(
-                        "Helmholtz EOS table changed while it was loading");
-                }
-                require_species_identity_unchanged(
-                    species_before, species_after, "Helmholtz EOS");
-                cached_helm = std::move(replacement);
-                cached_helm_path = path;
-                cached_helm_sha256 = after;
-                cached_helm_species = species_after;
-            }
-            invoke_callback(std::forward<Func>(func), *cached_helm,
-                            cached_helm_sha256);
+            const std::string before = inspected_source(
+                "helm:" + path, [path] { return arch::core::file_sha256(path); });
+            const std::string key = "helm:" + path + ":coulomb:"
+                + std::to_string(std::bit_cast<std::uint64_t>(
+                    config.physics.eos_coulomb_mult));
+            auto& owner = active_cache.owner<HelmEos>(
+                key, before, specs,
+                [&](const SpeciesManager* owned) {
+                    return std::make_unique<HelmEos>(
+                        path, owned, config.physics.eos_coulomb_mult);
+                },
+                [&] { return arch::core::file_sha256(path); });
+            InspectionEosCache::HelmBinding binding(owner, specs);
+            invoke_callback(std::forward<Func>(func), owner, before);
             break;
         }
         case EosId::Tabular3D: {
             const std::string path = table_path(config, "Tabular");
             const std::string helm_path = component_table_path(config);
-            const std::string before = inspected_source("tabular:" + std::to_string(path.size()) + ":" + path + helm_path,
-                [path, helm_path] { return tabular_source_fingerprint(path, helm_path); });
-            if (inspection_cache) {
-                auto view = inspection_cache->view<Tabular3DEOS>(path, before, specs,
-                    [&](const SpeciesManager* owned) { return std::make_unique<Tabular3DEOS>(path, owned, helm_path); },
-                    [&] { return tabular_source_fingerprint(path, helm_path); });
-                invoke_callback(std::forward<Func>(func), view, before);
-                break;
-            }
-            const auto species_before = species_identity(specs);
-            if (table_dimension != 3 || !cached_3d
-                || cached_table_path != path
-                || cached_table_sha256 != before
-                || !same_species_identity(cached_species, species_before)) {
-                auto replacement =
-                    std::make_unique<Tabular3DEOS>(path, &specs,helm_path);
-                const std::string after = tabular_source_fingerprint(path,helm_path);
-                const auto species_after = species_identity(specs);
-                if (before != after) {
-                    throw std::runtime_error(
-                        "Tabular EOS table changed while it was loading");
-                }
-                require_species_identity_unchanged(
-                    species_before, species_after, "Tabular EOS");
-                cached_4d.reset();
-                cached_3d = std::move(replacement);
-                cached_table_path = path;
-                cached_table_sha256 = after;
-                cached_species = species_after;
-            }
-            table_dimension = 3;
-            invoke_callback(std::forward<Func>(func), cached_3d->get_view(),
-                            cached_table_sha256);
+            const std::string key = "tabular:" + std::to_string(path.size())
+                + ":" + path + helm_path;
+            const std::string before = inspected_source(
+                key, [path, helm_path] {
+                    return tabular_source_fingerprint(path, helm_path);
+                });
+            auto view = active_cache.view<Tabular3DEOS>(
+                "3d:" + key, before, specs,
+                [&](const SpeciesManager* owned) {
+                    return std::make_unique<Tabular3DEOS>(path, owned, helm_path);
+                },
+                [&] { return tabular_source_fingerprint(path, helm_path); });
+            invoke_callback(std::forward<Func>(func), view, before);
             break;
         }
         case EosId::Tabular4D: {
             const std::string path = table_path(config, "Tabular");
             const std::string helm_path = component_table_path(config);
-            const std::string before = inspected_source("tabular:" + std::to_string(path.size()) + ":" + path + helm_path,
-                [path, helm_path] { return tabular_source_fingerprint(path, helm_path); });
-            if (inspection_cache) {
-                auto view = inspection_cache->view<Tabular4DEOS>(path, before, specs,
-                    [&](const SpeciesManager* owned) { return std::make_unique<Tabular4DEOS>(path, owned, helm_path); },
-                    [&] { return tabular_source_fingerprint(path, helm_path); });
-                invoke_callback(std::forward<Func>(func), view, before);
-                break;
-            }
-            const auto species_before = species_identity(specs);
-            if (table_dimension != 4 || !cached_4d
-                || cached_table_path != path
-                || cached_table_sha256 != before
-                || !same_species_identity(cached_species, species_before)) {
-                auto replacement =
-                    std::make_unique<Tabular4DEOS>(path, &specs,helm_path);
-                const std::string after = tabular_source_fingerprint(path,helm_path);
-                const auto species_after = species_identity(specs);
-                if (before != after) {
-                    throw std::runtime_error(
-                        "Tabular EOS table changed while it was loading");
-                }
-                require_species_identity_unchanged(
-                    species_before, species_after, "Tabular EOS");
-                cached_3d.reset();
-                cached_4d = std::move(replacement);
-                cached_table_path = path;
-                cached_table_sha256 = after;
-                cached_species = species_after;
-            }
-            table_dimension = 4;
-            invoke_callback(std::forward<Func>(func), cached_4d->get_view(),
-                            cached_table_sha256);
+            const std::string key = "tabular:" + std::to_string(path.size())
+                + ":" + path + helm_path;
+            const std::string before = inspected_source(
+                key, [path, helm_path] {
+                    return tabular_source_fingerprint(path, helm_path);
+                });
+            auto view = active_cache.view<Tabular4DEOS>(
+                "4d:" + key, before, specs,
+                [&](const SpeciesManager* owned) {
+                    return std::make_unique<Tabular4DEOS>(path, owned, helm_path);
+                },
+                [&] { return tabular_source_fingerprint(path, helm_path); });
+            invoke_callback(std::forward<Func>(func), view, before);
             break;
         }
         default:
             throw std::runtime_error("Unknown resolved EOS policy");
         }
-        is_first_call = false;
     }
 
     /**
