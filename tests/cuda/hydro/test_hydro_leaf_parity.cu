@@ -131,7 +131,50 @@ struct DeviceLeafResult
     double species[10];
     double low_density_error = 0.0;
     bool low_density_valid = true;
+    bool vinokur_pole_valid = true;
 };
+
+struct NearIsothermalDeviceEos
+{
+    double p_fixed = 1.6;
+    double gamma_eff = 1.0 + 1.0e-15;
+    ARCH_INLINE double get_pressure(const FluidVector&, const double*) const { return p_fixed; }
+    ARCH_INLINE double get_sound_speed(const FluidVector& u, double p, const double*) const {
+        return std::sqrt(gamma_eff * p / u.rho);
+    }
+};
+
+ARCH_INLINE bool verify_vinokur_pole_and_nan_device()
+{
+    const NearIsothermalDeviceEos eos{};
+    const FluidVector L{1.25, 0.35, -0.18, 0.11, 7.3};
+    const FluidVector R{0.95, -0.22, 0.14, -0.09, 5.1};
+    const double xL[2]{0.6, 0.4}, xR[2]{0.3, 0.7};
+    FluidVector fwd{}, rev{};
+    double sf0[2]{}, sf1[2]{};
+    FluxVL<PCMReconstruction>::compute_face_flux(L, R, xL, xR, 2, eos, 0, 0.0, fwd, sf0);
+    const FluidVector RL{R.rho, -R.mom_u, R.mom_v, R.mom_w, R.eng};
+    const FluidVector RR{L.rho, -L.mom_u, L.mom_v, L.mom_w, L.eng};
+    FluxVL<PCMReconstruction>::compute_face_flux(RL, RR, xR, xL, 2, eos, 0, 0.0, rev, sf1);
+    if (!arch::math::isfinite(fwd.eng) || !arch::math::isfinite(rev.eng)) return false;
+    if (std::abs(fwd.eng + rev.eng) > 1.0e-13 * std::max(1.0, std::abs(fwd.eng))) return false;
+    // Check accuracy against pole-free analytical value (~2.444, not cancellation noise).
+    const double rho = L.rho, un = L.mom_u / rho, ut1 = L.mom_v / rho, ut2 = L.mom_w / rho;
+    const double c = eos.get_sound_speed(L, eos.p_fixed, xL);
+    const double m = un / c;
+    const double f_rho = 0.25 * rho * c * (m + 1.0) * (m + 1.0);
+    const double h_real = (L.eng / rho) - 0.5 * (un * un + ut1 * ut1 + ut2 * ut2) + eos.p_fixed / rho;
+    const double delta_e = ((eos.gamma_eff - 1.0) * un * un + 4.0 * c * un - 2.0 * c * c)
+        / (2.0 * (eos.gamma_eff + 1.0));
+    const double expected_plus = f_rho * (h_real + delta_e + 0.5 * (ut1 * ut1 + ut2 * ut2));
+    const FluidVector f_plus = calc_vinokur_flux(L, xL, eos, +1, 0);
+    if (std::abs(f_plus.eng - expected_plus) > 1.0e-13 * std::abs(expected_plus)) return false;
+
+    const FluidVector bad{1.2, 0.25, 0.1, -0.05, std::numeric_limits<double>::quiet_NaN()};
+    const FluidVector bad_plus = calc_vinokur_flux(bad, xL, NearIsothermalDeviceEos{1.6, 1.4}, +1, 0);
+    const FluidVector bad_minus = calc_vinokur_flux(bad, xL, NearIsothermalDeviceEos{1.6, 1.4}, -1, 0);
+    return arch::math::isnan(bad_plus.eng) && arch::math::isnan(bad_minus.eng);
+}
 
 // Independent Euler uniform flux, constant acceleration and original linear
 // system identities, plus density similarity across every production flux.
@@ -191,6 +234,7 @@ ARCH_INLINE void evaluate_device_leaves(DeviceLeafResult* output)
 {
     output->low_density_error=0.;
     output->low_density_valid=MeanThermoCases::evaluate();
+    output->vinokur_pole_valid=verify_vinokur_pole_and_nan_device();
     evaluate_low_density(*output);
     output->roe_identities = RoeThermodynamicCases::evaluate();
     const FluidVector left{1.0, 0.75, -0.2, 0.1, 2.80625};
@@ -997,6 +1041,8 @@ bool device_leaf_result_matches(const DeviceLeafResult& actual)
             && scalar_near(actual.species[species],
                            frozen_double(species_bits[species-6]));
     const bool matches = actual.low_density_valid && actual.low_density_error <= 1e-11
+        && actual.vinokur_pole_valid
+        && verify_vinokur_pole_and_nan_device()
         && actual.roe_identities.passed()
         && vector_near(actual.hll, hll.flux)
         && vector_near(actual.hllc, hllc.flux)

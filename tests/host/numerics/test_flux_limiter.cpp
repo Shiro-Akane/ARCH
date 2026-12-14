@@ -17,6 +17,7 @@
 #include "grid/Grid.h"
 #include "numerics/diffusion/DiffFlux.h"
 #include "numerics/flux/InvariantDomainFlux.h"
+#include "numerics/flux/FluxVL.h"
 #include "numerics/flux/StationarySlipWallFlux.h"
 #include "physics/eos/IdealGas.h"
 #include "numerics/flux/FluxHLLC.h"
@@ -1125,6 +1126,84 @@ int main()
     test_general_eos_point_wall_assembler();
     test_general_eos_reflected_wave_convergence();
     test_stationary_candidate_projection();
+    {
+        // R3-04 + R4-10: Vinokur subsonic energy flux as gamma_eff -> 1+ and
+        // symmetric propagation of non-finite f_eng to the outer LLF limiter.
+        struct PlateauEos {
+            double p_fixed = 1.6;
+            double gamma_eff = 1.0 + 1.0e-15;
+            double get_pressure(const FluidVector&, const double*) const { return p_fixed; }
+            double get_sound_speed(const FluidVector& u, double p, const double*) const {
+                return std::sqrt(gamma_eff * p / u.rho);
+            }
+        };
+        for (const double delta : {1.0e-3, 1.0e-8, 1.0e-12, 1.0e-15}) {
+            const PlateauEos eos{1.6, 1.0 + delta};
+            const FluidVector L{1.25, 0.35, -0.18, 0.11, 7.3};
+            const FluidVector R{0.95, -0.22, 0.14, -0.09, 5.1};
+            const double xL[kSpecies]{0.6, 0.4}, xR[kSpecies]{0.3, 0.7};
+            FluidVector fwd{}, rev{};
+            double sf_fwd[kSpecies]{}, sf_rev[kSpecies]{};
+            FluxVL<PCMReconstruction>::compute_face_flux(
+                L, R, xL, xR, kSpecies, eos, 0, 0.0, fwd, sf_fwd);
+            FluxVL<PCMReconstruction>::compute_face_flux(
+                reflect_state(R), reflect_state(L), xR, xL, kSpecies, eos, 0, 0.0, rev, sf_rev);
+            check(finite_state(fwd) && finite_state(rev),
+                  "Vinokur subsonic flux remains finite as gamma_eff -> 1+");
+            const FluidVector rev_mirrored = reflect_flux(rev);
+            check(close_rel(fwd.rho, rev_mirrored.rho)
+                  && close_rel(fwd.mom_u, rev_mirrored.mom_u)
+                  && close_rel(fwd.mom_v, rev_mirrored.mom_v)
+                  && close_rel(fwd.mom_w, rev_mirrored.mom_w)
+                  && close_rel(fwd.eng, rev_mirrored.eng),
+                  "Vinokur subsonic flux preserves exact reflection symmetry near gamma_eff = 1");
+
+            // Compare F+(L) against independent long-double pole-free reference.
+            const long double rho = L.rho;
+            const long double un = L.mom_u / rho;
+            const long double ut1 = L.mom_v / rho;
+            const long double ut2 = L.mom_w / rho;
+            const long double p = eos.p_fixed;
+            const long double c = std::sqrt(static_cast<long double>(eos.gamma_eff) * p / rho);
+            const long double m = un / c;
+            const long double f_rho = 0.25L * rho * c * (m + 1.0L) * (m + 1.0L);
+            const long double g = eos.gamma_eff;
+            const long double h_real = (L.eng / rho) - 0.5L * (un * un + ut1 * ut1 + ut2 * ut2) + p / rho;
+            const long double delta_e = ((g - 1.0L) * un * un + 4.0L * c * un - 2.0L * c * c)
+                / (2.0L * (g + 1.0L));
+            const double expected_f_plus_eng = static_cast<double>(
+                f_rho * (h_real + delta_e + 0.5L * (ut1 * ut1 + ut2 * ut2)));
+            const FluidVector f_plus = calc_vinokur_flux(L, xL, eos, +1, 0);
+            check(close_rel(f_plus.eng, expected_f_plus_eng),
+                  "Vinokur subsonic energy retains full precision without 1/(gamma_eff - 1) cancellation");
+        }
+
+        // R4-10: non-finite U.eng on a general-EOS query must NOT silently emit
+        // unsplit get_flux(U, p) or zero; it must propagate NaN so limit_face
+        // contracts symmetrically to LLF.
+        {
+            const PlateauEos eos{1.6, 1.4};
+            FluidVector bad = {1.2, 0.25, 0.1, -0.05, std::numeric_limits<double>::quiet_NaN()};
+            const double xi[kSpecies]{0.5, 0.5};
+            const FluidVector f_plus_bad = calc_vinokur_flux(bad, xi, eos, +1, 0);
+            const FluidVector f_minus_bad = calc_vinokur_flux(bad, xi, eos, -1, 0);
+            check(std::isnan(f_plus_bad.eng) && std::isnan(f_minus_bad.eng),
+                  "calc_vinokur_flux propagates non-finite f_eng symmetrically on both split branches");
+
+            const FluidVector valid_L = conserved(1.2, 0.2, 1.5);
+            const FluidVector valid_R = conserved(0.9, -0.1, 1.1);
+            const Face ref_face = prepare(valid_L, valid_R, xi, xi, f_plus_bad, xi);
+            FluidVector high = f_plus_bad;
+            double sp_out[kSpecies]{0.5 * f_plus_bad.rho, 0.5 * f_plus_bad.rho};
+            double pL = 0.0, cL = 0.0, pR = 0.0, cR = 0.0;
+            FluxAdmissibility::required_mean_thermo(valid_L, xi, kEos, pL, cL);
+            FluxAdmissibility::required_mean_thermo(valid_R, xi, kEos, pR, cR);
+            FluxAdmissibility::limit_face_with_thermo(
+                valid_L, valid_R, xi, xi, kSpecies, pL, cL, pR, cR, 0, high, sp_out);
+            check(max_abs_diff(high, ref_face.low) == 0.0,
+                  "non-finite Vinokur energy flux contracts cleanly to invariant-domain LLF");
+        }
+    }
 
     ok = failures == 0;
     std::printf("checks=%d failures=%d result=%s\n", checks, failures,
