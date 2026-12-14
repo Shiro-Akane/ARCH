@@ -8,15 +8,20 @@ import path from 'node:path';
 import {sameCMakePath} from './cmakeEvidence.ts';
 import {windowsEnvironment} from './hostProcess.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
+import type {NativeLinuxTools} from './linux-tools.mjs';
 import {access,readFile,stat} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {checkedPath,selectedPath} from './files.ts';
 import type {BuildProfile} from '../src/host/contracts.ts';
 export type {SiteBuildTools} from './buildEnvironment.ts';
+export type {NativeLinuxTools} from './linux-tools.mjs';
 export const CMAKE='/usr/bin/cmake';
+export function resolveHostCmake(options?:{windowsTools?:WindowsHostTools;siteBuildTools?:{cmake:string};linuxTools?:NativeLinuxTools;cmake?:string}){
+ return options?.windowsTools?.cmake??options?.siteBuildTools?.cmake??options?.linuxTools?.cmake??options?.cmake??CMAKE;
+}
 export function profileFingerprint(p:BuildProfile){return createHash('sha256').update(JSON.stringify(p)).digest('hex');}
-export async function validateProfile(root:string,p:BuildProfile,cmake=CMAKE,tools?:WindowsHostTools){
+export async function validateProfile(root:string,p:BuildProfile,cmake=CMAKE,tools?:WindowsHostTools,linuxTools?:NativeLinuxTools){
  if(!['linux','win32'].includes(process.platform))throw new Error('Unsupported Studio Build platform.');
  if(p.observedInputScope!==undefined && (p.observedInputScope!=='observed-build-inputs-v1'||
     process.platform!=='win32'||p.buildBackend!=='cpu'||p.dependenciesComplete!==false||
@@ -27,6 +32,8 @@ export async function validateProfile(root:string,p:BuildProfile,cmake=CMAKE,too
   windowsEnvironment(tools);
   if(cmake!==tools.cmake)throw new Error('Build CMake differs from trusted native tools.');
   for(const executable of [tools.cmake,tools.supervisor,tools.ninja,tools.objdump,tools.publisher,tools.rc]){await access(executable,constants.X_OK);if(!(await stat(executable)).isFile())throw new Error('Native Build tool unavailable.');}
+ }else if(linuxTools){
+  if(cmake!==linuxTools.cmake)throw new Error('Build CMake differs from trusted Linux tools.');
  }
  if(root!==p.managedSourceRoot)throw new Error('Profile source root does not match the managed project.');
  if(!/^[a-zA-Z0-9_-]+$/.test(p.id)||!p.displayName||!/^[-a-zA-Z0-9_.+]+$/.test(p.target)||p.target.startsWith('-'))throw new Error('Invalid fixed profile identity or target.');

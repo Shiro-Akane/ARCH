@@ -17,7 +17,8 @@
 #include <limits>
 #include <stdexcept>
 #include <string_view>
-#ifdef _OPENMP
+#include "core/ArchPortability.h"
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 

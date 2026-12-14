@@ -4,10 +4,6 @@
  */
 #pragma once
 
-// Linear algebra backends shared by all networks.
-#include "numerics/linalg/DenseWrap.h"
-#include "numerics/linalg/SparseWrap.h"
-
 // Nuclear reaction-network policies.
 #include "physics/network/aprox13/NetAprox13.h"
 #include "physics/network/aprox19/NetAprox19.h"

@@ -5,9 +5,9 @@
  * The Host matrix accepts the network's one-based assembly interface and
  * lowers stored entries to zero-based compressed columns for KLU. Structural
  * changes invalidate symbolic and numeric factors; value-only updates retain
- * the pattern for refactorization. This object owns its KLU resources and
- * cannot be copied. CSR device storage is a separate backend binding, not a
- * second definition of the ODE equations.
+ * the pattern for refactorization. This object owns its KLU resources through
+ * an opaque backend handle and cannot be copied. CSR device storage is a
+ * separate backend binding, not a second definition of the ODE equations.
  */
 #pragma once
 
@@ -17,9 +17,17 @@
 #include <stdexcept>
 #include <vector>
 
-#if ARCH_HAS_KLU
-#include <klu.h>
-#endif
+namespace arch::linalg::detail {
+struct KluFactorState;
+void destroy_klu_state(KluFactorState* state) noexcept;
+void invalidate_klu_pattern(KluFactorState*& state) noexcept;
+bool is_klu_compiled() noexcept;
+[[noreturn]] void throw_klu_unavailable();
+bool factorize_klu_csc(int n, const int* column_pointers,
+                       const int* row_indices, const double* csc_values,
+                       KluFactorState*& state);
+bool solve_klu_factored(int n, double* b, KluFactorState* state);
+} // namespace arch::linalg::detail
 
 template <int N>
 struct SparseMatrixData
@@ -35,12 +43,7 @@ struct SparseMatrixData
     std::vector<int> csc_to_slot;
     bool pattern_dirty = true;
 
-#if ARCH_HAS_KLU
-    klu_common common{};
-    klu_symbolic *symbolic = nullptr;
-    klu_numeric *numeric = nullptr;
-    bool common_initialized = false;
-#endif
+    arch::linalg::detail::KluFactorState* klu_state = nullptr;
 
     SparseMatrixData() : slots(static_cast<std::size_t>(N) * N, -1) {}
     SparseMatrixData(const SparseMatrixData &) = delete;
@@ -48,10 +51,10 @@ struct SparseMatrixData
 
     ~SparseMatrixData()
     {
-#if ARCH_HAS_KLU
-        if (numeric != nullptr) klu_free_numeric(&numeric, &common);
-        if (symbolic != nullptr) klu_free_symbolic(&symbolic, &common);
-#endif
+        if (klu_state != nullptr) {
+            arch::linalg::detail::destroy_klu_state(klu_state);
+            klu_state = nullptr;
+        }
     }
 
     /**
@@ -104,10 +107,9 @@ struct SparseMatrixData
     void prepare_csc()
     {
         if (pattern_dirty) {
-#if ARCH_HAS_KLU
-            if (numeric != nullptr) klu_free_numeric(&numeric, &common);
-            if (symbolic != nullptr) klu_free_symbolic(&symbolic, &common);
-#endif
+            if (klu_state != nullptr) {
+                arch::linalg::detail::invalidate_klu_pattern(klu_state);
+            }
             std::vector<int> order(values.size());
             for (std::size_t k = 0; k < order.size(); ++k) order[k] = static_cast<int>(k);
             std::sort(order.begin(), order.end(), [&](int lhs, int rhs) {
@@ -162,33 +164,13 @@ struct SparseKLUSolver
     template <int ACTIVE_N, int MAX_N>
     static bool factorize(SparseMatrixData<ACTIVE_N> &A, int[MAX_N])
     {
-#if ARCH_HAS_KLU
+        if (!arch::linalg::detail::is_klu_compiled()) {
+            arch::linalg::detail::throw_klu_unavailable();
+        }
         A.prepare_csc();
-        if (!A.common_initialized) {
-            if (klu_defaults(&A.common) == 0) return false;
-            A.common_initialized = true;
-        }
-        if (A.symbolic == nullptr) {
-            A.symbolic = klu_analyze(ACTIVE_N, A.column_pointers.data(),
-                                     A.row_indices.data(), &A.common);
-            if (A.symbolic == nullptr) return false;
-        }
-        if (A.numeric != nullptr) {
-            if (klu_refactor(A.column_pointers.data(), A.row_indices.data(),
-                             A.csc_values.data(), A.symbolic, A.numeric,
-                             &A.common) != 0) {
-                return true;
-            }
-            klu_free_numeric(&A.numeric, &A.common);
-        }
-        A.numeric = klu_factor(A.column_pointers.data(), A.row_indices.data(),
-                               A.csc_values.data(), A.symbolic, &A.common);
-        return A.numeric != nullptr;
-#else
-        (void)A;
-        throw std::runtime_error(
-            "SparseKLU was selected, but ARCH was built without SuiteSparse KLU");
-#endif
+        return arch::linalg::detail::factorize_klu_csc(
+            ACTIVE_N, A.column_pointers.data(), A.row_indices.data(),
+            A.csc_values.data(), A.klu_state);
     }
 
     template <int ACTIVE_N, int MAX_N>
@@ -206,14 +188,7 @@ private:
     template <int ACTIVE_N>
     static bool solve_factored(SparseMatrixData<ACTIVE_N> &A, double *b)
     {
-#if ARCH_HAS_KLU
-        return A.symbolic != nullptr && A.numeric != nullptr &&
-               klu_solve(A.symbolic, A.numeric, ACTIVE_N, 1, b, &A.common) != 0;
-#else
-        (void)A;
-        (void)b;
-        throw std::runtime_error(
-            "SparseKLU was selected, but ARCH was built without SuiteSparse KLU");
-#endif
+        return arch::linalg::detail::solve_klu_factored(
+            ACTIVE_N, b, A.klu_state);
     }
 };

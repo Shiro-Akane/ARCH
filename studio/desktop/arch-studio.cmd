@@ -5,7 +5,9 @@ if not exist "%runtime%" (
   echo Native Electron runtime missing. Build arch-studio-runtime first. 1>&2
   exit /b 1
 )
-if not exist "%~dp0..\dist\index.html" (
+set "assets_dir=%ARCH_STUDIO_ASSETS_DIR%"
+if not defined assets_dir set "assets_dir=%~dp0..\dist"
+if not exist "%assets_dir%\index.html" (
   echo Production assets missing. Run the Studio production build first. 1>&2
   exit /b 1
 )

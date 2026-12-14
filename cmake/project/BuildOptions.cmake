@@ -96,6 +96,6 @@ if(NOT ARCH_CUDA_HEAVY_COMPILE_JOBS MATCHES "^[1-9][0-9]*$")
 endif()
 set(CUDSS_ROOT "" CACHE PATH "Optional cuDSS installation prefix")
 
-set(ARCH_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/bin" CACHE PATH "Directory for ARCH executables from this build tree")
+set(ARCH_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin" CACHE PATH "Directory for ARCH executables from this build tree")
 set(CMAKE_VERBOSE_MAKEFILE ${ARCH_VERBOSE_BUILD})
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)

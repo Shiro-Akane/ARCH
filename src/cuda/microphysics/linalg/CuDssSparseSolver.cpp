@@ -20,12 +20,14 @@
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <filesystem>
 #include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
 #if !defined(_WIN32)
 #include <dlfcn.h>
+#include <link.h>
 #endif
 
 // The 0.8 API introduced explicit offset types in CSR descriptors. Do not build
@@ -61,12 +63,38 @@ struct CuDssLibrary {
 #else
 class CuDssLibrary {
     using Handle = void*;
-    static Handle open(const char* path) { return dlopen(path, RTLD_NOW | RTLD_LOCAL); }
+    static bool verify_regular_file(Handle h) noexcept {
+        if (!h) return false;
+        struct link_map* map = nullptr;
+        if (dlinfo(h, RTLD_DI_LINKMAP, &map) != 0 || !map
+            || !map->l_name || map->l_name[0] == '\0')
+            return false;
+        std::error_code error;
+        return std::filesystem::is_regular_file(map->l_name, error) && !error;
+    }
+    static Handle open(const char* soname, const char* configured_dir) {
+        if (!soname || soname[0] == '\0') return nullptr;
+        if (Handle h = dlopen(soname, RTLD_NOW | RTLD_LOCAL)) {
+            if (verify_regular_file(h)) return h;
+            dlclose(h);
+        }
+        if (configured_dir && configured_dir[0] != '\0') {
+            std::error_code error;
+            const auto candidate = std::filesystem::path(configured_dir) / soname;
+            if (std::filesystem::is_regular_file(candidate, error) && !error) {
+                if (Handle h = dlopen(candidate.c_str(), RTLD_NOW | RTLD_LOCAL)) {
+                    if (verify_regular_file(h)) return h;
+                    dlclose(h);
+                }
+            }
+        }
+        return nullptr;
+    }
     static void close(Handle h) { if (h) dlclose(h); }
     template<class F> static F symbol(Handle h, const char* name) {
         return reinterpret_cast<F>(dlsym(h, name));
     }
-    Handle blas_ = nullptr, sparse_ = nullptr;
+    Handle blas_lt_ = nullptr, blas_ = nullptr, sparse_ = nullptr;
     template<class F> F require(const char* name) {
         const auto function = symbol<F>(sparse_, name);
         if (!function) throw std::runtime_error(std::string("cuDSS missing symbol: ") + name);
@@ -89,12 +117,14 @@ public:
     decltype(&::cudssSetStream) cudssSetStream = nullptr;
     CuDssLibrary() {
         try {
-            // Load the configured BLAS first so nonstandard toolkit installs
-            // work without relying on a transitive executable RUNPATH.
-            blas_ = open(ARCH_CUDSS_BLAS_LIBRARY);
-            if (!blas_) throw std::runtime_error("Cannot load configured cuBLAS library: " ARCH_CUDSS_BLAS_LIBRARY);
-            sparse_ = open(ARCH_CUDSS_RUNTIME_LIBRARY);
-            if (!sparse_) throw std::runtime_error("Cannot load configured cuDSS library: " ARCH_CUDSS_RUNTIME_LIBRARY);
+            // Prefer ABI SONAME resolution via the dynamic loader, checking
+            // build-time toolkit directories only for uninstalled prefixes.
+            blas_lt_ = open(ARCH_CUBLASLT_RUNTIME_LIBRARY, ARCH_CUBLASLT_LIBRARY_DIR);
+            if (!blas_lt_) throw std::runtime_error("Cannot load cuBLASLt library (" ARCH_CUBLASLT_RUNTIME_LIBRARY ")");
+            blas_ = open(ARCH_CUBLAS_RUNTIME_LIBRARY, ARCH_CUBLAS_LIBRARY_DIR);
+            if (!blas_) throw std::runtime_error("Cannot load cuBLAS library (" ARCH_CUBLAS_RUNTIME_LIBRARY ")");
+            sparse_ = open(ARCH_CUDSS_RUNTIME_LIBRARY, ARCH_CUDSS_LIBRARY_DIR);
+            if (!sparse_) throw std::runtime_error("Cannot load cuDSS library (" ARCH_CUDSS_RUNTIME_LIBRARY ")");
             cudssConfigCreate = require<decltype(cudssConfigCreate)>("cudssConfigCreate");
             cudssConfigDestroy = require<decltype(cudssConfigDestroy)>("cudssConfigDestroy");
             cudssConfigSet = require<decltype(cudssConfigSet)>("cudssConfigSet");
@@ -110,7 +140,7 @@ public:
             cudssMatrixDestroy = require<decltype(cudssMatrixDestroy)>("cudssMatrixDestroy");
             cudssSetStream = require<decltype(cudssSetStream)>("cudssSetStream");
         } catch (...) {
-            close(sparse_); close(blas_); throw;
+            close(sparse_); close(blas_); close(blas_lt_); throw;
         }
     }
     // Successful loads stay valid until process exit: solver owners may be
@@ -140,7 +170,7 @@ void checked_cuda(cudaError_t status, const char* operation)
 void quiesce_or_terminate(int device, cudaStream_t stream) noexcept
 {
     // Releasing caller-visible storage while its stream might still consume it
-    // is never a recoverable destructor fallback. Match the backend owner's
+    // is never recoverable during destruction. Match the backend owner's
     // lifetime rule, including when this standalone provider outlives a device
     // selection change in its caller.
     if (cudaSetDevice(device) != cudaSuccess

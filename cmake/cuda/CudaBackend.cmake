@@ -23,9 +23,14 @@ message(STATUS "[CUDA] Compiled code images: ${CMAKE_CUDA_ARCHITECTURES}")
 if(ARCH_ENABLE_CUDSS)
     list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies")
     find_package(CuDSS QUIET)
-    if(ARCH_REQUIRE_CUDSS AND NOT CuDSS_FOUND)
-        message(FATAL_ERROR "GPU sparse qualification requires cuDSS 0.8 for this CUDA major version. Set CUDSS_ROOT to its installation prefix.")
+    set(arch_explicit_cudss_root FALSE)
+    if(NOT "${CUDSS_ROOT}" STREQUAL "" OR NOT "$ENV{CUDSS_ROOT}" STREQUAL "" OR NOT "$ENV{CUDSS_DIR}" STREQUAL "")
+        set(arch_explicit_cudss_root TRUE)
     endif()
+    if((ARCH_REQUIRE_CUDSS OR arch_explicit_cudss_root) AND NOT CuDSS_FOUND)
+        message(FATAL_ERROR "GPU sparse qualification or explicit CUDSS_ROOT requires cuDSS 0.8 for this CUDA major version. Set CUDSS_ROOT to a valid installation prefix.")
+    endif()
+    unset(arch_explicit_cudss_root)
     if(CuDSS_FOUND)
         message(STATUS "[DEP] cuDSS found: ${CuDSS_LIBRARY}")
         if(WIN32)
@@ -46,16 +51,25 @@ if(ARCH_ENABLE_CUDSS)
             set(arch_cudss_probe_library "${CuDSS_RUNTIME_LIBRARY}")
             set(arch_cublas_probe_library "${CUDA_cublas_RUNTIME_LIBRARY}")
             set(arch_cublaslt_probe_library "${CUDA_cublasLt_RUNTIME_LIBRARY}")
+            set(arch_cudss_library_dir "")
+            set(arch_cublas_library_dir "")
+            set(arch_cublaslt_library_dir "")
         else()
-            set(arch_cudss_probe_library "${CuDSS_LIBRARY}")
-            set(arch_cublas_probe_library "$<TARGET_FILE:CUDA::cublas>")
-            set(arch_cublaslt_probe_library "$<TARGET_FILE:CUDA::cublasLt>")
+            set(arch_cudss_probe_library "libcudss.so.0")
+            set(arch_cublas_probe_library "libcublas.so.${CUDAToolkit_VERSION_MAJOR}")
+            set(arch_cublaslt_probe_library "libcublasLt.so.${CUDAToolkit_VERSION_MAJOR}")
+            get_filename_component(arch_cudss_library_dir "${CuDSS_LIBRARY}" DIRECTORY)
+            set(arch_cublas_library_dir "$<TARGET_FILE_DIR:CUDA::cublas>")
+            set(arch_cublaslt_library_dir "$<TARGET_FILE_DIR:CUDA::cublasLt>")
         endif()
         set_property(SOURCE src/driver/dispatch/capability/RuntimeProbe.cpp APPEND PROPERTY
             COMPILE_DEFINITIONS
                 ARCH_CUDSS_RUNTIME_LIBRARY="${arch_cudss_probe_library}"
                 ARCH_CUBLAS_RUNTIME_LIBRARY="${arch_cublas_probe_library}"
-                ARCH_CUBLASLT_RUNTIME_LIBRARY="${arch_cublaslt_probe_library}")
+                ARCH_CUBLASLT_RUNTIME_LIBRARY="${arch_cublaslt_probe_library}"
+                ARCH_CUDSS_LIBRARY_DIR="${arch_cudss_library_dir}"
+                ARCH_CUBLAS_LIBRARY_DIR="${arch_cublas_library_dir}"
+                ARCH_CUBLASLT_LIBRARY_DIR="${arch_cublaslt_library_dir}")
         # Backend numerical refinement, not an ODE tolerance or network-size
         # switch. Keep it private to the Host provider so tuning it does not
         # reinstantiate the CUDA network/EOS matrix.
@@ -72,19 +86,24 @@ if(ARCH_ENABLE_CUDSS)
             src/cuda/microphysics/linalg/SparseEquilibration.cu)
         target_compile_definitions(arch_cuda_sparse_provider PRIVATE
             ARCH_CUDSS_IR_STEPS=${ARCH_CUDSS_IR_STEPS}
-            ARCH_CUDSS_RUNTIME_LIBRARY="${CuDSS_LIBRARY}"
-            ARCH_CUDSS_BLAS_LIBRARY="$<TARGET_FILE:CUDA::cublas>")
+            ARCH_CUDSS_RUNTIME_LIBRARY="${arch_cudss_probe_library}"
+            ARCH_CUBLAS_RUNTIME_LIBRARY="${arch_cublas_probe_library}"
+            ARCH_CUBLASLT_RUNTIME_LIBRARY="${arch_cublaslt_probe_library}"
+            ARCH_CUDSS_LIBRARY_DIR="${arch_cudss_library_dir}"
+            ARCH_CUBLAS_LIBRARY_DIR="${arch_cublas_library_dir}"
+            ARCH_CUBLASLT_LIBRARY_DIR="${arch_cublaslt_library_dir}")
         target_compile_options(arch_cuda_sparse_provider PRIVATE
             $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
         # Linux loads sparse vendors on demand to retain RLIMIT_AS semantics.
         # Native Windows uses import libraries and Job commit accounting.
-        target_include_directories(arch_cuda_sparse_provider SYSTEM PUBLIC "${CuDSS_INCLUDE_DIR}")
-        target_link_libraries(arch_cuda_sparse_provider PUBLIC
-            arch_build_contract CUDA::cudart ${CMAKE_DL_LIBS})
+        target_include_directories(arch_cuda_sparse_provider SYSTEM PRIVATE "${CuDSS_INCLUDE_DIR}")
+        target_link_libraries(arch_cuda_sparse_provider
+            PUBLIC arch_build_contract CUDA::cudart
+            PRIVATE ${CMAKE_DL_LIBS})
         if(WIN32)
             # Windows discovery returns import libraries, not DLL paths. Keep
             # its existing direct provider link and explicit DLL dependencies.
-            target_link_libraries(arch_cuda_sparse_provider PUBLIC
+            target_link_libraries(arch_cuda_sparse_provider PRIVATE
                 "${CuDSS_LIBRARY}" CUDA::cublas)
         endif()
         set_target_properties(arch_cuda_sparse_provider PROPERTIES
@@ -296,7 +315,7 @@ function(arch_configure_cuda_host_object target source debug_level)
     target_link_libraries(${target} PRIVATE
         arch_build_contract CUDA::cudart)
     target_compile_options(${target} PRIVATE
-        $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Debug>>:${debug_level}>)
+        $<$<AND:$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>,$<CONFIG:Debug>>:${debug_level}>)
     set_target_properties(${target} PROPERTIES
         INTERPROCEDURAL_OPTIMIZATION OFF)
     if(ARCH_CUDA_HEAVY_JOB_POOL)

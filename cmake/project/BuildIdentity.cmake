@@ -9,6 +9,9 @@ set(arch_identity_inputs ${ARCH_APPLICATION_SOURCES} ${ARCH_DRIVER_RUNTIME_SOURC
 # APP collection variables; extraction must not silently drop a source identity.
 set(arch_identity_targets ARCH arch_build_contract arch_driver_runtime
     arch_solver_dispatch arch_gravity_cpu arch_diffusion_math arch_run_identity)
+if(TARGET arch_klu)
+    list(APPEND arch_identity_targets arch_klu)
+endif()
 get_property(arch_identity_directory_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
 foreach(target IN LISTS arch_identity_directory_targets)
     if(target MATCHES "^arch_cuda_")

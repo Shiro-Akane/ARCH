@@ -16,7 +16,8 @@ import { BuildLog } from './buildLog.ts';
 import {lockSiteBuild} from './buildAttempt.ts';
 import type {FileHandle} from 'node:fs/promises';
 import {siteBuildEnvironment,type SiteBuildTools} from './buildEnvironment.ts';
-import { CMAKE } from './buildProfile.ts';
+import {linuxToolSearchPath,type NativeLinuxTools} from './linux-tools.mjs';
+import { resolveHostCmake } from './buildProfile.ts';
 import { readCMakeConfigurationEvidence, sameCMakePath } from './cmakeEvidence.ts';
 import type { CMakeConfigurationEvidence } from './cmakeEvidence.ts';
 /** Created by Host configuration only. Never deserialize this type from HTTP. */
@@ -29,6 +30,7 @@ export interface ConfigureProfile {
     /** Explicit trusted Host setup. Browser requests cannot select tools/env. */
     windowsTools?: WindowsHostTools;
     siteBuildTools?: SiteBuildTools;
+    linuxTools?: NativeLinuxTools;
 }
 export interface ConfigureResult {
     id: string;
@@ -187,7 +189,7 @@ export class ConfigureRunner {
                 throw new Error('Configure cancelled.');
             const args = ['-S', p.sourceRoot, '-B', build, '-G', p.generator, ...definitions.map(([k, v]) => '-D' + k + '=' + v)];
             await new Promise<void>((resolve, reject) => {
-                const child = spawnOwned(p.windowsTools?.cmake ?? p.siteBuildTools?.cmake ?? CMAKE, args, { cwd: p.sourceRoot, shell: false, env: p.siteBuildTools ? siteBuildEnvironment() : { PATH: '/usr/local/bin:/usr/bin:/bin', HOME: process.env.HOME, LANG: 'C.UTF-8' }, stdio: lease ? ['ignore', 'pipe', 'pipe', lease.fd] : ['ignore', 'pipe', 'pipe'] }, p.windowsTools);
+                const child = spawnOwned(resolveHostCmake(p), args, { cwd: p.sourceRoot, shell: false, env: p.siteBuildTools ? siteBuildEnvironment() : { PATH: linuxToolSearchPath(p.linuxTools), HOME: process.env.HOME, LANG: 'C.UTF-8' }, stdio: lease ? ['ignore', 'pipe', 'pipe', lease.fd] : ['ignore', 'pipe', 'pipe'] }, p.windowsTools);
                 this.child = child;
                 for (const [stream, kind] of [[child.stdout, 'stdout'], [child.stderr, 'stderr']] as const) {
                     const decoder = new StringDecoder('utf8');

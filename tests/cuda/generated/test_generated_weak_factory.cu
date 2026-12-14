@@ -1,5 +1,6 @@
 // Selected-package production launch/owner contract. This does not replace an
 // independent scientific trajectory or the complete application/AMR tests.
+#include ARCH_TEST_NETWORK_HEADER
 #include "cuda/runtime/burn/dense/CudaBackendBurnImpl.cuh"
 #if ARCH_HAS_CUDSS_PROVIDER
 #include "cuda/runtime/burn/sparse/CudaBackendBurnSparseImpl.cuh"

@@ -89,7 +89,7 @@ async function launchLocal(options){
   if(!/^[a-z_][a-z0-9_-]*[$]?$/.test(owner))throw new Error('Cannot resolve Linux project owner. Choose a Linux ARCH project.');linuxUser=owner;}
  const values={cwd,project};
  for(const key of ['binary','config','source'])if(options[key])values[key]=/^(?:[A-Za-z]:|\\\\|\/)/.test(options[key])?await mapPath(options[key]):paths.resolve(project??cwd,options[key]);
- let runtime,windowsTools,environment;
+ let runtime,windowsTools,linuxTools,environment;
  if(nativeWindows){
   const {selectWindowsNode}=await import('./node-runtime.mjs');
   const {loadWindowsToolsFromEnvironment,windowsHostEnvironment}=await import(app.isPackaged?'./host/windows-tools.mjs':'../host/windows-tools.mjs');
@@ -98,13 +98,18 @@ async function launchLocal(options){
   environment=windowsHostEnvironment(windowsTools);
  }else{
   const home=await wsl(['/usr/bin/printenv','HOME']);
-  if(linux){const {selectLinuxNode}=await import('./node-runtime.mjs');runtime=await selectLinuxNode({explicit:process.env.ARCH_STUDIO_NODE,bundled:app.isPackaged?path.join(contentRoot,'runtime','node'):undefined,searchPath:process.env.PATH,home,probe:candidate=>exec(candidate,['--version'])});}
+  if(linux){
+   const {selectLinuxNode}=await import('./node-runtime.mjs');
+   const {loadLinuxToolsFromEnvironment}=await import(app.isPackaged?'./host/linux-tools.mjs':'../host/linux-tools.mjs');
+   linuxTools=await loadLinuxToolsFromEnvironment();
+   runtime=await selectLinuxNode({explicit:process.env.ARCH_STUDIO_NODE,bundled:app.isPackaged?path.join(contentRoot,'runtime','node'):undefined,searchPath:process.env.PATH,home,probe:candidate=>exec(candidate,['--version'])});
+  }
   else {for(const candidate of [home+'/.local/opt/node-studio/bin/node','/usr/bin/node']){try{const version=await wsl([candidate,'--version']);if(Number(version.match(/^v(\d+)/)?.[1])>=24){runtime=candidate;break;}}catch{/* next explicit prerequisite candidate */}}}
  }
  if(!runtime)throw new Error('Linux Node 24+ missing in the selected environment. Install a supported Node runtime, then reopen ARCH Studio.');
  const entry=await mapPath(path.join(contentRoot,'host','desktop.ts'));
  const token=randomBytes(32).toString('hex');
- const payload=Buffer.from(JSON.stringify({...values,caseId:options.case,buildDir:options['build-dir']?(/^(?:[A-Za-z]:|\\\\|\/)/.test(options['build-dir'])?await mapPath(options['build-dir']):paths.resolve(project??cwd,options['build-dir'])):undefined,origin,token,...(windowsTools?{windowsTools}:{})})).toString('base64url');
+ const payload=Buffer.from(JSON.stringify({...values,caseId:options.case,buildDir:options['build-dir']?(/^(?:[A-Za-z]:|\\\\|\/)/.test(options['build-dir'])?await mapPath(options['build-dir']):paths.resolve(project??cwd,options['build-dir'])):undefined,origin,token,...(windowsTools?{windowsTools}:{}),...(linuxTools?{linuxTools}:{})})).toString('base64url');
  const direct=linux||nativeWindows;
  const child=spawn(direct?runtime:'wsl.exe',direct?[entry,payload]:[...(distro?['-d',distro]:[]),...(linuxUser?['-u',linuxUser]:[]),'--exec',runtime,entry,payload],{windowsHide:true,shell:false,detached:false,...(environment?{env:environment}:{}),stdio:['pipe','pipe','pipe']});owned=child;
  let errors='';child.stderr.on('data',b=>{errors=(errors+b.toString()).slice(-16000);});child.stdin.on('error',()=>{});
@@ -176,7 +181,8 @@ app.whenReady().then(async()=>{
     upstream.on('error',()=>{if(!res.headersSent)res.writeHead(502);res.end('Owned Host unavailable');});req.pipe(upstream);return;
    }
    const native=['/launcher.html','/launcher.js','/launcher.css'];
-   const base=native.includes(pathname)?root:path.join(contentRoot,'dist');
+   const assetsDir=!app.isPackaged&&process.env.ARCH_STUDIO_ASSETS_DIR?path.resolve(process.env.ARCH_STUDIO_ASSETS_DIR):path.join(contentRoot,'dist');
+   const base=native.includes(pathname)?root:assetsDir;
    const target=path.resolve(base,'.'+decodeURIComponent(pathname==='/'?'/index.html':pathname));
    if(!target.startsWith(base+path.sep)||!(await stat(target)).isFile()){res.writeHead(404).end();return;}
    const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.wasm':'application/wasm','.json':'application/json','.svg':'image/svg+xml'};

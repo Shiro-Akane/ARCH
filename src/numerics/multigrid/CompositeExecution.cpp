@@ -10,9 +10,10 @@
  *    work class, without touching any scalar arithmetic body.
  */
 
+#include "core/ArchPortability.h"
 #include <cstring>
 #include <type_traits>
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 
@@ -45,7 +46,7 @@ template<class T> constexpr int host_serial_below(){
 // the calling thread already sits inside a team, so a nested or oversubscribed
 // team is never created and single-thread runs skip team launch entirely.
 int host_team_threads(){
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
     return omp_in_parallel()?1:omp_get_max_threads();
 #else
     return 1;

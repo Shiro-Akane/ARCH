@@ -9,7 +9,8 @@
 #pragma once
 #include <cmath>
 #include <optional>
-#ifdef _OPENMP
+#include "core/ArchPortability.h"
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 #include "driver/DriverUtils.h"
@@ -112,7 +113,7 @@ TimestepCandidates calculate_timestep_candidates(DriverRuntime& runtime,
                 true};
         };
         bool parallel_blocks = false;
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
         parallel_blocks = omp_get_max_threads() > 1
             && active_blocks.size() >=
                 static_cast<std::size_t>(omp_get_max_threads());

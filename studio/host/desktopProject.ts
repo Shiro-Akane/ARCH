@@ -12,7 +12,7 @@ import {checkedPath,fingerprint} from './files.ts';
 import {existingBuildProfile} from './existingBuildProfile.ts';
 import {openProject} from './project.ts';
 import type {ProjectOptions} from './project.ts';
-import type {SiteBuildTools} from './buildProfile.ts';
+import type {SiteBuildTools,NativeLinuxTools} from './buildProfile.ts';
 import {sameCMakePath} from './cmakeEvidence.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
 
@@ -33,7 +33,7 @@ async function discoverRoot(start:string){
  * An absent executable keeps every Core operation behind its existing validation.
  * Existing executable registration remains authoritative and is never fabricated.
  */
-export async function openDesktopProject(launch:DesktopProjectLaunch,context:{windowsTools?:WindowsHostTools;registryOnly?:boolean;registeredRoot?:boolean;runHooks?:ProjectOptions["runHooks"];siteBuildTools?:SiteBuildTools}={}){
+export async function openDesktopProject(launch:DesktopProjectLaunch,context:{windowsTools?:WindowsHostTools;linuxTools?:NativeLinuxTools;registryOnly?:boolean;registeredRoot?:boolean;runHooks?:ProjectOptions["runHooks"];siteBuildTools?:SiteBuildTools}={}){
  if(process.platform==='win32'&&!context.windowsTools)throw new Error('Trusted Windows desktop tools are required.');
  const root=await discoverRoot(launch.project??launch.source??launch.cwd);
  if((context.registryOnly||context.registeredRoot)&&root!==launch.project)throw new Error('The registered directory is not an ARCH project root.');
@@ -43,8 +43,8 @@ export async function openDesktopProject(launch:DesktopProjectLaunch,context:{wi
   return rel.split(path.sep).join('/');
  }
  const binary=launch.binary?relative(launch.binary):undefined;
- const local=localCpuProfile(root,context.windowsTools);
- const existing=launch.buildDir?await existingBuildProfile(root,relative(launch.buildDir),binary,context.windowsTools,context.siteBuildTools):undefined;
+ const local=localCpuProfile(root,context.windowsTools,context.linuxTools);
+ const existing=launch.buildDir?await existingBuildProfile(root,relative(launch.buildDir),binary,context.windowsTools,context.siteBuildTools,context.linuxTools):undefined;
  const profile=existing?.build??(!binary||binary===local.build.outputBinaryRelative?local.build:undefined);
  if(!profile)throw new Error('Select the existing build directory for this project and executable using --build-dir.');
  const config=launch.config?relative(launch.config):'simulation/Sod/Sod.par';
@@ -56,7 +56,7 @@ export async function openDesktopProject(launch:DesktopProjectLaunch,context:{wi
  const chosen=selectedSource?{...profile,sourceRelativePath:selectedSource,caseId:undefined,
   trackedInputs:[...new Set([...profile.trackedInputs,selectedSource])]}:profile;
  const reader=await openProject({project:root,config,buildProfile:chosen.id,runHooks:context.runHooks,
-  ...((existing||selectedSource||process.platform==='win32')?{trustedBuildProfile:chosen,configureProfile:existing?.configure??(chosen.id===local.build.id?local.configure:undefined)}:{}),
+  ...((existing||selectedSource||process.platform==='win32'||context.linuxTools)?{trustedBuildProfile:chosen,configureProfile:existing?.configure??(chosen.id===local.build.id?local.configure:undefined)}:{}),
   ...(selectedSource?{selectedSource,requestedCaseId:launch.caseId}:{})});
  let caseId=launch.caseId??'Sod',registrationPending=false;
  const executable=reader.snapshot().session.executable;

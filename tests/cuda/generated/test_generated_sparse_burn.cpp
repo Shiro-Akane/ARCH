@@ -1,6 +1,7 @@
 // Selected real generated network: CPU KLU / production CUDA cuDSS owner.
 // This is trajectory/provider evidence, not an independent reaction-data oracle
 // or a full ARCH application/AMR qualification. Physical controls are explicit.
+#include ARCH_TEST_NETWORK_HEADER
 #include "cuda/generated/GeneratedSparseBurnFactory.h"
 #include "cuda/common/DeviceAllocation.h"
 #include "driver/stages/DriverBurnPolicy.h"

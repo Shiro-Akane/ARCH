@@ -31,6 +31,18 @@ if(ARCH_ENABLE_OPENMP)
     endforeach()
     message(STATUS "[DEP] OpenMP enabled for target ARCH")
 else()
+    target_compile_definitions(arch_build_contract INTERFACE ARCH_OPENMP_ENABLED=0)
+    if(MSVC)
+        target_compile_options(arch_build_contract INTERFACE
+            $<$<COMPILE_LANGUAGE:CXX>:/openmp->
+            $<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:-Xcompiler=/openmp->)
+    else()
+        target_compile_options(arch_build_contract INTERFACE
+            $<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-fno-openmp>
+            $<$<COMPILE_LANG_AND_ID:CUDA,NVIDIA>:-Xcompiler=-fno-openmp>)
+        target_link_options(arch_build_contract INTERFACE
+            $<$<LINK_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-fno-openmp>)
+    endif()
     foreach(target ARCH arch_driver_runtime arch_solver_dispatch arch_gravity_cpu)
         target_compile_definitions(${target} PRIVATE ARCH_OPENMP_ENABLED=0)
     endforeach()
@@ -44,35 +56,38 @@ else()
     message(STATUS "[DEP] OpenMP disabled for target ARCH")
 endif()
 
-# 2. HDF5
-# ARCH uses the C++/HL API and OpenMP; it does not issue MPI-HDF5 calls.
-# FindHDF5 caches the wrapper-reported parallel flag. A failed wrapper probe can
-# change that flag between configure runs and cause a false parallel-mismatch
-# warning even when the selected C++ shared libraries are unchanged. Reset only
-# this stale cross-configure state; a mismatch found within one search remains
-# visible to CMake.
+# 2. HDF5 (C API only) & 3. HighFive header-only adapter
+# HighFive consumes only the HDF5 C library; ARCH never uses HDF5 CXX or HL.
+# FindHDF5 caches the wrapper-reported parallel flag. Reset only this stale
+# cross-configure state so a failed wrapper probe cannot raise a false mismatch.
 unset(HDF5_IS_PARALLEL)
 unset(HDF5_IS_PARALLEL CACHE)
-find_package(HDF5 COMPONENTS CXX HL REQUIRED)
-if(HDF5_FOUND)
-    foreach(target ARCH arch_driver_runtime arch_solver_dispatch)
-        target_include_directories(${target} PRIVATE ${HDF5_INCLUDE_DIRS})
-        target_link_libraries(${target} PRIVATE ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
-    endforeach()
-    message(STATUS "[DEP] HDF5 C++ libraries linked successfully")
-endif()
+find_package(HDF5 REQUIRED COMPONENTS C)
 
-# 3. HighFive
 include(FetchContent)
 FetchContent_Declare(
     highfive
     GIT_REPOSITORY https://github.com/BlueBrain/HighFive.git
     GIT_TAG v2.9.0
+    SOURCE_SUBDIR __arch_header_only_highfive__
 )
-FetchContent_Populate(highfive)
-foreach(target ARCH arch_driver_runtime arch_solver_dispatch)
-    target_include_directories(${target} PRIVATE ${highfive_SOURCE_DIR}/include)
-endforeach()
+FetchContent_MakeAvailable(highfive)
+
+add_library(arch_hdf5_adapter INTERFACE)
+target_include_directories(arch_hdf5_adapter SYSTEM INTERFACE
+    "${highfive_SOURCE_DIR}/include"
+    ${HDF5_INCLUDE_DIRS})
+if(TARGET HDF5::HDF5)
+    target_link_libraries(arch_hdf5_adapter INTERFACE HDF5::HDF5)
+elseif(HDF5_C_LIBRARIES)
+    target_link_libraries(arch_hdf5_adapter INTERFACE ${HDF5_C_LIBRARIES})
+else()
+    target_link_libraries(arch_hdf5_adapter INTERFACE ${HDF5_LIBRARIES})
+endif()
+
+target_link_libraries(ARCH PRIVATE arch_hdf5_adapter)
+message(STATUS "[DEP] HDF5 C library and HighFive headers configured via arch_hdf5_adapter")
+
 # The Host comparison utility reads the production checkpoint schema directly.
 # Keep it on the same HDF5Writer implementation as CPU restart rather than
 # introducing a CUDA-specific reader or duplicating schema logic in the test.
@@ -80,25 +95,19 @@ if(TARGET arch_cuda_single_level_validation)
     target_sources(arch_cuda_single_level_validation PRIVATE
         src/io/hdf5/HDF5Writer.cpp
         src/core/files/FileFingerprint.cpp)
-    target_include_directories(arch_cuda_single_level_validation PRIVATE
-        "${highfive_SOURCE_DIR}/include"
-        ${HDF5_INCLUDE_DIRS})
     target_link_libraries(arch_cuda_single_level_validation PRIVATE
-        arch_run_identity ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_run_identity arch_hdf5_adapter)
 endif()
 foreach(target arch_cuda_native_tabular arch_cuda_tabular_completion)
     if(TARGET ${target})
-        target_include_directories(${target} PRIVATE
-            "${highfive_SOURCE_DIR}/include" ${HDF5_INCLUDE_DIRS})
-        target_link_libraries(${target} PRIVATE
-            ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        target_link_libraries(${target} PRIVATE arch_hdf5_adapter)
     endif()
 endforeach()
-message(STATUS "[DEP] HighFive headers configured via FetchContent")
 
 # 4. SuiteSparse KLU
 # Prefer an installed CMake package. The fallback pins an upstream release and
-# builds only KLU plus its minimal SuiteSparse dependencies.
+# builds only KLU plus its minimal SuiteSparse dependencies without FORCE-mutating
+# global CMake cache options.
 set(ARCH_KLU_TARGET "")
 if(ARCH_ENABLE_KLU)
     find_package(KLU CONFIG QUIET)
@@ -107,17 +116,25 @@ if(ARCH_ENABLE_KLU)
     elseif(TARGET KLU::KLU)
         set(ARCH_KLU_TARGET KLU::KLU)
     elseif(ARCH_FETCH_SUITESPARSE)
-        set(SUITESPARSE_ENABLE_PROJECTS "klu;amd;colamd" CACHE STRING "" FORCE)
-        set(KLU_USE_CHOLMOD OFF CACHE BOOL "" FORCE)
-        set(SUITESPARSE_USE_CUDA OFF CACHE BOOL "" FORCE)
-        set(SUITESPARSE_USE_FORTRAN OFF CACHE BOOL "" FORCE)
-        set(SUITESPARSE_REQUIRE_BLAS OFF CACHE BOOL "" FORCE)
-        set(BLA_VENDOR Generic CACHE STRING "" FORCE)
-        set(SUITESPARSE_USE_OPENMP OFF CACHE BOOL "" FORCE)
-        set(SUITESPARSE_USE_PYTHON OFF CACHE BOOL "" FORCE)
-        set(SUITESPARSE_DEMOS OFF CACHE BOOL "" FORCE)
-        set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-        set(BUILD_STATIC_LIBS ON CACHE BOOL "" FORCE)
+        foreach(arch_ss_var BUILD_SHARED_LIBS BUILD_STATIC_LIBS BLA_VENDOR)
+            if(DEFINED ${arch_ss_var})
+                set(arch_saved_${arch_ss_var}_defined TRUE)
+                set(arch_saved_${arch_ss_var} "${${arch_ss_var}}")
+            else()
+                set(arch_saved_${arch_ss_var}_defined FALSE)
+            endif()
+        endforeach()
+        set(SUITESPARSE_ENABLE_PROJECTS "klu;amd;colamd")
+        set(KLU_USE_CHOLMOD OFF)
+        set(SUITESPARSE_USE_CUDA OFF)
+        set(SUITESPARSE_USE_FORTRAN OFF)
+        set(SUITESPARSE_REQUIRE_BLAS OFF)
+        set(BLA_VENDOR Generic)
+        set(SUITESPARSE_USE_OPENMP OFF)
+        set(SUITESPARSE_USE_PYTHON OFF)
+        set(SUITESPARSE_DEMOS OFF)
+        set(BUILD_SHARED_LIBS OFF)
+        set(BUILD_STATIC_LIBS ON)
         FetchContent_Declare(
             suitesparse
             GIT_REPOSITORY https://github.com/DrTimothyAldenDavis/SuiteSparse.git
@@ -143,13 +160,22 @@ if(ARCH_ENABLE_KLU)
         endif()
         unset(arch_restore_dependency_log_level)
         set_property(DIRECTORY PROPERTY LINK_LIBRARIES "${arch_saved_directory_links}")
+        foreach(arch_ss_var BUILD_SHARED_LIBS BUILD_STATIC_LIBS BLA_VENDOR)
+            if(arch_saved_${arch_ss_var}_defined)
+                set(${arch_ss_var} "${arch_saved_${arch_ss_var}}")
+            else()
+                unset(${arch_ss_var})
+            endif()
+            unset(arch_saved_${arch_ss_var}_defined)
+            unset(arch_saved_${arch_ss_var})
+        endforeach()
         set(ARCH_KLU_TARGET SuiteSparse::KLU)
     endif()
 endif()
 
 if(ARCH_KLU_TARGET)
     target_compile_definitions(arch_build_contract INTERFACE ARCH_HAS_KLU=1)
-    target_link_libraries(arch_klu INTERFACE ${ARCH_KLU_TARGET})
+    target_link_libraries(arch_klu PRIVATE ${ARCH_KLU_TARGET})
     message(STATUS "[DEP] SuiteSparse KLU enabled for sparse reaction networks")
 else()
     target_compile_definitions(arch_build_contract INTERFACE ARCH_HAS_KLU=0)

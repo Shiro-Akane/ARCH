@@ -17,6 +17,8 @@ async function startDesktop(args:string[],packaged=false){
  const require=createRequire(import.meta.url),previousModule=require.cache[entry];
  const originalLoad=loader._load,originalArgv=process.argv,originalCwd=process.cwd(),originalFetch=globalThis.fetch;
  const originalNode=process.env.ARCH_STUDIO_NODE,originalTools=process.env.ARCH_STUDIO_WINDOWS_TOOLS;
+ const originalLinuxTools=process.env.ARCH_STUDIO_LINUX_TOOLS,originalLinuxToolsFile=process.env.ARCH_STUDIO_LINUX_TOOLS_FILE;
+ const originalAssetsDir=process.env.ARCH_STUDIO_ASSETS_DIR;
  const windows:WindowRecord[]=[],launches:Launch[]=[],probes:string[]=[],reads:string[]=[],logs:string[]=[];
  let startup:Promise<void>|undefined;
  const app={isPackaged:packaged,requestSingleInstanceLock:()=>true,on:()=>{},
@@ -64,6 +66,9 @@ async function startDesktop(args:string[],packaged=false){
   process.chdir(repository);
   process.argv=packaged?[process.execPath,...args]:[process.execPath,entry,...args];
   process.env.ARCH_STUDIO_NODE=process.execPath;
+  delete process.env.ARCH_STUDIO_LINUX_TOOLS;
+  delete process.env.ARCH_STUDIO_LINUX_TOOLS_FILE;
+  delete process.env.ARCH_STUDIO_ASSETS_DIR;
   process.env.ARCH_STUDIO_WINDOWS_TOOLS=JSON.stringify({cmake:process.execPath,supervisor:process.execPath,
    ninja:process.execPath,objdump:process.execPath,publisher:process.execPath,rc:process.execPath,path:path.dirname(process.execPath)});
   globalThis.fetch=async()=>new Response(JSON.stringify({desktopToken:launches.at(-1)?.token}),{status:200});
@@ -73,6 +78,9 @@ async function startDesktop(args:string[],packaged=false){
   loader._load=originalLoad;process.argv=originalArgv;process.chdir(originalCwd);globalThis.fetch=originalFetch;
   if(originalNode===undefined)delete process.env.ARCH_STUDIO_NODE;else process.env.ARCH_STUDIO_NODE=originalNode;
   if(originalTools===undefined)delete process.env.ARCH_STUDIO_WINDOWS_TOOLS;else process.env.ARCH_STUDIO_WINDOWS_TOOLS=originalTools;
+  if(originalLinuxTools===undefined)delete process.env.ARCH_STUDIO_LINUX_TOOLS;else process.env.ARCH_STUDIO_LINUX_TOOLS=originalLinuxTools;
+  if(originalLinuxToolsFile===undefined)delete process.env.ARCH_STUDIO_LINUX_TOOLS_FILE;else process.env.ARCH_STUDIO_LINUX_TOOLS_FILE=originalLinuxToolsFile;
+  if(originalAssetsDir===undefined)delete process.env.ARCH_STUDIO_ASSETS_DIR;else process.env.ARCH_STUDIO_ASSETS_DIR=originalAssetsDir;
   delete require.cache[entry];if(previousModule)require.cache[entry]=previousModule;
  }
 }

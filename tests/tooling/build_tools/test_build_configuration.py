@@ -106,6 +106,75 @@ class BuildPresetTests(unittest.TestCase):
             self.assertEqual([flag for flag in flags if flag.startswith("-O")], ["-O1"])
             self.assertNotIn("-march=native", flags)
 
+    @unittest.skipUnless(
+        os.name == "posix" and all(shutil.which(tool) for tool in ("cmake", "ninja", "cc", "c++")),
+        "POSIX C/C++, CMake and Ninja are required",
+    )
+    def test_out_of_source_runtime_and_studio_outputs_stay_in_binary_dir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src = root / "source"
+            studio = src / "studio"
+            (studio / "src").mkdir(parents=True)
+            (src / "cmake").symlink_to(ROOT / "cmake", target_is_directory=True)
+            for name in ("index.html", "tsconfig.json", "vite.config.ts"):
+                (studio / name).write_text("")
+            (studio / "package.json").write_text("{}")
+            (studio / "package-lock.json").write_text("{}")
+            (studio / "src/example.ts").write_text("out-of-source bundle")
+            fake_node = root / "fake-node24"
+            fake_node.write_text(
+                f"#!{sys.executable}\n"
+                "import sys\n"
+                "if '--print' in sys.argv:\n"
+                "    print('24' if 'versions' in sys.argv[-1] else 'linux')\n"
+            )
+            fake_node.chmod(0o755)
+            fake_npm = root / "fake-npm"
+            fake_npm.write_text(
+                f"#!{sys.executable}\n"
+                "import pathlib, sys\n"
+                "args = sys.argv[1:]\n"
+                "if args[0] == 'ci':\n"
+                "    for d in ('typescript/bin', 'vite', 'electron'):\n"
+                "        pathlib.Path('node_modules/' + d).mkdir(parents=True, exist_ok=True)\n"
+                "    for f in ('.package-lock.json', 'typescript/bin/tsc', 'vite/package.json', 'electron/package.json'):\n"
+                "        pathlib.Path('node_modules/' + f).write_text('{}')\n"
+                "elif args[:2] == ['run', 'build']:\n"
+                "    out = pathlib.Path(args[4])\n"
+                "    out.mkdir(parents=True, exist_ok=True)\n"
+                "    (out / 'index.html').write_text(pathlib.Path('src/example.ts').read_text())\n"
+            )
+            fake_npm.chmod(0o755)
+            (src / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.22)\n"
+                "project(OutOfSourceStudio LANGUAGES C CXX)\n"
+                "add_custom_target(ARCH)\n"
+                "include(cmake/project/BuildOptions.cmake)\n"
+                "include(cmake/studio/Studio.cmake)\n")
+            build = root / "build"
+            configure = subprocess.run([
+                "cmake", "-S", str(src), "-B", str(build), "-G", "Ninja",
+                "-DARCH_BUILD_STUDIO=ON",
+                f"-DARCH_STUDIO_NODE={fake_node}",
+                f"-DARCH_STUDIO_NPM={fake_npm}",
+            ], text=True, capture_output=True, timeout=60)
+            self.assertEqual(configure.returncode, 0, configure.stdout + configure.stderr)
+            run_assets = subprocess.run(
+                ["cmake", "--build", str(build), "--target", "arch-studio-assets"],
+                text=True, capture_output=True, timeout=60)
+            self.assertEqual(run_assets.returncode, 0, run_assets.stdout + run_assets.stderr)
+            self.assertFalse((src / "bin").exists())
+            self.assertFalse((studio / "dist").exists())
+            self.assertFalse((studio / ".local").exists())
+            self.assertEqual((build / "studio/dist/index.html").read_text(), "out-of-source bundle")
+            manifest = json.loads((build / "studio/linux-tools.json").read_text())
+            self.assertTrue(os.path.isabs(manifest["cmake"]))
+            self.assertTrue(os.path.isabs(manifest["ninja"]))
+            launcher = (build / "bin/arch-studio").read_text()
+            self.assertIn(f"ARCH_STUDIO_ASSETS_DIR='{build / 'studio/dist'}'", launcher)
+            self.assertIn(f"ARCH_STUDIO_LINUX_TOOLS_FILE='{build / 'studio/linux-tools.json'}'", launcher)
+
 
 @unittest.skipUnless(os.name == "posix" and shutil.which("cmake")
                      and shutil.which("ninja") and shutil.which("cc")

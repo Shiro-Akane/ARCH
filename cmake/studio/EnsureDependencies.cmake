@@ -1,6 +1,21 @@
 # node_modules belongs to the source checkout, even when several build trees use it.
-file(MAKE_DIRECTORY "${STUDIO_ROOT}/.local")
-file(LOCK "${STUDIO_ROOT}/.local/npm-install.lock" GUARD PROCESS TIMEOUT 120)
+# Coordinate concurrent installs via an OS-temp lock keyed by the canonical checkout
+# path so out-of-source builds do not create studio/.local inside the source tree.
+file(REAL_PATH "${STUDIO_ROOT}" studio_real_root)
+string(SHA256 studio_lock_key "${studio_real_root}")
+if(DEFINED ENV{TMPDIR} AND NOT "$ENV{TMPDIR}" STREQUAL "")
+    set(studio_lock_dir "$ENV{TMPDIR}")
+elseif(DEFINED ENV{TEMP} AND NOT "$ENV{TEMP}" STREQUAL "")
+    set(studio_lock_dir "$ENV{TEMP}")
+elseif(DEFINED ENV{TMP} AND NOT "$ENV{TMP}" STREQUAL "")
+    set(studio_lock_dir "$ENV{TMP}")
+elseif(DEFINED STUDIO_BUILD_DIR AND NOT "${STUDIO_BUILD_DIR}" STREQUAL "")
+    set(studio_lock_dir "${STUDIO_BUILD_DIR}")
+else()
+    set(studio_lock_dir "/tmp")
+endif()
+file(MAKE_DIRECTORY "${studio_lock_dir}")
+file(LOCK "${studio_lock_dir}/arch-studio-npm-${studio_lock_key}.lock" GUARD PROCESS TIMEOUT 120)
 file(SHA256 "${STUDIO_ROOT}/package.json" manifest_sha)
 file(SHA256 "${STUDIO_ROOT}/package-lock.json" lock_sha)
 file(SHA256 "${STUDIO_NODE}" node_sha)

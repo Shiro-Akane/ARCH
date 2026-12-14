@@ -103,14 +103,17 @@ export async function packageDesktop({base=process.cwd()}={}){
 
  const layout=desktopLayout(platform);
  const {packager}=await import('@electron/packager');
- const staging=path.join(base,'.local','desktop-app');
- const outputRoot=path.join(base,'.local','desktop-release');
+ const workRoot=process.env.ARCH_STUDIO_PACKAGE_OUT_ROOT?path.resolve(process.env.ARCH_STUDIO_PACKAGE_OUT_ROOT):path.join(base,'.local');
+ const assetsSource=process.env.ARCH_STUDIO_ASSETS_DIR?path.resolve(process.env.ARCH_STUDIO_ASSETS_DIR):path.join(base,'dist');
+ const staging=path.join(workRoot,'desktop-app');
+ const outputRoot=path.join(workRoot,'desktop-release');
 
  await rm(staging,{recursive:true,force:true});
  await mkdir(staging,{recursive:true});
  for(const file of ['main.cjs','close-assets.mjs','ssh.mjs','preload.cjs','arguments.mjs','node-runtime.mjs','launcher.html','launcher.js','launcher.css'])
   await cp(path.join(base,'desktop',file),path.join(staging,file));
- for(const dir of ['dist','host','src'])
+ await cp(assetsSource,path.join(staging,'dist'),{recursive:true,filter:source=>!source.endsWith('.md')});
+ for(const dir of ['host','src'])
   await cp(path.join(base,dir),path.join(staging,dir),{recursive:true,filter:source=>!source.endsWith('.md')});
 
  // Host Plotfile workers decode HDF5 outside the frontend bundle.

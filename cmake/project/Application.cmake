@@ -110,9 +110,11 @@ list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
 # ==============================================================================
 # Target Definition & Properties
 # ==============================================================================
-# Provider discovery runs after the consumers are declared. Targets that read
-# SparseWrap.h consume the selected KLU package's own usage requirements.
-add_library(arch_klu INTERFACE)
+# Provider discovery runs after the consumers are declared. SparseWrap.cpp is
+# the sole translation unit that reads <klu.h>; consumers link arch_klu without
+# receiving SuiteSparse headers.
+list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
+    "/src/numerics/linalg/SparseWrap\\.cpp$")
 add_library(arch_build_contract INTERFACE)
 target_compile_features(arch_build_contract INTERFACE cxx_std_20)
 target_include_directories(arch_build_contract INTERFACE
@@ -179,6 +181,10 @@ endif()
 # on this generated registry and the build-feature macros populated later.
 # Keep one directory-wide contract instead of maintaining a fragile target list.
 link_libraries(arch_build_contract)
+
+add_library(arch_klu STATIC
+    src/numerics/linalg/SparseWrap.cpp)
+target_link_libraries(arch_klu PUBLIC arch_build_contract)
 
 add_library(arch_diffusion_math STATIC
     src/numerics/diffusion/DiffFunction.cpp)
@@ -278,10 +284,10 @@ foreach(target ARCH arch_driver_runtime arch_solver_dispatch)
     )
 endforeach()
 
-# Each owner gets a private PCH with the existing STL/OpenMP header contract.
+# Each owner gets a private PCH with the existing STL header contract.
 # Separate PCH ownership avoids reversing Runtime's dependency on dispatch.
 set(ARCH_DRIVER_COMMON_PCH_HEADERS
-    <vector> <string> <memory> <map> <iostream> <cmath> <omp.h>
+    <vector> <string> <memory> <map> <iostream> <cmath>
     <sstream> <stdexcept> <algorithm> <iomanip> <array>
 )
 foreach(target arch_driver_runtime arch_solver_dispatch)

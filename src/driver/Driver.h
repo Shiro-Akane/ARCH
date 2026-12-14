@@ -29,7 +29,8 @@
 #include "numerics/state/StateAdmissibility.h"
 #include <iostream>
 #include <limits>
-#ifdef _OPENMP
+#include "core/ArchPortability.h"
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 
@@ -121,7 +122,7 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
 
     std::cout << ">>> Simulation Started | Solver: " << integrator_name
               << " | Entropy Fix Coeff: " << config.numerics.entropy_fix_coeff;
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
     std::cout << " | OpenMP: ON (max threads=" << omp_get_max_threads() << ")";
 #else
     std::cout << " | OpenMP: OFF";

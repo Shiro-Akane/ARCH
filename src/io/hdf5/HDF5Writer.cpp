@@ -34,6 +34,7 @@
 #endif
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -250,15 +251,41 @@ bool has_consistent_checkpoint_provenance(const CheckpointData& checkpoint)
 } // namespace
 
 // Explicit close is required: HighFive destructor errors are only logged.
-class CheckedPlotFile final : public File {
+// Retain an extra HDF5 C reference across HighFive::File teardown so H5Fclose
+// is checked explicitly without inheriting from File or mutating protected _hid.
+class CheckedHdf5File final {
 public:
-    using File::File;
-    void close_checked() {
-        if (H5Fget_obj_count(getId(), H5F_OBJ_ALL | H5F_OBJ_LOCAL) != 1)
-            throw std::runtime_error("Plotfile still has open child handles.");
-        if (H5Fclose(getId()) < 0) throw std::runtime_error("Plotfile close failed.");
-        _hid = H5I_INVALID_HID;
+    CheckedHdf5File(const std::string& filename, unsigned open_flags)
+        : file_(std::in_place, filename, open_flags)
+    {
     }
+
+    File& get() { return *file_; }
+
+    void flush_and_close_checked(const char* label)
+    {
+        if (!file_.has_value()) {
+            throw std::logic_error(std::string(label) + " already closed.");
+        }
+        file_->flush();
+        const hid_t fid = file_->getId();
+        if (H5Fget_obj_count(fid, H5F_OBJ_ALL | H5F_OBJ_LOCAL) != 1) {
+            throw std::runtime_error(std::string(label) + " still has open child handles.");
+        }
+        if (H5Iinc_ref(fid) < 0) {
+            throw std::runtime_error(std::string(label) + " handle retention failed.");
+        }
+        file_.reset();
+        if (H5Fclose(fid) < 0) {
+            if (H5Iis_valid(fid) > 0) {
+                (void)H5Idec_ref(fid);
+            }
+            throw std::runtime_error(std::string(label) + " close failed.");
+        }
+    }
+
+private:
+    std::optional<File> file_;
 };
 
 void write_hdf5_plt_impl(const std::string& filepath, double current_time, int dim, const std::string& geom,
@@ -481,7 +508,8 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
     // Atomic visibility does not promise power-loss durability (no fsync).
     const auto temporary_path = create_plot_temporary(filepath);
     try {
-        CheckedPlotFile file(temporary_path.string(), File::ReadWrite | File::Truncate);
+        CheckedHdf5File checked_file(temporary_path.string(), File::ReadWrite | File::Truncate);
+        File& file = checked_file.get();
         file.createAttribute("time", current_time);
         file.createAttribute("dim", dim);
         file.createAttribute("geometry", geom);
@@ -640,8 +668,7 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
         }
 
         }
-        file.flush();
-        file.close_checked();
+        checked_file.flush_and_close_checked("Plotfile");
         std::filesystem::rename(temporary_path, filepath);
     } catch (...) {
         std::error_code ignored;

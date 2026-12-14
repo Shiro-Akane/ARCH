@@ -50,9 +50,9 @@ endfunction()
 function(arch_configure_generated_cuda_test target custom_id)
     target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_compile_options(${target} PRIVATE
-        $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>
-        "-include" "${ARCH_CUSTOM_HEADER_${custom_id}}")
+        $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
     target_compile_definitions(${target} PRIVATE
+        ARCH_TEST_NETWORK_HEADER="${ARCH_CUSTOM_HEADER_${custom_id}}"
         ARCH_TEST_NETWORK_TYPE=${ARCH_CUSTOM_TYPE_${custom_id}})
     set_target_properties(${target} PROPERTIES
         CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON INTERPROCEDURAL_OPTIMIZATION OFF)
@@ -153,7 +153,7 @@ add_test(NAME cuda_grid_metrics_cache COMMAND arch_cuda_grid_metrics_cache)
 set_tests_properties(cuda_grid_metrics_cache PROPERTIES SKIP_RETURN_CODE 77)
 if(TARGET arch_cuda_sparse_provider)
     add_executable(arch_cuda_sparse_burn_factory tests/cuda/microphysics/linalg/test_cuda_sparse_burn_factory.cpp)
-    target_link_libraries(arch_cuda_sparse_burn_factory PRIVATE arch_klu arch_cuda_backend CUDA::cudart)
+    target_link_libraries(arch_cuda_sparse_burn_factory PRIVATE arch_cuda_backend CUDA::cudart)
     add_test(NAME cuda_sparse_burn_factory COMMAND arch_cuda_sparse_burn_factory)
     set_tests_properties(cuda_sparse_burn_factory PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(arch_cuda_sparse_be_nr_batch tests/cuda/microphysics/linalg/test_sparse_be_nr_batch.cu)
@@ -338,7 +338,7 @@ target_compile_definitions(arch_cuda_burn_policy_parity PRIVATE
 # their actual objects without requiring the unrelated runtime/Hydro
 # matrix or compiling a second copy of any owner implementation.
 target_link_libraries(arch_cuda_burn_policy_parity PRIVATE
-    arch_klu arch_cuda_backend_eos_helm
+    arch_cuda_backend_eos_helm
     arch_cuda_backend_eos_species
     arch_cuda_backend_eos_utils
     arch_build_contract CUDA::cudart)
@@ -351,7 +351,7 @@ target_include_directories(arch_cuda_burn_controller_parity PRIVATE
 target_compile_definitions(arch_cuda_burn_controller_parity PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(arch_cuda_burn_controller_parity PRIVATE
-    arch_klu arch_cuda_backend_eos_helm arch_cuda_backend_eos_species
+    arch_cuda_backend_eos_helm arch_cuda_backend_eos_species
     arch_cuda_backend_eos_utils arch_build_contract CUDA::cudart)
 add_test(NAME burn_controller_parity COMMAND arch_cuda_burn_controller_parity)
 set_tests_properties(burn_controller_parity PROPERTIES SKIP_RETURN_CODE 77)
@@ -441,7 +441,7 @@ arch_configure_cuda_math_test(arch_cuda_boundary_plan_parity)
 add_executable(arch_cuda_policy_resolution
     tests/cuda/runtime/test_cuda_policy_resolution.cu)
 arch_configure_cuda_math_test(arch_cuda_policy_resolution)
-target_link_libraries(arch_cuda_policy_resolution PRIVATE arch_klu)
+target_link_libraries(arch_cuda_policy_resolution PRIVATE arch_build_contract)
 # Bound test compiler/linker concurrency independently of registration below.
 if(ARCH_CUDA_HEAVY_JOB_POOL)
     # Focused CUDA validation is outside the production ARCH target,

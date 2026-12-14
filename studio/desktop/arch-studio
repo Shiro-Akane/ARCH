@@ -13,7 +13,8 @@ if [ ! -x "$runtime" ]; then
   printf '%s\n' 'Linux Electron runtime missing. Install Studio dependencies first.' >&2
   exit 1
 fi
-if [ ! -f "$here/../dist/index.html" ]; then
+assets_dir="${ARCH_STUDIO_ASSETS_DIR:-$here/../dist}"
+if [ ! -f "$assets_dir/index.html" ]; then
   printf '%s\n' 'Production assets missing. Run the Studio production build first.' >&2
   exit 1
 fi

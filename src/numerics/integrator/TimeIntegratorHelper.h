@@ -31,7 +31,8 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-#ifdef _OPENMP
+#include "core/ArchPortability.h"
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 
@@ -228,9 +229,9 @@ namespace TimeIntegration
             }
             } catch (...) { failure.capture_current(); }
         };
-        bool parallel_rows = nk * nj > 1;
-#ifdef _OPENMP
-        parallel_rows = parallel_rows && !omp_in_parallel();
+        bool parallel_rows = false;
+#if ARCH_USE_OPENMP
+        parallel_rows = (nk * nj > 1) && !omp_in_parallel();
 #endif
         if (parallel_rows) {
 #pragma omp parallel for schedule(static)
@@ -352,9 +353,9 @@ namespace TimeIntegration
                 u_dest.enuc_rate[idx] = u_current.enuc_rate[idx];
             }
         };
-        bool parallel_rows = nk * nj > 1;
-#ifdef _OPENMP
-        parallel_rows = parallel_rows && !omp_in_parallel();
+        bool parallel_rows = false;
+#if ARCH_USE_OPENMP
+        parallel_rows = (nk * nj > 1) && !omp_in_parallel();
 #endif
         if (parallel_rows) {
 #pragma omp parallel reduction(+:invalid_count)

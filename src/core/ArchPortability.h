@@ -35,3 +35,15 @@
 #else
 #define ARCH_NO_UNIQUE_ADDRESS [[no_unique_address]]
 #endif
+
+// Host OpenMP requires both the configured build feature and compiler support.
+// Reject silent multithreading when CMake disabled OpenMP but external flags
+// still defined _OPENMP.
+#if defined(ARCH_OPENMP_ENABLED) && !ARCH_OPENMP_ENABLED && defined(_OPENMP)
+#error "ARCH_ENABLE_OPENMP=OFF conflicts with active compiler OpenMP (_OPENMP)"
+#endif
+#if defined(ARCH_OPENMP_ENABLED) && ARCH_OPENMP_ENABLED && defined(_OPENMP)
+#define ARCH_USE_OPENMP 1
+#else
+#define ARCH_USE_OPENMP 0
+#endif
