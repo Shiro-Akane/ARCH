@@ -452,7 +452,7 @@ struct BasicTabular3DEOSView
         }
 
         // Otherwise derive electron fraction Ye when species metadata is available.
-        if (specs.count > 0)
+        if (specs.count > 0 && Xi != nullptr)
         {
             return specs.calc_Ye(Xi);
         }
@@ -588,8 +588,10 @@ struct BasicTabular3DEOSView
 
     ARCH_INLINE double get_eta(double rho, double T, const double* Xi) const
     {
+        const double x = get_target_X(Xi);
+        if (!arch::math::isfinite(x)) return x;
         if (!native_direct) {
-            const auto state = free_energy_state(rho, T, get_target_X(Xi));
+            const auto state = free_energy_state(rho, T, x);
             if (!arch::math::isfinite(state.energy)) return state.energy;
         }
         return 0.0;

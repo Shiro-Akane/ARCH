@@ -73,8 +73,13 @@ TIMMES_HD inline void fill_extended_rates(Array& r, double temperature, double d
     const auto n15pg = Accessor::forward(Library::rate_n15pg(temperature, density, tf));
     const auto n15pa = Accessor::forward(Library::rate_n15pa(temperature, density, tf));
     const auto total = n15pg + n15pa;
-    r[Ids::ifa] = n15pa / total;
-    r[Ids::ifg] = 1.0 - r[Ids::ifa];
+    if (value_of(total) > 1.0e-50) {
+        r[Ids::ifa] = n15pa / total;
+        r[Ids::ifg] = 1.0 - r[Ids::ifa];
+    } else {
+        r[Ids::ifa] = decltype(total)(0.0);
+        r[Ids::ifg] = decltype(total)(1.0);
+    }
 
     r[Ids::iropg] = Accessor::forward(Library::rate_o16pg(temperature, density, tf));
     r[Ids::irnag] = Accessor::forward(Library::rate_n14ag(temperature, density, tf));

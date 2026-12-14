@@ -22,7 +22,7 @@ Fortran comparisons are retained as translation records.
 
 ## 1. Source and implementation boundary
 
-The `iso7`, `aprox13`, `aprox19`, and `aprox21` directories contain C++ translations of the classic, compact Timmes nuclear-network Fortran packages bundled with this project. We rigorously follow the corresponding `public_*.f90` source files for all reaction-rate formulas, forward/reverse relations, core nuclear data, screening corrections, approximate-equilibrium branches, RHS assembly, and energy-release conventions.
+The `iso7`, `aprox13`, `aprox19`, and `aprox21` directories contain C++ translations of the classic, compact Timmes nuclear-network Fortran packages bundled with this project. We rigorously follow the corresponding `public_*.f90` source files for reaction-rate formulas, forward/reverse relations, core nuclear data, screening corrections, approximate-equilibrium branches, RHS assembly, and energy-release conventions, with one intentional upstream erratum correction in `iso7`: `public_iso7.f90:2018-2020` accidentally overwrote the already screened `C12+O16` slot (`ir1216`) with the screened `O16+O16` rate while leaving `ir1616` unscreened; `NetIso7` retains `ir1216` as screened `C12+O16` and applies `O16+O16` screening directly to `ir1616`.
 
 Provenance is recorded per file rather than inferred from directory placement.
 Translated formulas and generated equations identify their Timmes source;

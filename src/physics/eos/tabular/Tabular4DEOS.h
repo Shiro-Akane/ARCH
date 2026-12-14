@@ -266,14 +266,14 @@ struct BasicTabular4DEOSView
 
     ARCH_INLINE double get_Abar(const double *Xi) const
     {
-        if (specs.count > 0)
+        if (specs.count > 0 && Xi != nullptr)
             return specs.calc_Abar(Xi);
         return strict_failure(tabular_eos::FreeEnergyStatus::invalid_native_domain);
     }
 
     ARCH_INLINE double get_Zbar(const double *Xi) const
     {
-        if (specs.count > 0)
+        if (specs.count > 0 && Xi != nullptr)
             return specs.calc_Zbar(Xi);
         return strict_failure(tabular_eos::FreeEnergyStatus::invalid_native_domain);
     }

@@ -147,25 +147,7 @@ struct NetIso7 : timmes::TimmesNetworkSupport<NetIso7> {
         rate[ircag] *= screen(6.0, 12.0, 2.0, 4.0);
         rate[ir1212] *= screen(6.0, 12.0, 6.0, 12.0);
         rate[ir1216] *= screen(6.0, 12.0, 8.0, 16.0);
-        // Preserve public_iso7.f90:2018-2020 exactly: it writes the screened
-        // O16+O16 value into ir1216 and leaves ir1616 raw, while the screening
-        // contribution to d(ir1216)/dT still multiplies raw C12+O16.
-        const Scalar raw_o16o16 = RateAccessor::forward(
-            RateLibrary::rate_o16o16(temperature_value, rho, tf));
-        const Scalar raw_c12o16 = RateAccessor::forward(
-            RateLibrary::rate_c12o16(temperature_value, rho, tf));
-        const Scalar screen_o16o16 = screen(8.0, 16.0, 8.0, 16.0);
-        if constexpr (RateAccessor::tracks_temperature) {
-            Scalar screened(timmes::value_of(raw_o16o16)
-                            * timmes::value_of(screen_o16o16));
-            screened.deriv[0] = raw_o16o16.deriv[0]
-                              * timmes::value_of(screen_o16o16)
-                              + timmes::value_of(raw_c12o16)
-                              * screen_o16o16.deriv[0];
-            rate[ir1216] = screened;
-        } else {
-            rate[ir1216] = raw_o16o16 * screen_o16o16;
-        }
+        rate[ir1616] *= screen(8.0, 16.0, 8.0, 16.0);
         rate[iroag] *= screen(8.0, 16.0, 2.0, 4.0);
         rate[irneag] *= screen(10.0, 20.0, 2.0, 4.0);
         rate[irmgag] *= screen(12.0, 24.0, 2.0, 4.0);
