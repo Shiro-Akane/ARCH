@@ -26,7 +26,9 @@ bool is_klu_compiled() noexcept;
 bool factorize_klu_csc(int n, const int* column_pointers,
                        const int* row_indices, const double* csc_values,
                        KluFactorState*& state);
-bool solve_klu_factored(int n, double* b, KluFactorState* state);
+bool solve_klu_factored(int n, const int* column_pointers,
+                        const int* row_indices, const double* csc_values,
+                        double* b, KluFactorState* state);
 } // namespace arch::linalg::detail
 
 template <int N>
@@ -188,7 +190,10 @@ private:
     template <int ACTIVE_N>
     static bool solve_factored(SparseMatrixData<ACTIVE_N> &A, double *b)
     {
+        if (A.pattern_dirty || static_cast<int>(A.column_pointers.size()) != ACTIVE_N + 1)
+            return false;
         return arch::linalg::detail::solve_klu_factored(
-            ACTIVE_N, b, A.klu_state);
+            ACTIVE_N, A.column_pointers.data(), A.row_indices.data(),
+            A.csc_values.data(), b, A.klu_state);
     }
 };

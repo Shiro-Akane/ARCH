@@ -505,12 +505,21 @@ __global__ void handoff_threshold_kernel(
     output[4] = DriverBurn::compute_burn_energy_handoff(
         fluid, state, 1, state[1], 0.0, 0.5, HandoffEos{}, config,
         std::numeric_limits<double>::infinity());
+    state[1] = 4.0e-21;
+    output[5] = DriverBurn::compute_burn_energy_handoff(
+        fluid, state, 1, 5.0e-21, 0.0, 1.0,
+        HandoffEos{}, config, 4.0e-21 - 5.0e-21);
+    state[1] = 11.0e17;
+    output[6] = DriverBurn::compute_burn_energy_handoff(
+        fluid, state, 1, 1.0e17, 0.0, 1.0e-8,
+        HandoffEos{}, config, 10.0e17);
 }
 
 void check_handoff_thresholds(cudaStream_t stream)
 {
     BurnConfig config = make_config();
-    std::array<DriverBurn::BurnEnergyHandoff, 5> values{};
+    config.enucDtFactor = 0.2;
+    std::array<DriverBurn::BurnEnergyHandoff, 7> values{};
     DriverBurn::BurnEnergyHandoff* device = nullptr;
     cuda_check(cudaMalloc(&device, sizeof(values)), "cudaMalloc handoff thresholds");
     handoff_threshold_kernel<<<1, 1, 0, stream>>>(
@@ -530,9 +539,13 @@ void check_handoff_thresholds(cudaStream_t stream)
         throw std::runtime_error("accepted sub-ULP source energy was lost or invalid heat accepted");
 
     const double frozen_delta = std::abs(5.0e-21 - 4.0e-21);
-    const double expected_floor_limiter = config.enucDtFactor / (frozen_delta / 5.0e-21);
+    const double expected_floor_limiter = config.enucDtFactor / (frozen_delta / 4.0e-21);
     require_close(values[0].limiter_candidate, expected_floor_limiter, 0.0,
-                  "ENUC uses actual positive internal energy");
+                  "ENUC uses symmetric lower positive internal energy");
+    require_close(values[5].limiter_candidate, expected_floor_limiter, 0.0,
+                  "ENUC endothermic and exothermic symmetry");
+    require_close(values[6].limiter_candidate, 0.02 * 1.0e-8, 1.0e-15,
+                  "ENUC strong exothermic release does not saturate");
     if (values[1].limiter_candidate
         != config.enucDtFactor * 1.0e31)
         throw std::runtime_error("ENUC small source was silently disabled");

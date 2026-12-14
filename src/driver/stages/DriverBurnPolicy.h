@@ -184,9 +184,12 @@ ARCH_INLINE BurnEnergyHandoff compute_burn_energy_handoff(
         handoff.enuc_rate = energy_change / burn_dt;
 
     if (burn_cfg.enucDtFactor > 0.0 && burn_dt > 0.0 && energy_change != 0.0) {
-        // Compare the fractional change before multiplying the time; this
-        // removes two dimensional epsilon gates and avoids an unnecessary rate.
-        const double fractional_change = std::abs(energy_change) / new_internal_energy;
+        // Compare the fractional change against the symmetric positive lower
+        // internal-energy bound so strong exothermic releases cannot saturate.
+        const double reference_internal_energy = (old_internal_energy > 0.0)
+            ? std::min(old_internal_energy, new_internal_energy)
+            : new_internal_energy;
+        const double fractional_change = std::abs(energy_change) / reference_internal_energy;
         if (fractional_change > 0.0) {
             const double candidate = (burn_cfg.enucDtFactor / fractional_change) * burn_dt;
             handoff.limiter_candidate = candidate < INACTIVE_LIMITER_CANDIDATE ? candidate : INACTIVE_LIMITER_CANDIDATE;

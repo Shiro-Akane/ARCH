@@ -49,4 +49,18 @@ ARCH_HOST_DEVICE inline bool equilibrated_value(
     return false;
 }
 
+ARCH_HOST_DEVICE inline bool equilibrated_vector_value(
+    double value, double divisor, double& scaled)
+{
+    // Right-hand sides, residuals and solution increments may legitimately
+    // underflow to zero when a subnormal trace entry is divided by a large
+    // row or column norm; original_sparse_residual enforces backward accuracy.
+    if (arch::math::isfinite(value) && arch::math::isfinite(divisor) && divisor > 0.0) {
+        scaled = value / divisor;
+        if (arch::math::isfinite(scaled)) return true;
+    }
+    scaled = 0.0;
+    return false;
+}
+
 } // namespace arch::linalg
