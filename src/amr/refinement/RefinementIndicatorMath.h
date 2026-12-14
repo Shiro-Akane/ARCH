@@ -125,6 +125,35 @@ struct Thermodynamics {
     double gamma1 = std::numeric_limits<double>::quiet_NaN();
 };
 
+/**
+ * Return true iff Löhner's active-cell three-point stencils along [0, dim) can
+ * read (i, j, k): active interior cells plus single-layer normal ghosts on
+ * active axes, strictly excluding PAD_NX row-padding slots, corner/edge ghosts
+ * (outside >= 2), outer ghost layers, and inactive-axis halos.
+ */
+ARCH_INLINE bool requires_thermodynamic_sample(
+    int dim, int total_x, int total_y, int total_z,
+    int is, int ie, int js, int je, int ks, int ke,
+    int i, int j, int k)
+{
+    if (i < 0 || i >= total_x || j < 0 || j >= total_y || k < 0 || k >= total_z) {
+        return false;
+    }
+    const int position[]{i, j, k};
+    const int begin[]{is, js, ks};
+    const int end[]{ie, je, ke};
+    int outside = 0;
+    for (int axis = 0; axis < 3; ++axis) {
+        if (position[axis] >= begin[axis] && position[axis] < end[axis]) continue;
+        ++outside;
+        if (axis >= dim || outside > 1
+            || (position[axis] != begin[axis] - 1 && position[axis] != end[axis])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 template<class Eos>
 ARCH_INLINE Thermodynamics thermodynamics(
     const FluidVector& state, const double* composition, const Eos& eos,

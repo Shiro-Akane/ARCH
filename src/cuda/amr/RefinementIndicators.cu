@@ -116,18 +116,32 @@ __global__ void thermodynamics_kernel(DeviceStateView state, DeviceGridView grid
     const int cell = blockIdx.x * blockDim.x + threadIdx.x;
     if (cell >= state.total_size) return;
 
-        // Original Existing arithmetic: every padded storage cell is one
-        // ordinary point EOS sample, exactly as before.
-        double* composition = state.n_species > 0
-            ? workspace.composition + static_cast<std::size_t>(cell) * state.n_species : nullptr;
-        for (int species = 0; species < state.n_species; ++species)
-            composition[species] = state.species(species, cell);
-        const auto value = amr::indicator::thermodynamics(state.load(cell), composition,
-            eos, workspace.pressure, workspace.temperature, workspace.gamma1);
-        workspace.thermodynamics[cell] = value.pressure;
-        workspace.thermodynamics[state.total_size + cell] = value.temperature;
-        workspace.thermodynamics[2 * state.total_size + cell] = value.gamma1;
+    const int k = cell / grid.stride_z;
+    const int j = (cell - k * grid.stride_z) / grid.stride_y;
+    const int i = cell - k * grid.stride_z - j * grid.stride_y;
+    if (!amr::indicator::requires_thermodynamic_sample(
+            grid.dim, grid.total_x, grid.total_y, grid.total_z,
+            grid.is, grid.ie, grid.js, grid.je, grid.ks, grid.ke,
+            i, j, k)) {
+        workspace.thermodynamics[cell] = 0.0;
+        workspace.thermodynamics[state.total_size + cell] = 0.0;
+        workspace.thermodynamics[2 * state.total_size + cell] =
+            std::numeric_limits<double>::quiet_NaN();
         return;
+    }
+
+    // Evaluate only active interior cells and active-axis single-layer normal
+    // ghosts consumed by Löhner stencils, never PAD_NX alignment slots.
+    double* composition = state.n_species > 0
+        ? workspace.composition + static_cast<std::size_t>(cell) * state.n_species : nullptr;
+    for (int species = 0; species < state.n_species; ++species)
+        composition[species] = state.species(species, cell);
+    const auto value = amr::indicator::thermodynamics(state.load(cell), composition,
+        eos, workspace.pressure, workspace.temperature, workspace.gamma1);
+    workspace.thermodynamics[cell] = value.pressure;
+    workspace.thermodynamics[state.total_size + cell] = value.temperature;
+    workspace.thermodynamics[2 * state.total_size + cell] = value.gamma1;
+    return;
     
 }
 

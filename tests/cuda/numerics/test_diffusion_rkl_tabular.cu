@@ -14,6 +14,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -23,6 +24,7 @@
 #include "cuda/diffusion/DiffusionKernels.cuh"
 #include "fixtures/eos/FreeEnergyFixture.h"
 #include "numerics/diffusion/DiffFlux.h"
+#include "numerics/diffusion/DiffFunction.h"
 #include "physics/eos/tabular/Tabular3DEOS.h"
 #include "physics/eos/tabular/Tabular4DEOS.h"
 
@@ -194,6 +196,72 @@ void verify_tabular_diffusion_latch(Eos eos, int compositions)
     }
 }
 
+void verify_single_block_rkl_padded_species()
+{
+    DeviceFixture fixture;
+    if (fixture.grid.GetTotalSize() <= fixture.grid.GetTotalX()) {
+        fail("RKL padded species fixture lacks PAD_NX alignment slots");
+    }
+    FluidState state_n = fixture.host_state;
+    FluidState op_initial = fixture.host_state;
+    FluidState op_previous = fixture.host_state;
+    FluidState destination = fixture.host_state;
+    for (int cell = 0; cell < fixture.grid.GetTotalSize(); ++cell) {
+        op_initial.set(cell, {-0.02, 0.01, -0.01, 0.02, 0.05});
+        op_previous.set(cell, {0.03, -0.02, 0.01, -0.01, 0.07});
+        op_initial.X(0, cell) = -0.002;
+        op_initial.X(1, cell) = 0.002;
+        op_previous.X(0, cell) = 0.003;
+        op_previous.X(1, cell) = -0.003;
+    }
+    // Zero out PAD_NX alignment slots [total_x, total_size) as in fresh blocks
+    // so any out-of-domain 0.0 / 0.0 species division writes NaN.
+    for (int i = fixture.grid.GetTotalX(); i < fixture.grid.GetTotalSize(); ++i) {
+        for (FluidState* slot : {&state_n, &op_initial, &op_previous, &destination}) {
+            slot->set(i, {0.0, 0.0, 0.0, 0.0, 0.0});
+            slot->X(0, i) = 0.0;
+            slot->X(1, i) = 0.0;
+        }
+    }
+    DeviceStateOwner d_n(fixture.grid.GetTotalSize(), 2);
+    DeviceStateOwner d_prev(fixture.grid.GetTotalSize(), 2);
+    DeviceStateOwner d_old(fixture.grid.GetTotalSize(), 2);
+    DeviceStateOwner d_op_init(fixture.grid.GetTotalSize(), 2);
+    DeviceStateOwner d_op_prev(fixture.grid.GetTotalSize(), 2);
+    DeviceStateOwner d_out(fixture.grid.GetTotalSize(), 2);
+    d_n.upload(state_n);
+    d_prev.upload(state_n);
+    d_old.upload(state_n);
+    d_op_init.upload(op_initial);
+    d_op_prev.upload(op_previous);
+    d_out.upload(destination);
+
+    const auto enabled = DiffFlux::make_diffusion_config_view(make_config(true, true, true));
+    const auto first = DiffFunction::get_rkl_coeffs(DiffFunction::RKLOrder::Second, 1, 3);
+    const auto second = DiffFunction::get_rkl_coeffs(DiffFunction::RKLOrder::Second, 2, 3);
+    require_cuda(arch::cuda::launch_first_rkl_stage(
+        d_n.view, d_op_init.view, d_prev.view,
+        fixture.device_grid, enabled, first.tilde_mu * 0.1, nullptr).error,
+        "padded first RKL stage");
+    require_cuda(arch::cuda::launch_recursive_rkl_stage(
+        d_n.view, d_prev.view, d_old.view, d_op_prev.view, d_op_init.view, d_out.view,
+        fixture.device_grid, enabled, second, true, 0.1, false, nullptr).error,
+        "padded recursive RKL stage");
+    require_cuda(cudaDeviceSynchronize(), "padded RKL sync");
+
+    const FluidState out = d_out.download();
+    for (double value : out.mass_fractions) {
+        if (!std::isfinite(value)) {
+            fail("device RKL stage wrote non-finite mass_fractions into padded storage");
+        }
+    }
+    for (int i = fixture.grid.GetTotalX(); i < fixture.grid.GetTotalSize(); ++i) {
+        if (out.rho[i] != 0.0 || out.X(0, i) != 0.0 || out.X(1, i) != 0.0) {
+            fail("device RKL stage mutated PAD_NX alignment slots");
+        }
+    }
+}
+
 void verify_tabular_diffusion_failures()
 {
     BasicTabular3DEOSView<arch::test::FixedTableComposition> eos3{};
@@ -210,6 +278,7 @@ void verify_tabular_diffusion_failures()
     eos4.A_min = 14.0; eos4.A_max = 15.0; eos4.dA = 1.0;
     eos4.Z_min = 7.0; eos4.Z_max = 8.0; eos4.dZ = 1.0;
     verify_tabular_diffusion_latch(eos4, 4);
+    verify_single_block_rkl_padded_species();
 }
 
 } // namespace diffusion_rkl_test

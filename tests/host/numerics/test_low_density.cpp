@@ -3,6 +3,7 @@
 #include "driver/runtime/DriverRuntime.h"
 #include <array>
 #include <bit>
+#include <cfenv>
 #include <cstdint>
 #include <limits>
 #include <string>
@@ -619,8 +620,103 @@ void check_rkl_active_complementary_reference() {
         "simplex=core-window decay=independent-polynomial scope=cell-arithmetic-only full_5tau=false\n";
 }
 
+void check_single_block_rkl_padded_species() {
+    using namespace arch::scheduler;
+    using namespace arch::state;
+    Grid grid(2, 0.0, 1.0);
+    grid.dim = 1;
+    grid.InitializeTopology();
+    require(grid.GetTotalSize() > grid.GetTotalX(), "fixture lacks PAD_NX padding");
+    SpeciesManager species;
+    species.add_species("A", 1.0, 1.0, 1.4, 1.0);
+    species.add_species("B", 4.0, 2.0, 1.4, 1.0);
+    IdealGas eos(1.4, species);
+    SimConfig config;
+    auto& diff = config.physics.diffusion;
+    diff.use_diffusion = true;
+    diff.use_thermal_diffusion = true;
+    diff.use_species_diffusion = true;
+    diff.use_viscous_diffusion = true;
+    diff.alpha_therm = 0.01;
+    diff.D_spec = 0.01;
+    diff.nu_visc = 0.01;
+    diff.diff_cfl = 0.45;
+    diff.max_stages = 31;
+    config.numerics.sml_rho = 1e-30;
+    config.numerics.min_eint = 1e-12;
+    config.numerics.max_eint = 1e12;
+
+    struct PaddedPeriodicBoundary {
+        void apply(FluidState& state, const Grid& g) const {
+            const int count = g.Ie() - g.Is();
+            for (int i = 0; i < g.GetTotalX(); ++i) {
+                if (i >= g.Is() && i < g.Ie()) continue;
+                const int source = g.Is() + ((i - g.Is()) % count + count) % count;
+                state.set(i, state.get(source));
+                for (int s = 0; s < state.GetNumSpecies(); ++s) {
+                    state.X(s, i) = state.X(s, source);
+                }
+            }
+        }
+    };
+
+    for (const RklMethod method : {RklMethod::RKL1, RklMethod::RKL2}) {
+        amr::Block block;
+        block.Reset();
+        block.grid = grid;
+        block.fluid_state.Preallocate(grid.GetTotalSize());
+        block.fluid_state.InitSpecies(2);
+        for (int i = 0; i < grid.GetTotalX(); ++i) {
+            const int cell = grid.GetIndex(i, 0, 0);
+            const double x = grid.GetCellCenterX(i);
+            const double x0 = 0.35 + 0.15 * std::sin(6.283185307179586 * x);
+            block.fluid_state.set(cell, {1.2 + 0.1 * x, 0.05, -0.02, 0.01, 25.0 + 2.0 * x});
+            block.fluid_state.X(0, cell) = x0;
+            block.fluid_state.X(1, cell) = 1.0 - x0;
+        }
+        const PaddedPeriodicBoundary boundary;
+        boundary.apply(block.fluid_state, grid);
+        block.state_next = block.fluid_state;
+        block.state_scratch = block.fluid_state;
+        const double dt_fe = DiffFlux::adaptive_dt_diff(block.fluid_state, eos, grid, config, 1.0);
+        const double dt = 2.2 * diff.diff_cfl * dt_fe;
+        const amr::BlockHandle handle{{1}, {1}};
+        StateResidencyLedger ledger{{1}};
+        MonotonicSchedulerClock clock{2, 1};
+        ledger.register_block(handle, {1}, {1, CompletionState::Complete});
+        ledger.publish_ghost({handle, StateSlot::Current}, ExecutionSide::Host, {1},
+                             {2, CompletionState::Complete});
+        StageExecutionContext context{ExecutionSide::Host, ledger, clock};
+        const std::vector handles{handle};
+        ScopedStageBinding binding(context, handles);
+#if defined(__GLIBC__)
+        std::feclearexcept(FE_INVALID);
+        const int previous_fe = feenableexcept(FE_INVALID);
+        struct FeGuard {
+            int previous;
+            ~FeGuard() {
+                fedisableexcept(FE_INVALID);
+                if (previous > 0) feenableexcept(previous);
+            }
+        } guard{previous_fe};
+#endif
+        Numerics::Diffusion::advance_single_rkl(block, eos, grid, config, dt, dt_fe, boundary, method);
+        for (const FluidState* slot : {&block.fluid_state, &block.state_next, &block.state_scratch}) {
+            for (double value : slot->mass_fractions) {
+                require(std::isfinite(value), "single-block RKL wrote non-finite padded species");
+            }
+        }
+        for (int i = grid.GetTotalX(); i < grid.GetTotalSize(); ++i) {
+            require(block.fluid_state.rho[i] == 0.0
+                    && block.fluid_state.X(0, i) == 0.0
+                    && block.fluid_state.X(1, i) == 0.0,
+                    "single-block RKL mutated PAD_NX alignment slot");
+        }
+    }
+}
+
 }
 
 int main() {
-    try { check_hydro_diagnostic_input(); check_rk_conserved_polynomial_reference(); check_rkl_stationary_cell_reference(); check_rkl_stationary_host_alias_reference(); check_rkl_active_complementary_reference(); leaves(); ThermalFiveDecayCases::run(); std::cout << "Low-density analytic leaves passed through rho=1e-100\n"; }
+    try { check_hydro_diagnostic_input(); check_rk_conserved_polynomial_reference(); check_rkl_stationary_cell_reference(); check_rkl_stationary_host_alias_reference(); check_rkl_active_complementary_reference(); check_single_block_rkl_padded_species(); leaves(); ThermalFiveDecayCases::run(); std::cout << "Low-density analytic leaves passed through rho=1e-100\n"; }
  catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; } }

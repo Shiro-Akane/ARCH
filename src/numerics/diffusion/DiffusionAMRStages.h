@@ -621,46 +621,58 @@ inline void advance_single_rkl(
                     descriptor.stage == 1 ? coefficients.tilde_mu * dt : 0.0,
                     descriptor.stage != 1, selected_plan.second_order, false);
 
+                const int ks = grid.Ks(), ke = grid.Ke();
+                const int js = grid.Js(), je = grid.Je();
+                const int is = grid.Is(), ie = grid.Ie();
+                const int total_size = grid.GetTotalSize();
+
                 if (descriptor.stage == 1) {
                     DiffFlux::compute_diffusion_operator(
                         state_n, increment_initial, eos, grid, config);
-#pragma omp parallel for schedule(static)
-                    for (int index = 0; index < grid.GetTotalSize(); ++index) {
-                        const FluidVector seed = state_n.get(index);
-                        output.rho[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
-                            state_n.rho[index], coefficients.tilde_mu * dt,
-                            increment_initial.rho[index]);
-                        output.mom_u[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
-                            state_n.mom_u[index], coefficients.tilde_mu * dt,
-                            increment_initial.mom_u[index]);
-                        output.mom_v[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
-                            state_n.mom_v[index], coefficients.tilde_mu * dt,
-                            increment_initial.mom_v[index]);
-                        output.mom_w[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
-                            state_n.mom_w[index], coefficients.tilde_mu * dt,
-                            increment_initial.mom_w[index]);
-                        output.eng[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
-                            state_n.eng[index], coefficients.tilde_mu * dt,
-                            increment_initial.eng[index]);
-                        output.set(index, preserve_stationary_rkl_hydro(
-                            output.get(index), seed, seed, seed,
-                            increment_initial.get(index), FluidVector{}, false, false,
-                            controls_valid));
-                        for (int species = 0;
-                             species < state_n.GetNumSpecies(); ++species) {
-                            const double rho_x =
-                                ARCH_DIFFUSION_FIRST_RKL_SPECIES_EXPRESSION(
-                                    state_n.rho[index],
+#if ARCH_USE_OPENMP
+#pragma omp parallel for schedule(static) if ((ke - ks) * (je - js) > 1)
+#endif
+                    for (int kj = 0; kj < (ke - ks) * (je - js); ++kj) {
+                        const int k = ks + kj / (je - js);
+                        const int j = js + kj % (je - js);
+                        for (int i = is; i < ie; ++i) {
+                            const int index = grid.GetIndex(i, j, k);
+                            const FluidVector seed = state_n.get(index);
+                            output.rho[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
+                                state_n.rho[index], coefficients.tilde_mu * dt,
+                                increment_initial.rho[index]);
+                            output.mom_u[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
+                                state_n.mom_u[index], coefficients.tilde_mu * dt,
+                                increment_initial.mom_u[index]);
+                            output.mom_v[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
+                                state_n.mom_v[index], coefficients.tilde_mu * dt,
+                                increment_initial.mom_v[index]);
+                            output.mom_w[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
+                                state_n.mom_w[index], coefficients.tilde_mu * dt,
+                                increment_initial.mom_w[index]);
+                            output.eng[index] = ARCH_DIFFUSION_FIRST_RKL_COMPONENT(
+                                state_n.eng[index], coefficients.tilde_mu * dt,
+                                increment_initial.eng[index]);
+                            output.set(index, preserve_stationary_rkl_hydro(
+                                output.get(index), seed, seed, seed,
+                                increment_initial.get(index), FluidVector{}, false, false,
+                                controls_valid));
+                            for (int species = 0;
+                                 species < state_n.GetNumSpecies(); ++species) {
+                                const double rho_x =
+                                    ARCH_DIFFUSION_FIRST_RKL_SPECIES_EXPRESSION(
+                                        state_n.rho[index],
+                                        state_n.X(species, index),
+                                        coefficients.tilde_mu * dt,
+                                        increment_initial.X(species, index));
+                                output.X(species, index) = exact_stationary_rkl_fraction(
+                                    output.rho[index], seed.rho,
+                                    state_n.X(species, index), seed.rho,
+                                    state_n.X(species, index), seed.rho,
                                     state_n.X(species, index),
-                                    coefficients.tilde_mu * dt,
-                                    increment_initial.X(species, index));
-                            output.X(species, index) = exact_stationary_rkl_fraction(
-                                output.rho[index], seed.rho,
-                                state_n.X(species, index), seed.rho,
-                                state_n.X(species, index), seed.rho,
-                                state_n.X(species, index),
-                                increment_initial.X(species, index), 0.0, false, false,
-                                controls_valid) ? state_n.X(species, index) : rho_x / output.rho[index];
+                                    increment_initial.X(species, index), 0.0, false, false,
+                                    controls_valid) ? state_n.X(species, index) : rho_x / output.rho[index];
+                            }
                         }
                     }
                     return token;
@@ -668,27 +680,34 @@ inline void advance_single_rkl(
 
                 DiffFlux::compute_diffusion_operator(
                     previous, increment_previous, eos, grid, config);
-#pragma omp parallel for schedule(static)
-                for (int index = 0; index < grid.GetTotalSize(); ++index) {
-                    const int species_count = state_n.GetNumSpecies();
-                    FluidVector updated;
-                    apply_recursive_rkl_stage_cell_impl<false>(
-                        selected_plan.second_order ? state_n.get(index) : FluidVector{},
-                        selected_plan.second_order && species_count > 0
-                            ? state_n.mass_fractions.data() + index : nullptr,
-                        previous.get(index), species_count > 0
-                            ? previous.mass_fractions.data() + index : nullptr,
-                        older.get(index), species_count > 0
-                            ? older.mass_fractions.data() + index : nullptr,
-                        increment_previous.get(index), species_count > 0
-                            ? increment_previous.mass_fractions.data() + index : nullptr,
-                        selected_plan.second_order ? increment_initial.get(index) : FluidVector{},
-                        selected_plan.second_order && species_count > 0
-                            ? increment_initial.mass_fractions.data() + index : nullptr,
-                        species_count, grid.GetTotalSize(), coefficients,
-                        selected_plan.second_order, dt, updated, species_count > 0
-                            ? output.mass_fractions.data() + index : nullptr);
-                    output.set(index, updated);
+                const int species_count = state_n.GetNumSpecies();
+#if ARCH_USE_OPENMP
+#pragma omp parallel for schedule(static) if ((ke - ks) * (je - js) > 1)
+#endif
+                for (int kj = 0; kj < (ke - ks) * (je - js); ++kj) {
+                    const int k = ks + kj / (je - js);
+                    const int j = js + kj % (je - js);
+                    for (int i = is; i < ie; ++i) {
+                        const int index = grid.GetIndex(i, j, k);
+                        FluidVector updated;
+                        apply_recursive_rkl_stage_cell_impl<false>(
+                            selected_plan.second_order ? state_n.get(index) : FluidVector{},
+                            selected_plan.second_order && species_count > 0
+                                ? state_n.mass_fractions.data() + index : nullptr,
+                            previous.get(index), species_count > 0
+                                ? previous.mass_fractions.data() + index : nullptr,
+                            older.get(index), species_count > 0
+                                ? older.mass_fractions.data() + index : nullptr,
+                            increment_previous.get(index), species_count > 0
+                                ? increment_previous.mass_fractions.data() + index : nullptr,
+                            selected_plan.second_order ? increment_initial.get(index) : FluidVector{},
+                            selected_plan.second_order && species_count > 0
+                                ? increment_initial.mass_fractions.data() + index : nullptr,
+                            species_count, total_size, coefficients,
+                            selected_plan.second_order, dt, updated, species_count > 0
+                                ? output.mass_fractions.data() + index : nullptr);
+                        output.set(index, updated);
+                    }
                 }
                 return token;
             };
