@@ -305,6 +305,8 @@ state::CompletionToken CudaBackend::execute_amr_reflux(
         throw std::logic_error("CUDA AMR reflux plan has no contributions");
     const std::size_t descriptor_bytes = plan->host_blocks.size()
         * sizeof(DeviceAmrFluxBlockView);
+    int reflux_status = 0;
+    if (!plan->reflux_status.get()) plan->reflux_status.allocate(1);
     CudaQuiescenceGuard reflux_guard{*impl_};
     check_cuda(cudaMemsetAsync(scratch.repairs->get(), 0,
         scratch.host_repairs.size() * sizeof(double), impl_->stream.get()),
@@ -313,9 +315,7 @@ state::CompletionToken CudaBackend::execute_amr_reflux(
                    plan->device_blocks.get(), plan->host_blocks.data(),
                    descriptor_bytes, impl_->stream.get(), impl_->runtime_counters,
                "rebind CUDA AMR reflux state slots");
-    if (!plan->reflux_status.get()) plan->reflux_status.allocate(1);
     check_cuda(cudaMemsetAsync(plan->reflux_status.get(),0,sizeof(int),impl_->stream.get()),"reset reflux status");
-    int reflux_status=0;
     check_cuda(launch_cuda_amr_reflux(
                    plan->device_blocks.get(),
                    static_cast<int>(plan->host_blocks.size()),

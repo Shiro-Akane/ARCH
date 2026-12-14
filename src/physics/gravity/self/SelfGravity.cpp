@@ -192,6 +192,16 @@ arch::state::CompletionToken SelfGravity::prepare(const GravitySolveRequest& req
     const double factor=-4.*arch::constants::math::pi*arch::constants::gravity::cgs::gravitational_constant;
     if(op.periodic_boundary())e.difference_scale(w.rhs,w.density,w.mean,factor);
     else e.linear(w.rhs,factor,w.density);
+    double isolated_outer_value = 0.0;
+    struct SourceFenceGuard {
+        arch::multigrid::CompositeExecution& execution;
+        bool completed = false;
+        ~SourceFenceGuard() noexcept {
+            if (completed) return;
+            try { execution.fence(); }
+            catch (...) { std::terminate(); }
+        }
+    } source_fence{e};
     if(w.explicit_boundary){
         // Evaluate the position/time datum c at the actual physical face
         // centers and scatter only O(surface) values onto the shared plan.
@@ -241,10 +251,10 @@ arch::state::CompletionToken SelfGravity::prepare(const GravitySolveRequest& req
             const double unit_mass=e.reduce({w.density.data,nullptr,w.volumes.data,
                 op.size(),arch::multigrid::ReductionKind::Product});
             const double outer=op.base().origin[0]+op.base().cells[0]*op.base().spacing[0];
-            const double value=-4.*arch::constants::math::pi*arch::constants::gravity::cgs::gravitational_constant*unit_mass/outer;
+            isolated_outer_value=-4.*arch::constants::math::pi*arch::constants::gravity::cgs::gravitational_constant*unit_mass/outer;
             for(std::size_t f=0;f<op.faces().size();++f)
                 if(op.faces()[f].boundary_side==1)
-                    e.copy(w.boundary_values.data+f,&value,sizeof(value),arch::multigrid::Transfer::Upload);
+                    e.copy(w.boundary_values.data+f,&isolated_outer_value,sizeof(isolated_outer_value),arch::multigrid::Transfer::Upload);
         }
         w.solver.boundary_rhs(w.rhs,w.boundary_values);
     }
@@ -253,6 +263,7 @@ arch::state::CompletionToken SelfGravity::prepare(const GravitySolveRequest& req
     // Gauss-law compatibility check can reject an unbalanced mass.
     if(op.periodic_boundary()) w.solver.project(w.rhs);
     e.fence();
+    source_fence.completed = true;
     const auto source_ready=Clock::now();
     w.report=w.solver.solve(w.rhs,{config_.relative_tolerance,config_.absolute_tolerance,config_.max_cycles});
     if(w.report.status!=arch::multigrid::SolveStatus::Converged){

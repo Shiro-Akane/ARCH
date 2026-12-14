@@ -370,6 +370,7 @@ template<class View>
 __global__ void tabular_kernel(View valid, int* status, int mode, bool fail,
                                TableResult* result)
 {
+    const double fixed_x[1]{1.0};
     result->plain_valid = direct_free_pressure(valid);
     View first = valid;
     if (fail) first.free_energy_fields[tabular_eos::Fyy] = first.free_energy_fields[tabular_eos::Fy];
@@ -377,18 +378,18 @@ __global__ void tabular_kernel(View valid, int* status, int mode, bool fail,
         FloorRecoveringTableEos<View> recovering;
         static_cast<View&>(recovering) = first;
         const auto checked = arch::cuda::make_checked_hydro_eos(recovering, status);
-        result->invalid = checked.get_pressure_from_rho_T(1.0, 1.0, nullptr);
+        result->invalid = checked.get_pressure_from_rho_T(1.0, 1.0, fixed_x);
     } else if (mode == 1) {
         // Only the wrapper binds the leaf status hook in this branch.
         const auto checked = arch::cuda::make_checked_hydro_eos(first, status);
-        result->invalid = checked.get_pressure_from_rho_T(1.0, 1.0, nullptr);
+        result->invalid = checked.get_pressure_from_rho_T(1.0, 1.0, fixed_x);
     } else {
         first.device_error_status = status;
         result->invalid = direct_free_pressure(first);
     }
     result->after_invalid = *status;
     const auto checked_valid = arch::cuda::make_checked_hydro_eos(valid, status);
-    result->valid = checked_valid.get_pressure_from_rho_T(1.0, 1.0, nullptr);
+    result->valid = checked_valid.get_pressure_from_rho_T(1.0, 1.0, fixed_x);
     result->after_valid = *status;
 }
 

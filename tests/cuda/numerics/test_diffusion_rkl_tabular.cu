@@ -85,8 +85,9 @@ void verify_tabular_diffusion_latch(Eos eos, int compositions)
         Eos host = eos;
         for (int field = 0; field < tabular_eos::FieldCount; ++field)
             host.free_energy_fields[field] = table.data() + field * extent;
+        const double fixed_x[1]{1.0};
         bool host_threw = false;
-        try { static_cast<void>(host.get_temperature(1.0, 100.0, nullptr)); }
+        try { static_cast<void>(host.get_temperature(1.0, 100.0, fixed_x)); }
         catch (const std::runtime_error&) { host_threw = true; }
         if (host_threw != invalid) fail("Diffusion Tabular fixture missed the Host failure boundary");
         device_table.upload(table.data(), table.size());
@@ -161,10 +162,11 @@ void verify_tabular_diffusion_latch(Eos eos, int compositions)
     Eos mixed_host = eos;
     for (int field = 0; field < tabular_eos::FieldCount; ++field)
         mixed_host.free_energy_fields[field] = table.data() + field * extent;
+    const double fixed_x[1]{1.0};
     bool lower_failed = false;
-    try { static_cast<void>(mixed_host.get_temperature(1.0, 100.0, nullptr)); }
+    try { static_cast<void>(mixed_host.get_temperature(1.0, 100.0, fixed_x)); }
     catch (const std::runtime_error&) { lower_failed = true; }
-    if (!lower_failed || !std::isfinite(mixed_host.get_temperature(10.0, 100.0+std::log(10.0), nullptr)))
+    if (!lower_failed || !std::isfinite(mixed_host.get_temperature(10.0, 100.0+std::log(10.0), fixed_x)))
         fail("Mixed Tabular fixture did not isolate an invalid and valid density endpoint");
     auto valid_peer = fixture.host_state;
     for (int cell = 0; cell < fixture.grid.GetTotalSize(); ++cell) {

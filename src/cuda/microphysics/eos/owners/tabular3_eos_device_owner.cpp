@@ -88,6 +88,8 @@ Tabular3DEOSDeviceOwner::Tabular3DEOSDeviceOwner(
     const Tabular3DEOSHostView &host, cudaStream_t stream)
     : stream_(stream), species_(validate_tabular3_upload(host), stream)
 {
+    device_ordinal_ =
+        owner_detail::current_device_ordinal("query Tabular3 EOS owner device");
     const std::size_t extent = owner_detail::checked_extent(
         {host.n_rho, host.n_T, host.n_X});
     device_view_.n_rho = host.n_rho;
@@ -114,50 +116,43 @@ Tabular3DEOSDeviceOwner::Tabular3DEOSDeviceOwner(
     try {
         if (!host.native_direct) {
             for (int field = 0; field < tabular_eos::FieldCount; ++field) {
-                owner_detail::stage_required(
-                    staging_free_energy_[field],
-                    host.free_energy_fields[field], extent,
-                    "Tabular3 free-energy derivative field");
-                owner_detail::allocate_and_copy(
-                    device_free_energy_[field], staging_free_energy_[field],
-                    stream_, "upload Tabular3 free-energy field");
+                device_free_energy_[field].upload(
+                    host.free_energy_fields[field], extent, stream_,
+                    "upload Tabular3 free-energy field");
                 device_view_.free_energy_fields[field] =
-                    device_free_energy_[field];
+                    device_free_energy_[field].get();
             }
         } else {
-            for (int index = 0; index < 4; ++index)
-                owner_detail::stage_required(
-                    staging_[index], source[index], extent,
-                    "Tabular3 direct table");
-            owner_detail::stage_optional(staging_[4], source[4], extent);
-            owner_detail::stage_optional(staging_[5], source[5], extent);
-            for (int index = 0; index < 6; ++index)
-                owner_detail::allocate_and_copy(
-                    device_[index], staging_[index], stream_,
+            for (int index = 0; index < 6; ++index) {
+                device_[index].upload(
+                    source[index], host.table_extents[index], stream_,
                     "upload Tabular3 direct table");
-            device_view_.table_P = device_[0];
-            device_view_.table_E = device_[1];
-            device_view_.table_cs = device_[2];
-            device_view_.table_cv = device_[3];
-            device_view_.table_dP_drho = device_[4];
-            device_view_.table_dP_dT = device_[5];
+            }
+            device_view_.table_P = device_[0].get();
+            device_view_.table_E = device_[1].get();
+            device_view_.table_cs = device_[2].get();
+            device_view_.table_cv = device_[3].get();
+            device_view_.table_dP_drho = device_[4].get();
+            device_view_.table_dP_dT = device_[5].get();
         }
         {
-            const double* native_source[]{host.axis_nodes[0], host.axis_nodes[1],
+            const double *native_source[]{host.axis_nodes[0], host.axis_nodes[1],
                 host.axis_nodes[2], host.table_dP_de, host.table_valid};
-            const std::size_t native_extent[]{host.axis_extents[0], host.axis_extents[1],
-                host.axis_extents[2], host.dp_de_extent, host.valid_extent};
+            const std::size_t native_extent[]{host.axis_extents[0],
+                host.axis_extents[1], host.axis_extents[2],
+                host.dp_de_extent, host.valid_extent};
             for (int field = 0; field < 5; ++field) {
-                owner_detail::stage_optional(staging_native_[field],
-                    native_source[field], native_extent[field]);
-                owner_detail::allocate_and_copy(device_native_[field],
-                    staging_native_[field], stream_, "upload Tabular3 native metadata");
+                device_native_[field].upload(
+                    native_source[field], native_extent[field], stream_,
+                    "upload Tabular3 native metadata");
             }
             for (int axis = 0; axis < 3; ++axis)
-                device_view_.axis_nodes[axis] = device_native_[axis];
-            device_view_.table_dP_de = device_native_[3];
-            device_view_.table_valid = device_native_[4];
+                device_view_.axis_nodes[axis] = device_native_[axis].get();
+            device_view_.table_dP_de = device_native_[3].get();
+            device_view_.table_valid = device_native_[4].get();
         }
+        owner_detail::check_cuda(
+            cudaStreamSynchronize(stream_), "complete Tabular3 EOS table upload");
         device_view_.specs = species_.view();
     } catch (...) {
         release_after_sync();
@@ -172,17 +167,15 @@ Tabular3DEOSDeviceOwner::~Tabular3DEOSDeviceOwner()
 
 Tabular3DEOSDeviceOwner::Tabular3DEOSDeviceOwner(
     Tabular3DEOSDeviceOwner &&other) noexcept
-    : stream_(std::exchange(other.stream_, nullptr)),
-      species_(std::move(other.species_)), device_view_(other.device_view_),
-      device_(other.device_), device_free_energy_(other.device_free_energy_),
-      device_native_(other.device_native_), staging_native_(std::move(other.staging_native_)),
-      staging_(std::move(other.staging_)),
-      staging_free_energy_(std::move(other.staging_free_energy_))
+    : device_ordinal_(std::exchange(other.device_ordinal_, -1)),
+      stream_(std::exchange(other.stream_, nullptr)),
+      stream_quiesced_(std::exchange(other.stream_quiesced_, false)),
+      species_(std::move(other.species_)),
+      device_view_(std::exchange(other.device_view_, {})),
+      device_(std::move(other.device_)),
+      device_free_energy_(std::move(other.device_free_energy_)),
+      device_native_(std::move(other.device_native_))
 {
-    other.device_view_ = {};
-    other.device_.fill(nullptr);
-    other.device_free_energy_.fill(nullptr);
-    other.device_native_.fill(nullptr);
 }
 
 Tabular3DEOSDeviceOwner &Tabular3DEOSDeviceOwner::operator=(
@@ -191,59 +184,39 @@ Tabular3DEOSDeviceOwner &Tabular3DEOSDeviceOwner::operator=(
     if (this == &other) return *this;
     release_after_sync();
     species_ = std::move(other.species_);
+    device_ordinal_ = std::exchange(other.device_ordinal_, -1);
     stream_ = std::exchange(other.stream_, nullptr);
-    device_view_ = other.device_view_;
-    other.device_view_ = {};
-    device_ = other.device_;
-    other.device_.fill(nullptr);
-    device_free_energy_ = other.device_free_energy_;
-    other.device_free_energy_.fill(nullptr);
-    device_native_ = other.device_native_;
-    other.device_native_.fill(nullptr);
-    staging_native_ = std::move(other.staging_native_);
-    staging_ = std::move(other.staging_);
-    staging_free_energy_ = std::move(other.staging_free_energy_);
+    stream_quiesced_ = std::exchange(other.stream_quiesced_, false);
+    device_view_ = std::exchange(other.device_view_, {});
+    device_ = std::move(other.device_);
+    device_free_energy_ = std::move(other.device_free_energy_);
+    device_native_ = std::move(other.device_native_);
     return *this;
 }
 
 void Tabular3DEOSDeviceOwner::release_after_sync() noexcept
 {
-    bool has_storage = false;
-    for (double *pointer : device_)
-        has_storage = has_storage || pointer != nullptr;
-    for (double *pointer : device_free_energy_)
-        has_storage = has_storage || pointer != nullptr;
-    for (double *pointer : device_native_)
-        has_storage = has_storage || pointer != nullptr;
-    if (has_storage) cudaStreamSynchronize(stream_);
-    for (double *&pointer : device_) {
-        if (pointer != nullptr) cudaFree(pointer);
-        pointer = nullptr;
+    const bool has_storage = owner_detail::any_allocated(device_)
+        || owner_detail::any_allocated(device_free_energy_)
+        || owner_detail::any_allocated(device_native_);
+    owner_detail::prepare_release_device(
+        device_ordinal_, stream_, has_storage, stream_quiesced_);
+    if (has_storage && !stream_quiesced_) {
+        species_.mark_stream_quiesced();
     }
-    for (double *&pointer : device_free_energy_) {
-        if (pointer != nullptr) cudaFree(pointer);
-        pointer = nullptr;
-    }
-    for (double *&pointer : device_native_) {
-        if (pointer != nullptr) cudaFree(pointer);
-        pointer = nullptr;
-    }
+    owner_detail::reset_all(device_);
+    owner_detail::reset_all(device_free_energy_);
+    owner_detail::reset_all(device_native_);
     device_view_ = {};
+    device_ordinal_ = -1;
+    stream_quiesced_ = false;
 }
 
 bool Tabular3DEOSDeviceOwner::empty() const noexcept
 {
-    return std::all_of(device_.begin(), device_.end(),
-                       [](const double *pointer) {
-                           return pointer == nullptr;
-                       })
-        && std::all_of(device_native_.begin(), device_native_.end(),
-                       [](const double* pointer) { return pointer == nullptr; })
-        && std::all_of(device_free_energy_.begin(),
-                       device_free_energy_.end(),
-                       [](const double *pointer) {
-                           return pointer == nullptr;
-                       })
+    return !owner_detail::any_allocated(device_)
+        && !owner_detail::any_allocated(device_native_)
+        && !owner_detail::any_allocated(device_free_energy_)
         && species_.empty();
 }
 

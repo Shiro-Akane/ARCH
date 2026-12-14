@@ -39,12 +39,21 @@ public:
             throw;
         }
     }
-    ~DeviceNetworkOwner() { set_device_and_quiesce_or_terminate(device_, stream_); }
+    ~DeviceNetworkOwner()
+    {
+        if (values_.get() == nullptr || device_ < 0) return;
+        if (!stream_quiesced_) {
+            set_device_and_quiesce_or_terminate(device_, stream_);
+        } else {
+            require_cuda_success_or_terminate(cudaSetDevice(device_));
+        }
+    }
     DeviceNetworkOwner(const DeviceNetworkOwner&) = delete;
     DeviceNetworkOwner& operator=(const DeviceNetworkOwner&) = delete;
     network::WeakTableStorageView view() const noexcept { return {values_.get(), values_.size()}; }
     std::size_t bytes() const noexcept { return values_.size() * sizeof(double); }
     std::uint64_t synchronization_count() const noexcept { return synchronizations_; }
+    void mark_stream_quiesced() noexcept { stream_quiesced_ = true; }
     bool bound_to(network::WeakTableStorageView host, cudaStream_t stream) const noexcept {
         int current = -1;
         return host.data == source_.data && host.size == source_.size && stream == stream_
@@ -53,6 +62,7 @@ public:
 private:
     int device_ = -1;
     cudaStream_t stream_ = nullptr;
+    bool stream_quiesced_ = false;
     network::WeakTableStorageView source_; // Identity only; never dereferenced after construction.
     DeviceAllocation<double> values_;
     std::uint64_t synchronizations_ = 0;

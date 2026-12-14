@@ -20,7 +20,6 @@
 #include <cuda_runtime_api.h>
 
 #include <array>
-#include <vector>
 
 namespace arch::cuda
 {
@@ -39,19 +38,23 @@ public:
 
     HelmEosView view() const noexcept { return device_view_; }
     bool empty() const noexcept;
+    void mark_stream_quiesced() noexcept
+    {
+        stream_quiesced_ = true;
+        species_.mark_stream_quiesced();
+    }
 
 private:
     void release_after_sync() noexcept;
 
+    int device_ordinal_ = -1;
     cudaStream_t stream_ = nullptr;
+    bool stream_quiesced_ = false;
     DeviceSpeciesOwner species_;
     HelmEosView device_view_{};
-    std::array<double *, 9> device_f_{};
-    std::array<double *, 4> device_ef_{};
-    std::array<double *, 2> device_nodes_{};
-    std::array<std::vector<double>, 9> staging_f_{};
-    std::array<std::vector<double>, 4> staging_ef_{};
-    std::array<std::vector<double>, 2> staging_nodes_{};
+    std::array<owner_detail::DeviceTableBuffer, 9> device_f_{};
+    std::array<owner_detail::DeviceTableBuffer, 4> device_ef_{};
+    std::array<owner_detail::DeviceTableBuffer, 2> device_nodes_{};
 };
 
 } // namespace arch::cuda

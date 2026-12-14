@@ -101,6 +101,7 @@ backend::BoundaryCells CudaBackend::Impl::read_boundary_cells(backend::BackendSt
     std::vector<double> packed(indices.size() * stride);
     block.user_boundary_indices.reserve(indices.size());
     block.user_boundary_values.reserve(packed.size());
+    CudaQuiescenceGuard guard{*this};
     check_cuda(cudaMemcpyAsync(block.user_boundary_indices.get(), indices.data(), indices.size_bytes(),
         cudaMemcpyHostToDevice, stream.get()), "upload user boundary donors");
     boundary_slice<<<(indices.size() + 127) / 128, 128, 0, stream.get()>>>(state,
@@ -109,6 +110,7 @@ backend::BoundaryCells CudaBackend::Impl::read_boundary_cells(backend::BackendSt
     check_cuda(cudaMemcpyAsync(packed.data(), block.user_boundary_values.get(), packed.size() * sizeof(double),
         cudaMemcpyDeviceToHost, stream.get()), "download boundary slice");
     checked_quiesce("synchronize CUDA backend");
+    guard.completed = true;
     runtime_counters.bytes_h2d += indices.size_bytes();
     runtime_counters.bytes_d2h += packed.size() * sizeof(double);
     ++runtime_counters.kernel_count;
@@ -185,6 +187,7 @@ void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access,
     }
     select_device();
     block.user_boundary_indices.reserve(destinations.size()); block.user_boundary_values.reserve(packed.size());
+    CudaQuiescenceGuard guard{*this};
     check_cuda(cudaMemcpyAsync(block.user_boundary_indices.get(), destinations.data(), destinations.size() * sizeof(int),
         cudaMemcpyHostToDevice, stream.get()), "upload user ghost offsets");
     check_cuda(cudaMemcpyAsync(block.user_boundary_values.get(), packed.data(), packed.size() * sizeof(double),
@@ -207,6 +210,7 @@ void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access,
         bytes += source.size() * sizeof(source[0]);
     }
     checked_quiesce("synchronize CUDA backend");
+    guard.completed = true;
     runtime_counters.bytes_h2d += destinations.size() * sizeof(int) + packed.size() * sizeof(double) + bytes;
     ++runtime_counters.kernel_count;
 }
@@ -262,6 +266,7 @@ CudaBackend::download_boundary_flux_capture() {
     std::vector<backend::BoundaryFluxPlanes> result;
     // Arena-slot order is stable, so block order is reproducible on Host.
     std::size_t bytes = 0;
+    CudaQuiescenceGuard guard{*impl_};
     for (auto& entry : impl_->active_resources) {
         CudaBlockRuntime& runtime = *entry.second;
         const auto& observer = runtime.boundary_flux_observer;
@@ -283,6 +288,7 @@ CudaBackend::download_boundary_flux_capture() {
         result.push_back(std::move(planes));
     }
     if (bytes != 0) quiesce();
+    guard.completed = true;
     impl_->runtime_counters.bytes_d2h += bytes;
     return result;
 }

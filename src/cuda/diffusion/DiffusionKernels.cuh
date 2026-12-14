@@ -154,12 +154,18 @@ inline bool valid_diffusion_grid(const DeviceGridView& grid)
         && (grid.dim < 3 || grid.dx3 > 0.0);
 }
 
+template <typename Scalar = double>
+__global__ void write_dt_sentinel_kernel(Scalar* result, Scalar value)
+{
+    if (blockIdx.x == 0 && threadIdx.x == 0) *result = value;
+}
+
 inline cudaError_t write_dt_sentinel(double* result, cudaStream_t stream)
 {
     if (result == nullptr) return cudaErrorInvalidValue;
-    static const double sentinel = DiffFlux::diffusion_dt_sentinel();
-    return cudaMemcpyAsync(result, &sentinel, sizeof(double),
-                           cudaMemcpyHostToDevice, stream);
+    write_dt_sentinel_kernel<<<1, 1, 0, stream>>>(
+        result, DiffFlux::diffusion_dt_sentinel());
+    return cudaGetLastError();
 }
 
 ARCH_INLINE int diffusion_face_count(

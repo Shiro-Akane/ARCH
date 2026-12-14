@@ -857,6 +857,11 @@ CudaBackend::Impl::~Impl() noexcept
 {
     // Member resources are destroyed after this body.
     quiesce_or_terminate();
+    if (species_owner) species_owner->mark_stream_quiesced();
+    if (helm_owner) helm_owner->mark_stream_quiesced();
+    if (tabular3_owner) tabular3_owner->mark_stream_quiesced();
+    if (tabular4_owner) tabular4_owner->mark_stream_quiesced();
+    if (dense_network_owner) dense_network_owner->mark_stream_quiesced();
 }
 
 /** Allocate the sole bounded species arena for the actual resident consumers.

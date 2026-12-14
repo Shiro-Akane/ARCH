@@ -61,35 +61,31 @@ HelmEosDeviceOwner::HelmEosDeviceOwner(const HelmEosHostView &source,
                                        cudaStream_t stream)
     : stream_(stream), species_(validate_helm_upload(source), stream)
 {
+    device_ordinal_ =
+        owner_detail::current_device_ordinal("query Helm EOS owner device");
     constexpr std::size_t extent =
         static_cast<std::size_t>(HelmEosView::imax) * HelmEosView::jmax;
     try {
         for (int index = 0; index < 9; ++index) {
-            owner_detail::stage_required(
-                staging_f_[index], source.f[index], extent, "Helm f table");
-            owner_detail::allocate_and_copy(
-                device_f_[index], staging_f_[index], stream_,
-                "upload Helm f");
-            device_view_.f[index] = device_f_[index];
+            device_f_[index].upload(
+                source.f[index], extent, stream_, "upload Helm f");
+            device_view_.f[index] = device_f_[index].get();
         }
         for (int index = 0; index < 4; ++index) {
-            owner_detail::stage_required(
-                staging_ef_[index], source.ef_table[index], extent,
-                "Helm ef table");
-            owner_detail::allocate_and_copy(
-                device_ef_[index], staging_ef_[index], stream_,
-                "upload Helm ef");
-            device_view_.ef_table[index] = device_ef_[index];
+            device_ef_[index].upload(
+                source.ef_table[index], extent, stream_, "upload Helm ef");
+            device_view_.ef_table[index] = device_ef_[index].get();
         }
-        const double* nodes[]{source.density_nodes, source.temperature_nodes};
+        const double *nodes[]{source.density_nodes, source.temperature_nodes};
         for (int axis = 0; axis < 2; ++axis) {
-            owner_detail::stage_required(staging_nodes_[axis], nodes[axis],
-                                         source.node_extents[axis], "Helm axis nodes");
-            owner_detail::allocate_and_copy(device_nodes_[axis], staging_nodes_[axis],
-                                            stream_, "upload Helm axis nodes");
+            device_nodes_[axis].upload(
+                nodes[axis], source.node_extents[axis], stream_,
+                "upload Helm axis nodes");
         }
-        device_view_.density_nodes = device_nodes_[0];
-        device_view_.temperature_nodes = device_nodes_[1];
+        owner_detail::check_cuda(
+            cudaStreamSynchronize(stream_), "complete Helm EOS table upload");
+        device_view_.density_nodes = device_nodes_[0].get();
+        device_view_.temperature_nodes = device_nodes_[1].get();
         device_view_.specs = species_.view();
         device_view_.coulomb_mult = source.coulomb_mult;
     } catch (...) {
@@ -104,18 +100,15 @@ HelmEosDeviceOwner::~HelmEosDeviceOwner()
 }
 
 HelmEosDeviceOwner::HelmEosDeviceOwner(HelmEosDeviceOwner &&other) noexcept
-    : stream_(std::exchange(other.stream_, nullptr)),
-      species_(std::move(other.species_)), device_view_(other.device_view_),
-      device_f_(other.device_f_), device_ef_(other.device_ef_),
-      device_nodes_(other.device_nodes_),
-      staging_f_(std::move(other.staging_f_)),
-      staging_ef_(std::move(other.staging_ef_)),
-      staging_nodes_(std::move(other.staging_nodes_))
+    : device_ordinal_(std::exchange(other.device_ordinal_, -1)),
+      stream_(std::exchange(other.stream_, nullptr)),
+      stream_quiesced_(std::exchange(other.stream_quiesced_, false)),
+      species_(std::move(other.species_)),
+      device_view_(std::exchange(other.device_view_, {})),
+      device_f_(std::move(other.device_f_)),
+      device_ef_(std::move(other.device_ef_)),
+      device_nodes_(std::move(other.device_nodes_))
 {
-    other.device_view_ = {};
-    other.device_f_.fill(nullptr);
-    other.device_ef_.fill(nullptr);
-    other.device_nodes_.fill(nullptr);
 }
 
 HelmEosDeviceOwner &HelmEosDeviceOwner::operator=(
@@ -124,50 +117,39 @@ HelmEosDeviceOwner &HelmEosDeviceOwner::operator=(
     if (this == &other) return *this;
     release_after_sync();
     species_ = std::move(other.species_);
+    device_ordinal_ = std::exchange(other.device_ordinal_, -1);
     stream_ = std::exchange(other.stream_, nullptr);
-    device_view_ = other.device_view_;
-    other.device_view_ = {};
-    device_f_ = other.device_f_;
-    other.device_f_.fill(nullptr);
-    device_ef_ = other.device_ef_;
-    other.device_ef_.fill(nullptr);
-    device_nodes_ = other.device_nodes_;
-    other.device_nodes_.fill(nullptr);
-    staging_f_ = std::move(other.staging_f_);
-    staging_ef_ = std::move(other.staging_ef_);
-    staging_nodes_ = std::move(other.staging_nodes_);
+    stream_quiesced_ = std::exchange(other.stream_quiesced_, false);
+    device_view_ = std::exchange(other.device_view_, {});
+    device_f_ = std::move(other.device_f_);
+    device_ef_ = std::move(other.device_ef_);
+    device_nodes_ = std::move(other.device_nodes_);
     return *this;
 }
 
 void HelmEosDeviceOwner::release_after_sync() noexcept
 {
-    bool has_storage = false;
-    for (double *pointer : device_f_)
-        has_storage = has_storage || pointer != nullptr;
-    for (double *pointer : device_ef_)
-        has_storage = has_storage || pointer != nullptr;
-    for (double *pointer : device_nodes_)
-        has_storage = has_storage || pointer != nullptr;
-    if (has_storage) cudaStreamSynchronize(stream_);
-    for (double *&pointer : device_f_) {
-        if (pointer != nullptr) cudaFree(pointer);
-        pointer = nullptr;
+    const bool has_storage = owner_detail::any_allocated(device_f_)
+        || owner_detail::any_allocated(device_ef_)
+        || owner_detail::any_allocated(device_nodes_);
+    owner_detail::prepare_release_device(
+        device_ordinal_, stream_, has_storage, stream_quiesced_);
+    if (has_storage && !stream_quiesced_) {
+        species_.mark_stream_quiesced();
     }
-    for (double *&pointer : device_ef_) {
-        if (pointer != nullptr) cudaFree(pointer);
-        pointer = nullptr;
-    }
-    for (double *&pointer : device_nodes_) {
-        if (pointer != nullptr) cudaFree(pointer);
-        pointer = nullptr;
-    }
+    owner_detail::reset_all(device_f_);
+    owner_detail::reset_all(device_ef_);
+    owner_detail::reset_all(device_nodes_);
     device_view_ = {};
+    device_ordinal_ = -1;
+    stream_quiesced_ = false;
 }
 
 bool HelmEosDeviceOwner::empty() const noexcept
 {
-    return device_view_.f[0] == nullptr
-        && device_view_.ef_table[0] == nullptr && species_.empty();
+    return !owner_detail::any_allocated(device_f_)
+        && !owner_detail::any_allocated(device_ef_)
+        && !owner_detail::any_allocated(device_nodes_) && species_.empty();
 }
 
 } // namespace arch::cuda

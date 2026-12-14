@@ -20,7 +20,6 @@
 #include <cuda_runtime_api.h>
 
 #include <array>
-#include <vector>
 
 namespace arch::cuda
 {
@@ -39,21 +38,25 @@ public:
 
     Tabular3DEOSView view() const noexcept { return device_view_; }
     bool empty() const noexcept;
+    void mark_stream_quiesced() noexcept
+    {
+        stream_quiesced_ = true;
+        species_.mark_stream_quiesced();
+    }
 
 private:
     void release_after_sync() noexcept;
 
+    int device_ordinal_ = -1;
     cudaStream_t stream_ = nullptr;
+    bool stream_quiesced_ = false;
     DeviceSpeciesOwner species_;
     Tabular3DEOSView device_view_{};
-    std::array<double *, 6> device_{};
-    std::array<double *, tabular_eos::FieldCount> device_free_energy_{};
+    std::array<owner_detail::DeviceTableBuffer, 6> device_{};
+    std::array<owner_detail::DeviceTableBuffer, tabular_eos::FieldCount>
+        device_free_energy_{};
     // Native axes, source pressure-energy derivative and valid-node mask.
-    std::array<double *, 5> device_native_{};
-    std::array<std::vector<double>, 6> staging_{};
-    std::array<std::vector<double>, 5> staging_native_{};
-    std::array<std::vector<double>, tabular_eos::FieldCount>
-        staging_free_energy_{};
+    std::array<owner_detail::DeviceTableBuffer, 5> device_native_{};
 };
 
 } // namespace arch::cuda
