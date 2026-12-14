@@ -5,6 +5,8 @@
 
 #pragma once
 
+#include <cstddef>
+#include <stdexcept>
 #include <vector>
 
 #include "data/GlobalDefs.h"
@@ -40,9 +42,12 @@ struct PrimitiveData
 
     void SetMassFraction(int id, double val)
     {
-        if (id >= mass_fractions.size())
-            mass_fractions.resize(id + 1, 0.0);
-        mass_fractions[id] = val;
+        if (id < 0)
+            throw std::out_of_range("PrimitiveData::SetMassFraction requires non-negative species id");
+        const auto index = static_cast<std::size_t>(id);
+        if (index >= mass_fractions.size())
+            mass_fractions.resize(index + 1, 0.0);
+        mass_fractions[index] = val;
     }
 
     void SetTemperature(double val)

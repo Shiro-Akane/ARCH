@@ -197,10 +197,88 @@ namespace
         }
         return 0;
     }
+
+    int check_overflow_and_invalid_stage_bounds()
+    {
+        using DiffFunction::RKLOrder;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double inf = std::numeric_limits<double>::infinity();
+
+        for (RKLOrder order : {RKLOrder::First, RKLOrder::Second}) {
+            // Regression for R4-05: extreme dt_hydro / dt_diff ratios whose square
+            // root exceeds INT_MAX must clamp cleanly to usable_max_stages without
+            // double->int conversion UB or wrapping to 1..3 stages.
+            const int expected_cap = DiffFunction::usable_max_stages(order, 256);
+            const int clamped_huge = DiffFunction::compute_stages(order, 1.0e30, 1.0e-30, 0.8, 256);
+            if (clamped_huge != expected_cap) {
+                std::cerr << "compute_stages failed to clamp huge ratio: order=" << order_name(order)
+                          << " expected=" << expected_cap << " actual=" << clamped_huge << '\n';
+                return 1;
+            }
+            const int clamped_subnormal = DiffFunction::compute_stages(order, 1.0, 1.0e-310, 1.0e-30, 512);
+            const int expected_512 = DiffFunction::usable_max_stages(order, 512);
+            if (clamped_subnormal != expected_512) {
+                std::cerr << "compute_stages failed to clamp underflowed denominator: order=" << order_name(order)
+                          << " expected=" << expected_512 << " actual=" << clamped_subnormal << '\n';
+                return 1;
+            }
+
+            // Non-finite or invalid timestep/CFL inputs must be rejected explicitly.
+            struct BadInput { double dt_hydro; double dt_diff; double cfl; };
+            const BadInput bad_inputs[] = {
+                {nan, 1.0, 0.8}, {inf, 1.0, 0.8}, {-1.0e-6, 1.0, 0.8},
+                {1.0, 0.0, 0.8}, {1.0, -1.0, 0.8}, {1.0, nan, 0.8}, {1.0, inf, 0.8},
+                {1.0, 1.0, 0.0}, {1.0, 1.0, -0.5}, {1.0, 1.0, nan}, {1.0, 1.0, inf},
+            };
+            for (const auto& b : bad_inputs) {
+                bool rejected = false;
+                try {
+                    (void)DiffFunction::compute_stages(order, b.dt_hydro, b.dt_diff, b.cfl, 256);
+                } catch (const std::invalid_argument&) {
+                    rejected = true;
+                }
+                if (!rejected) {
+                    std::cerr << "compute_stages accepted invalid input: order=" << order_name(order)
+                              << " dt_hydro=" << b.dt_hydro << " dt_diff=" << b.dt_diff
+                              << " cfl=" << b.cfl << '\n';
+                    return 1;
+                }
+            }
+
+            // Stage counts >= 46341 exceed sqrt(INT_MAX) and previously triggered
+            // signed 32-bit overflow in stages*stages, j*j and s*s.
+            const int large_stages = 50001;
+            const double step = DiffFunction::stable_step(order, 1.0e-6, 0.8, large_stages);
+            const double sd = static_cast<double>(large_stages);
+            const double expected_step = order == RKLOrder::First
+                ? 0.8 * 1.0e-6 * sd * (sd + 1.0) / 2.0
+                : 0.8 * 1.0e-6 * (sd * sd + sd - 2.0) / 4.0;
+            if (!std::isfinite(step) || !(step > 0.0) || std::fabs(step - expected_step) > 1.0e-12 * expected_step) {
+                std::cerr << "stable_step overflowed for stages=" << large_stages
+                          << " order=" << order_name(order)
+                          << " expected=" << expected_step << " actual=" << step << '\n';
+                return 1;
+            }
+            const auto first_coeff = DiffFunction::get_rkl_coeffs(order, 1, large_stages);
+            const auto last_coeff = DiffFunction::get_rkl_coeffs(order, large_stages, large_stages);
+            if (!std::isfinite(first_coeff.tilde_mu) || !(first_coeff.tilde_mu > 0.0)
+                || !std::isfinite(last_coeff.mu) || !(last_coeff.mu > 1.0)
+                || !std::isfinite(last_coeff.tilde_mu) || !(last_coeff.tilde_mu > 0.0)
+                || !std::isfinite(last_coeff.gamma)) {
+                std::cerr << "get_rkl_coeffs overflowed for stages=" << large_stages
+                          << " order=" << order_name(order) << '\n';
+                return 1;
+            }
+        }
+        return 0;
+    }
 }
 
 int main()
 {
+    const int bounds_rc = check_overflow_and_invalid_stage_bounds();
+    if (bounds_rc != 0) return bounds_rc;
+
     const DiffFunction::RKLOrder orders[] = {DiffFunction::RKLOrder::First, DiffFunction::RKLOrder::Second};
     const int max_stages = stage_limit();
     double checksum = 0.0;

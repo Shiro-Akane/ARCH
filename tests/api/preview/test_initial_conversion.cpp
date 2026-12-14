@@ -138,5 +138,26 @@ int main() {
     try { (void)ProblemHelper::detail::InitialConservedState(data, eos); }
     catch (const std::runtime_error &) { rejected = true; }
     require(rejected, "invalid temperature conversion must fail");
+
+    // Regression for R4-04: negative species index (e.g. FindSpeciesId miss -1)
+    // must throw std::out_of_range without shrinking or writing mass_fractions[-1].
+    {
+        PrimitiveData prim{};
+        prim.SetMassFraction(0, 0.25);
+        prim.SetMassFraction(2, 0.75);
+        require(prim.mass_fractions.size() == 3
+                    && prim.mass_fractions[0] == 0.25
+                    && prim.mass_fractions[1] == 0.0
+                    && prim.mass_fractions[2] == 0.75,
+                "valid SetMassFraction growth failed");
+        for (int bad_id : {-1, -7, std::numeric_limits<int>::min()}) {
+            bool negative_rejected = false;
+            try { prim.SetMassFraction(bad_id, 0.5); }
+            catch (const std::out_of_range&) { negative_rejected = true; }
+            require(negative_rejected
+                        && prim.mass_fractions == std::vector<double>{0.25, 0.0, 0.75},
+                    "SetMassFraction failed to reject negative species id cleanly");
+        }
+    }
     std::cout << "Initial state conversion passed\n";
 }
