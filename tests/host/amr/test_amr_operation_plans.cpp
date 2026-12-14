@@ -11,8 +11,11 @@
 #include "amr/flux/AMRFluxRegistering.h"
 #include "amr/flux/FluxRegister.h"
 #include "amr/exchange/GhostExchange.h"
+#include "amr/exchange/HostBoundaryPlan.h"
+#include "amr/refinement/RefinementIndicatorMath.h"
 #include "amr/transfer/LimitedLinearProlongation.h"
 #include "amr/transfer/RegridTransferMath.h"
+#include "numerics/diffusion/NewtonianViscousStress.h"
 #include "numerics/reconstruction/AMRInterfaceStencil.h"
 #include "numerics/reconstruction/Reconstruction.h"
 #include "fixtures/amr/amr_composition_test_cases.h"
@@ -2146,6 +2149,199 @@ void test_axisymmetric_flux_moments()
     }
 }
 
+void test_multiface_coarse_fine_corner_and_edge_uniform_flow()
+{
+    using namespace arch::boundary;
+    constexpr double rho0 = 1.7;
+    constexpr double u0 = 0.45;
+    constexpr double v0 = -0.35;
+    constexpr double w0 = 0.25;
+    constexpr double eng0 = 12.5;
+    constexpr double x0 = 0.65;
+    constexpr double x1 = 0.35;
+
+    for (int dim : {2, 3}) {
+        for (const bool periodic : {true, false}) {
+            SimConfig config{};
+            config.grid.dim = dim;
+            config.grid.geometry = "cartesian";
+            config.grid.nblockx1 = 4;
+            config.grid.nblockx2 = 4;
+            config.grid.nblockx3 = dim == 3 ? 4 : 0;
+            config.grid.x1_min = 0.0; config.grid.x1_max = 4.0;
+            config.grid.x2_min = 0.0; config.grid.x2_max = 4.0;
+            config.grid.x3_min = 0.0; config.grid.x3_max = 4.0;
+            const std::string bc = periodic ? "periodic" : "reflecting";
+            config.grid.x1l_boundary_type = config.grid.x1r_boundary_type = bc;
+            config.grid.x2l_boundary_type = config.grid.x2r_boundary_type = bc;
+            config.grid.x3l_boundary_type = config.grid.x3r_boundary_type = bc;
+            config.grid.amr_max_blocks = 256;
+            config.amr.lrefinemin = 0;
+            config.amr.lrefinemax = 1;
+
+            // Build an interior L-shaped refined region inside [1..2]^dim so
+            // both convex and concave coarse-fine corners/edges sit strictly in
+            // the domain interior away from physical outer walls:
+            // Refine (1,1[,1]), (2,1[,1]), (1,2[,1]), leaving (2,2[,1]) coarse!
+            std::vector<int> levels;
+            std::vector<std::uint32_t> lx, ly, lz;
+            const int nz_root = dim == 3 ? 4 : 1;
+            for (int rk = 0; rk < nz_root; ++rk) {
+                for (int rj = 0; rj < 4; ++rj) {
+                    for (int ri = 0; ri < 4; ++ri) {
+                        const bool in_z = dim == 2 || rk == 1;
+                        const bool refine_l_shape = in_z
+                            && ((ri == 1 && rj == 1)
+                                || (ri == 2 && rj == 1)
+                                || (ri == 1 && rj == 2));
+                        if (!refine_l_shape) {
+                            levels.push_back(0);
+                            lx.push_back(static_cast<std::uint32_t>(ri));
+                            ly.push_back(static_cast<std::uint32_t>(rj));
+                            lz.push_back(static_cast<std::uint32_t>(rk));
+                        } else {
+                            const int cz_max = dim == 3 ? 2 : 1;
+                            for (int ck = 0; ck < cz_max; ++ck) {
+                                for (int cj = 0; cj < 2; ++cj) {
+                                    for (int ci = 0; ci < 2; ++ci) {
+                                        levels.push_back(1);
+                                        lx.push_back(static_cast<std::uint32_t>(2 * ri + ci));
+                                        ly.push_back(static_cast<std::uint32_t>(2 * rj + cj));
+                                        lz.push_back(static_cast<std::uint32_t>(
+                                            dim == 3 ? 2 * rk + ck : 0));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            amr::AMRControl control(256, dim);
+            control.tree->LoadLeafGrid(config, 2, levels, lx, ly, lz);
+            const auto& active = control.tree->GetActiveBlocks();
+
+            BoundaryPlanInput bc_input{};
+            bc_input.dimension = dim;
+            bc_input.active_extent = {amr::BLOCK_NX, amr::BLOCK_NY,
+                                      dim == 3 ? amr::BLOCK_NZ : 1};
+            bc_input.ghost_depth = amr::MAX_NG;
+            bc_input.faces.fill(BoundaryType::Inactive);
+            for (int f = 0; f < 2 * dim; ++f) {
+                bc_input.faces[f] = periodic
+                    ? BoundaryType::Periodic : BoundaryType::Reflecting;
+            }
+            const auto compiled_bc = host::compile(
+                make_boundary_plan(bc_input), host::make_canonical_layout(dim));
+
+            std::vector<amr::BlockHandle> handles;
+            handles.reserve(active.size());
+            for (std::size_t idx = 0; idx < active.size(); ++idx) {
+                handles.push_back({{500 + idx}, {91}});
+                auto& block = control.pool->GetBlock(active[idx]);
+                const auto& g = block.grid;
+                // Poison entire storage first, then set uniform oblique active interior,
+                // then run the global BoundaryPlan (writing negated -u0/-v0/-w0 on
+                // Reflecting or self-wrapped halos on Periodic, matching production).
+                std::fill(block.fluid_state.rho.begin(), block.fluid_state.rho.end(), -999.0);
+                for (int k = g.Ks(); k < g.Ke(); ++k) {
+                    for (int j = g.Js(); j < g.Je(); ++j) {
+                        for (int i = g.Is(); i < g.Ie(); ++i) {
+                            const int c = g.GetIndex(i, j, k);
+                            block.fluid_state.set(c, {rho0, rho0 * u0, rho0 * v0,
+                                                      dim == 3 ? rho0 * w0 : 0.0, eng0});
+                            block.fluid_state.enuc_rate[c] = 1.25;
+                            block.fluid_state.X(0, c) = x0;
+                            block.fluid_state.X(1, c) = x1;
+                        }
+                    }
+                }
+                host::execute(compiled_bc, block.fluid_state);
+            }
+            control.BindActiveHandles(handles);
+            control.ghost_exchange.ExecuteExchange(
+                control.pool, control.tree, dim, &amr::Block::fluid_state, handles);
+
+            int checked_interior_blocks = 0;
+            for (const int id : active) {
+                const auto& block = control.pool->GetBlock(id);
+                const auto& g = block.grid;
+                const int ext = 4 << block.level;
+                const bool interior_block = periodic
+                    || (block.logical_x1 > 0 && static_cast<int>(block.logical_x1) + 1 < ext
+                        && block.logical_x2 > 0 && static_cast<int>(block.logical_x2) + 1 < ext
+                        && (dim < 3 || (block.logical_x3 > 0
+                                        && static_cast<int>(block.logical_x3) + 1 < ext)));
+                if (!interior_block) continue;
+                ++checked_interior_blocks;
+
+                // Every single cell in [0..total_z, 0..total_y, 0..total_x) —
+                // including ALL 2D corners, 3D edges, and 3D corners — must hold
+                // the exact uniform oblique flow with zero fake Reflecting sign flips.
+                for (int k = 0; k < g.GetTotalZ(); ++k) {
+                    for (int j = 0; j < g.GetTotalY(); ++j) {
+                        for (int i = 0; i < g.GetTotalX(); ++i) {
+                            const int c = g.GetIndex(i, j, k);
+                            const auto& s = block.fluid_state;
+                            expect(std::abs(s.rho[c] - rho0) <= 1.0e-13
+                                   && std::abs(s.mom_u[c] - rho0 * u0) <= 1.0e-13
+                                   && std::abs(s.mom_v[c] - rho0 * v0) <= 1.0e-13
+                                   && std::abs(s.mom_w[c] - (dim == 3 ? rho0 * w0 : 0.0)) <= 1.0e-13
+                                   && std::abs(s.eng[c] - eng0) <= 1.0e-13
+                                   && std::abs(s.X(0, c) - x0) <= 1.0e-13
+                                   && std::abs(s.X(1, c) - x1) <= 1.0e-13,
+                                   "multiface coarse-fine corner/edge retained fake outer boundary value");
+                        }
+                    }
+                }
+
+                // Check VORT, DIVV, and Newtonian viscous stress tensor across
+                // active cells and single-layer normal ghosts (the exact domain
+                // read by Löhner indicators and viscous transverse face gradients).
+                const auto geom = GridMetrics::make_geometry_view(g);
+                const amr::indicator::VelocityView ux{block.fluid_state.mom_u.data(),
+                                                      block.fluid_state.rho.data(), 1.0e-12};
+                const amr::indicator::VelocityView uy{block.fluid_state.mom_v.data(),
+                                                      block.fluid_state.rho.data(), 1.0e-12};
+                const amr::indicator::VelocityView uz{block.fluid_state.mom_w.data(),
+                                                      block.fluid_state.rho.data(), 1.0e-12};
+                for (int k = (dim == 3 ? g.Ks() - 1 : 0); k < (dim == 3 ? g.Ke() + 1 : 1); ++k) {
+                    for (int j = g.Js() - 1; j < g.Je() + 1; ++j) {
+                        for (int i = g.Is() - 1; i < g.Ie() + 1; ++i) {
+                            const int outside = (i < g.Is() || i >= g.Ie())
+                                + (j < g.Js() || j >= g.Je())
+                                + (dim == 3 && (k < g.Ks() || k >= g.Ke()));
+                            if (outside > 1) continue;
+                            const auto diag = VelocityDiagnostics::evaluate(geom, ux, uy, uz, i, j, k);
+                            expect(std::isfinite(diag.vorticity) && std::abs(diag.vorticity) <= 1.0e-13
+                                   && std::isfinite(diag.divergence) && std::abs(diag.divergence) <= 1.0e-13,
+                                   "uniform oblique flow produced non-zero VORT/DIVV at AMR corner/edge");
+
+                            NewtonianViscousStress::VelocityGradient grad{};
+                            const int c = g.GetIndex(i, j, k);
+                            const int strides[3]{1, g.stride_y, g.stride_z};
+                            const double h[3]{g.dx1, g.dx2, g.dx3};
+                            for (int a = 0; a < dim; ++a) {
+                                grad[0 * 3 + a] = 0.5 * (ux[c + strides[a]] - ux[c - strides[a]]) / h[a];
+                                grad[1 * 3 + a] = 0.5 * (uy[c + strides[a]] - uy[c - strides[a]]) / h[a];
+                                grad[2 * 3 + a] = 0.5 * (uz[c + strides[a]] - uz[c - strides[a]]) / h[a];
+                            }
+                            NewtonianViscousStress::Tensor tau{};
+                            expect(NewtonianViscousStress::stress(grad, 0.1, tau),
+                                   "viscous stress evaluation failed at AMR corner/edge");
+                            for (const double component : tau) {
+                                expect(std::abs(component) <= 1.0e-13,
+                                       "uniform oblique flow produced non-zero viscous stress at AMR corner/edge");
+                            }
+                        }
+                    }
+                }
+            }
+            expect(checked_interior_blocks > 0, "interior L-shape fixture checked zero blocks");
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -2167,6 +2363,7 @@ int main()
         test_axisymmetric_regrid_moments();
         test_axisymmetric_host_ghost_moments();
         test_axisymmetric_flux_moments();
+        test_multiface_coarse_fine_corner_and_edge_uniform_flow();
         const auto ordinary = ordinary_plan();
         const auto migration = migration_plan();
         std::cout << "AMR_PLAN_CONTRACT_PASS ordinary="

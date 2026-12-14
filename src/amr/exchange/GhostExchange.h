@@ -112,9 +112,25 @@ public:
         auto candidate = std::make_unique<CachedPlans>();
         candidate->same_level = BuildSameLevelPlans(pool, tree, dim, handles);
         candidate->coarse_fine = BuildCoarseFinePlan(pool, tree, dim, handles);
-        if(dim==2&&!candidate->coarse_fine.operations.empty())
-            for(const auto& faces:candidate->same_level)
-                candidate->same_level_corners.push_back(make_same_level_corner_completion_plan(faces));
+        if (dim >= 2) {
+            const auto periodic = infer_periodic_axes(pool, tree, dim);
+            const bool needs_corners = !candidate->coarse_fine.operations.empty()
+                || std::any_of(candidate->same_level.begin(), candidate->same_level.end(),
+                    [dim](const SameLevelExchangePlan& faces) {
+                        return !faces.operations.empty()
+                            && faces.operations.size()
+                                < faces.blocks.size() * static_cast<std::size_t>(2 * dim);
+                    });
+            if (needs_corners) {
+                for (const auto& faces : candidate->same_level) {
+                    const int level = faces.blocks.empty()
+                        ? 0 : faces.blocks.front().logical.level;
+                    candidate->same_level_corners.push_back(
+                        make_same_level_corner_completion_plan(
+                            faces, periodic_level_extents(tree, level, dim, periodic)));
+                }
+            }
+        }
         candidate->coordinate_seam = make_coordinate_seam_plan(
             pool, active, dim);
         std::map<BlockHandle, std::size_t> indices;
@@ -329,6 +345,103 @@ public:
                 } else {
                     throw std::invalid_argument(
                         "coarse-fine neighbor level difference is invalid");
+                }
+            }
+        }
+
+        if (dim >= 2) {
+            const auto periodic = infer_periodic_axes(pool, tree, dim);
+            const auto root_ext = root_block_extents(tree);
+            const int max_oz = dim == 3 ? 1 : 0;
+            for (std::size_t destination_index = 0;
+                 destination_index < active_blocks.size(); ++destination_index) {
+                const Block& destination = pool->GetBlock(
+                    active_blocks[destination_index]);
+                const std::array<int, 3> extents{
+                    root_ext[0] << destination.level,
+                    root_ext[1] << destination.level,
+                    root_ext[2] << destination.level};
+                for (int oz = -max_oz; oz <= max_oz; ++oz) {
+                    for (int oy = -1; oy <= 1; ++oy) {
+                        for (int ox = -1; ox <= 1; ++ox) {
+                            const int rank = (ox != 0) + (oy != 0) + (oz != 0);
+                            if (rank < 2) continue;
+                            const std::array<int, 3> offset{ox, oy, oz};
+                            int nx = static_cast<int>(destination.logical_x1) + ox;
+                            int ny = static_cast<int>(destination.logical_x2) + oy;
+                            int nz = static_cast<int>(destination.logical_x3) + oz;
+                            if (!wrap_logical_coordinate(nx, extents[0], periodic[0], nx)
+                                || !wrap_logical_coordinate(ny, extents[1], periodic[1], ny)
+                                || (dim == 3 && !wrap_logical_coordinate(nz, extents[2], periodic[2], nz))) {
+                                continue;
+                            }
+                            if (tree->FindBlock(destination.level, nx, ny, nz) != -1) {
+                                continue;
+                            }
+                            int primary_face = 0;
+                            for (int a = 0; a < dim; ++a) {
+                                if (offset[a] != 0) {
+                                    primary_face = 2 * a + (offset[a] > 0 ? 1 : 0);
+                                    break;
+                                }
+                            }
+                            if (destination.level >= 1) {
+                                const int cid = tree->FindBlock(
+                                    destination.level - 1, nx >> 1, ny >> 1, nz >> 1);
+                                if (cid != -1) {
+                                    const auto found = active_index.find(cid);
+                                    if (found == active_index.end())
+                                        throw std::invalid_argument(
+                                            "coarse diagonal ghost source is not active");
+                                    const Block& source = pool->GetBlock(cid);
+                                    const auto boxes = coarse_offset_injection_boxes(
+                                        offset,
+                                        {static_cast<std::uint32_t>(nx),
+                                         static_cast<std::uint32_t>(ny),
+                                         static_cast<std::uint32_t>(nz)},
+                                        dim);
+                                    append_fields(
+                                        source, destination, found->second,
+                                        destination_index, primary_face,
+                                        RefinementRule::CoarseGhostInjection,
+                                        boxes.first, boxes.second);
+                                    continue;
+                                }
+                            }
+
+                            const int fx = nx << 1;
+                            const int fy = ny << 1;
+                            const int fz = nz << 1;
+                            const int dx_start = ox < 0 ? 1 : 0;
+                            const int dy_start = oy < 0 ? 1 : 0;
+                            const int dz_start = oz < 0 ? 1 : 0;
+                            const int len_x = ox == 0 ? 2 : 1;
+                            const int len_y = oy == 0 ? 2 : 1;
+                            const int len_z = (dim == 3 && oz == 0) ? 2 : 1;
+                            for (int dz = dz_start; dz < dz_start + len_z; ++dz) {
+                                for (int dy = dy_start; dy < dy_start + len_y; ++dy) {
+                                    for (int dx = dx_start; dx < dx_start + len_x; ++dx) {
+                                        const int fid = tree->FindBlock(
+                                            destination.level + 1,
+                                            fx + dx, fy + dy, fz + dz);
+                                        if (fid == -1) continue;
+                                        const auto found = active_index.find(fid);
+                                        if (found == active_index.end())
+                                            throw std::invalid_argument(
+                                                "fine diagonal ghost source is not active");
+                                        const Block& source = pool->GetBlock(fid);
+                                        const auto boxes = fine_offset_average_boxes(
+                                            source, offset, dim);
+                                        append_fields(
+                                            source, destination, found->second,
+                                            destination_index, primary_face,
+                                            RefinementRule::FineGhostAverage,
+                                            boxes.first, boxes.second);
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -712,6 +825,132 @@ private:
     {
         return {BLOCK_NX, dim >= 2 ? BLOCK_NY : 1,
                 dim == 3 ? BLOCK_NZ : 1};
+    }
+
+    static std::array<int, 3> root_block_extents(
+        const std::shared_ptr<AmrTree>& tree)
+    {
+        const Grid& root = tree->GetRootGrid();
+        return {std::max(1, root.nblockx1),
+                std::max(1, root.nblockx2),
+                std::max(1, root.nblockx3)};
+    }
+
+    static std::array<bool, 3> infer_periodic_axes(
+        const std::shared_ptr<MemoryPool>& pool,
+        const std::shared_ptr<AmrTree>& tree, int dim)
+    {
+        std::array<bool, 3> periodic{false, false, false};
+        std::array<bool, 3> seen{false, false, false};
+        for (const int id : tree->GetActiveBlocks()) {
+            const Block& b = pool->GetBlock(id);
+            const std::uint32_t coords[3]{
+                b.logical_x1, b.logical_x2, b.logical_x3};
+            for (int axis = 0; axis < dim; ++axis) {
+                if (!seen[axis] && coords[axis] == 0) {
+                    periodic[axis] = b.face_neighbors[2 * axis].count > 0;
+                    seen[axis] = true;
+                }
+            }
+            if (seen[0] && (dim < 2 || seen[1]) && (dim < 3 || seen[2])) {
+                break;
+            }
+        }
+        return periodic;
+    }
+
+    static std::array<int, 3> periodic_level_extents(
+        const std::shared_ptr<AmrTree>& tree, int level, int dim,
+        const std::array<bool, 3>& periodic)
+    {
+        const auto root = root_block_extents(tree);
+        std::array<int, 3> extents{0, 0, 0};
+        for (int axis = 0; axis < dim; ++axis) {
+            if (periodic[axis]) extents[axis] = root[axis] << level;
+        }
+        return extents;
+    }
+
+    static bool wrap_logical_coordinate(
+        int value, int extent, bool is_periodic, int& wrapped) noexcept
+    {
+        if (value >= 0 && value < extent) {
+            wrapped = value;
+            return true;
+        }
+        if (!is_periodic || extent <= 0) return false;
+        wrapped = value % extent;
+        if (wrapped < 0) wrapped += extent;
+        return true;
+    }
+
+    static std::pair<LogicalAmrBox, LogicalAmrBox>
+    coarse_offset_injection_boxes(
+        const std::array<int, 3>& offset,
+        const std::array<std::uint32_t, 3>& target_fine_logical,
+        int dim)
+    {
+        const auto active = active_extents(dim);
+        constexpr int coarse_cells = (MAX_NG + 1) / 2;
+        LogicalAmrBox source{};
+        LogicalAmrBox destination{};
+        for (int axis = 0; axis < 3; ++axis) {
+            if (axis >= dim) {
+                source.first[axis] = destination.first[axis] = 0;
+                source.extent[axis] = destination.extent[axis] = 1;
+                continue;
+            }
+            const int half = active[axis] / 2;
+            const int quadrant = static_cast<int>(target_fine_logical[axis] & 1U);
+            if (offset[axis] == 0) {
+                source.first[axis] = quadrant * half;
+                source.extent[axis] = static_cast<std::uint32_t>(half);
+                destination.first[axis] = 0;
+                destination.extent[axis] = static_cast<std::uint32_t>(active[axis]);
+            } else if (offset[axis] > 0) {
+                source.first[axis] = quadrant * half;
+                source.extent[axis] = coarse_cells;
+                destination.first[axis] = active[axis];
+                destination.extent[axis] = MAX_NG;
+            } else {
+                source.first[axis] = (quadrant + 1) * half - coarse_cells;
+                source.extent[axis] = coarse_cells;
+                destination.first[axis] = -MAX_NG;
+                destination.extent[axis] = MAX_NG;
+            }
+        }
+        return {source, destination};
+    }
+
+    static std::pair<LogicalAmrBox, LogicalAmrBox>
+    fine_offset_average_boxes(
+        const Block& fine, const std::array<int, 3>& offset, int dim)
+    {
+        const auto active = active_extents(dim);
+        LogicalAmrBox source{};
+        LogicalAmrBox destination{};
+        for (int axis = 0; axis < 3; ++axis) {
+            if (axis >= dim) {
+                source.first[axis] = destination.first[axis] = 0;
+                source.extent[axis] = destination.extent[axis] = 1;
+            } else if (offset[axis] != 0) {
+                const bool upper = offset[axis] > 0;
+                source.first[axis] = upper ? 0 : active[axis] - 2 * MAX_NG;
+                source.extent[axis] = 2 * MAX_NG;
+                destination.first[axis] = upper ? active[axis] : -MAX_NG;
+                destination.extent[axis] = MAX_NG;
+            } else {
+                const std::uint32_t logical = axis == 0
+                    ? fine.logical_x1
+                    : axis == 1 ? fine.logical_x2 : fine.logical_x3;
+                source.first[axis] = 0;
+                source.extent[axis] = static_cast<std::uint32_t>(active[axis]);
+                destination.first[axis] = static_cast<std::int32_t>(
+                    (logical & 1U) * static_cast<std::uint32_t>(active[axis] / 2));
+                destination.extent[axis] = static_cast<std::uint32_t>(active[axis] / 2);
+            }
+        }
+        return {source, destination};
     }
 
     static std::pair<LogicalAmrBox, LogicalAmrBox>

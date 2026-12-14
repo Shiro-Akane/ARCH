@@ -550,6 +550,147 @@ void run_coordinate_seam(int dimension, const std::string& geometry)
               << " ghosts=" << plan.transfers.size() << '\n';
 }
 
+void run_full_pipeline_corner_parity(int dimension)
+{
+    SimConfig config{};
+    config.grid.dim = dimension;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 2;
+    config.grid.nblockx3 = dimension == 3 ? 2 : 0;
+    config.grid.x1l_boundary_type = config.grid.x1r_boundary_type = "periodic";
+    config.grid.x2l_boundary_type = config.grid.x2r_boundary_type = "periodic";
+    config.grid.x3l_boundary_type = config.grid.x3r_boundary_type = "periodic";
+    config.grid.amr_max_blocks = 64;
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 1;
+
+    amr::AMRControl control(64, dimension);
+    const LeafGrid leaves = mixed_corner_grid(dimension);
+    control.tree->LoadLeafGrid(
+        config, 4, leaves.level, leaves.x, leaves.y, leaves.z);
+    const auto& active = control.tree->GetActiveBlocks();
+
+    std::vector<amr::BlockHandle> handles;
+    std::vector<arch::backend::StorageGeneration> storage;
+    arch::backend::StorageGenerationIssuer storage_issuer{3000};
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        handles.push_back({{3000 + index}, {41}});
+        storage.push_back(storage_issuer.issue());
+        auto& block = control.pool->GetBlock(active[index]);
+        fill_block(block);
+        // Poison all ghost halos (including 2D corners, 3D edges, and 3D corners)
+        // with distinct negative sentinels before running the full pipeline.
+        const auto& g = block.grid;
+        for (int k = 0; k < g.GetTotalZ(); ++k) {
+            for (int j = 0; j < g.GetTotalY(); ++j) {
+                for (int i = 0; i < g.GetTotalX(); ++i) {
+                    if (i >= g.Is() && i < g.Ie()
+                        && j >= g.Js() && j < g.Je()
+                        && k >= g.Ks() && k < g.Ke()) {
+                        continue;
+                    }
+                    const int c = g.GetIndex(i, j, k);
+                    block.fluid_state.rho[c] = -77.0 - static_cast<double>(index);
+                    block.fluid_state.mom_u[c] = -88.0 - static_cast<double>(index);
+                    block.fluid_state.mom_v[c] = -99.0 - static_cast<double>(index);
+                    block.fluid_state.mom_w[c] = -111.0 - static_cast<double>(index);
+                    block.fluid_state.eng[c] = -222.0 - static_cast<double>(index);
+                }
+            }
+        }
+    }
+    control.BindActiveHandles(handles);
+
+    const auto boundary = make_boundary_plan(dimension);
+    SpeciesManager species;
+    species.add_species("light", 1.0, 1.0, 1.4, 1.0);
+    species.add_species("heavy", 4.0, 2.0, 1.4, 1.0);
+    species.add_species("trace", 12.0, 6.0, 1.4, 1.0);
+    species.add_species("zero", 16.0, 8.0, 1.4, 1.0);
+    IdealGas eos(1.4, species);
+
+    std::vector<arch::backend::BackendTopologyBinding> bindings;
+    std::vector<arch::backend::BackendStateAccess> accesses;
+    bindings.reserve(active.size());
+    accesses.reserve(active.size());
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        auto& block = control.pool->GetBlock(active[index]);
+        bindings.push_back({
+            &block, handles[index], storage[index], &boundary,
+            arch::boundary::HydroBoundaryView{}});
+        accesses.push_back({
+            handles[index], storage[index], arch::state::StateSlot::Current});
+    }
+    auto backend = arch::cuda::make_cuda_backend(
+        bindings, 0, make_launch_config(), species, eos);
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        auto& state = control.pool->GetBlock(active[index]).fluid_state;
+        backend->enqueue_upload_slot(
+            accesses[index], arch::state::StateRegion::Interior, transfer_view(state));
+        backend->enqueue_upload_slot(
+            accesses[index], arch::state::StateRegion::Ghost, transfer_view(state));
+    }
+
+    const auto& plans = control.ghost_exchange.GetPlans(
+        control.pool, control.tree, dimension, handles);
+    require(plans.same_level_corners.size() == plans.same_level.size(),
+            "2D/3D mixed-level exchange did not populate same_level_corners");
+
+    const arch::state::CompletionToken token{1, arch::state::CompletionState::Complete};
+    for (std::size_t group = 0; group < plans.same_level.size(); ++group) {
+        std::vector<arch::backend::BackendStateAccess> level_accesses;
+        for (const auto idx : plans.level_indices[group])
+            level_accesses.push_back(accesses[idx]);
+        require(backend->execute_same_level_exchange(
+                    level_accesses, plans.same_level[group],
+                    arch::state::StateSlot::Current, {1}, token) == token,
+                "CUDA same_level phase failed");
+    }
+    require(backend->execute_coarse_fine_exchange(
+                accesses, plans.coarse_fine,
+                arch::state::StateSlot::Current, {1}, token) == token,
+            "CUDA coarse_fine phase failed");
+    for (std::size_t group = 0; group < plans.same_level_corners.size(); ++group) {
+        std::vector<arch::backend::BackendStateAccess> level_accesses;
+        for (const auto idx : plans.level_indices[group])
+            level_accesses.push_back(accesses[idx]);
+        require(backend->execute_same_level_exchange(
+                    level_accesses, plans.same_level_corners[group],
+                    arch::state::StateSlot::Current, {1}, token) == token,
+                "CUDA same_level_corners phase failed");
+    }
+
+    std::vector<FluidState> actual(active.size());
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        actual[index] = control.pool->GetBlock(active[index]).fluid_state;
+        backend->enqueue_materialize_host_current(
+            accesses[index], arch::state::StateRegion::Interior, transfer_view(actual[index]));
+        backend->enqueue_materialize_host_current(
+            accesses[index], arch::state::StateRegion::Ghost, transfer_view(actual[index]));
+    }
+    backend->quiesce();
+
+    control.ghost_exchange.ExecuteExchange(
+        control.pool, control.tree, dimension, &amr::Block::fluid_state, handles);
+
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        const auto& block = control.pool->GetBlock(active[index]);
+        const auto& g = block.grid;
+        for (int k = 0; k < g.GetTotalZ(); ++k) {
+            for (int j = 0; j < g.GetTotalY(); ++j) {
+                for (int i = 0; i < g.GetTotalX(); ++i) {
+                    const int c = g.GetIndex(i, j, k);
+                    require(block.fluid_state.rho[c] > 0.0,
+                            "periodic mixed-corner halo retained poisoned sentinel");
+                }
+            }
+        }
+        compare_state(block.fluid_state, actual[index], dimension,
+                      arch::state::StateSlot::Current, index);
+    }
+}
+
 } // namespace
 
 int main()
@@ -571,6 +712,8 @@ int main()
         // The matrix above checks retired cylindrical two-dimensional topology rejection.
         run_coordinate_seam(3, "cylindrical");
         run_coordinate_seam(3, "spherical");
+        run_full_pipeline_corner_parity(2);
+        run_full_pipeline_corner_parity(3);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

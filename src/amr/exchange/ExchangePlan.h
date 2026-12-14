@@ -342,39 +342,238 @@ inline SameLevelExchangePlan make_same_level_exchange_plan(
     return plan;
 }
 
-/** Complete 2-D mixed-level corners after all face halos are current.
- * A transverse viscous stencil sees the same two cells from both neighboring
- * patches only when each normal ghost's transverse halo is also current.
- * Coarse-fine transfers fill face interiors; the original X/Y sweep precedes
- * them and therefore cannot publish these final corners. Copy only the two
- * transverse ghost strips from each same-level neighbor's now-valid face.
- * Sources have an active normal coordinate and a ghost transverse coordinate;
- * no source corner or active destination is used. The existing phased gather /
- * scatter and fingerprint validation serve both Host and Device executors.
+/** Complete 2-D and 3-D tangential ghost edges/corners after face halos are current.
+ * Transverse viscous stencils and vorticity/divergence indicators require both
+ * normal faces and their transverse edge/corner halos to be current. Coarse-fine
+ * face transfers run after the initial same-level sweep, and physical outer
+ * walls have no transverse same-level sweep. Copy disjoint transverse ghost
+ * strips/slabs from each same-level neighbor's now-valid halo, and directly
+ * copy active interior edges/corners from isolated diagonal same-level blocks
+ * that lack connecting same-level face neighbors.
  */
 inline SameLevelExchangePlan make_same_level_corner_completion_plan(
-    const SameLevelExchangePlan& faces)
+    const SameLevelExchangePlan& faces,
+    std::array<int, 3> periodic_extents = {0, 0, 0})
 {
-    if(faces.dimension!=2||faces.fingerprint==0||
-       compute_same_level_exchange_fingerprint(faces)!=faces.fingerprint)
-        throw std::invalid_argument("corner completion requires a valid 2-D face plan");
-    auto corners=faces;corners.operations.clear();
-    for(int axis=0;axis<3;++axis) {
-        const auto first=corners.operations.size();
-        if(axis<2)for(const auto& original:faces.operations) {
-            if(original.phase!=static_cast<ExchangePhaseId>(axis))continue;
-            for(int side=0;side<2;++side) {
-                auto operation=original;const int tangent=1-axis;
-                operation.source_box.first[tangent]=operation.destination_box.first[tangent]=
-                    side?corners.active_extent[tangent]:-static_cast<int>(corners.ghost_depth);
-                operation.source_box.extent[tangent]=operation.destination_box.extent[tangent]=corners.ghost_depth;
-                operation.ordinal=corners.operations.size();corners.operations.push_back(operation);
+    if ((faces.dimension != 2 && faces.dimension != 3)
+        || faces.fingerprint == 0
+        || compute_same_level_exchange_fingerprint(faces) != faces.fingerprint)
+        throw std::invalid_argument(
+            "corner completion requires a valid 2-D or 3-D face plan");
+
+    for (int axis = 0; axis < faces.dimension; ++axis) {
+        if (periodic_extents[axis] > 0) continue;
+        for (const auto& op : faces.operations) {
+            if (op.phase != static_cast<ExchangePhaseId>(axis)) continue;
+            const auto src_coord = axis == 0 ? op.source.logical.logical_x1
+                : axis == 1 ? op.source.logical.logical_x2
+                            : op.source.logical.logical_x3;
+            const auto dst_coord = axis == 0 ? op.destination.logical.logical_x1
+                : axis == 1 ? op.destination.logical.logical_x2
+                            : op.destination.logical.logical_x3;
+            const bool upper = op.destination_box.first[axis] > 0;
+            if (upper && src_coord == 0 && dst_coord + 1 > src_coord) {
+                periodic_extents[axis] = static_cast<int>(dst_coord + 1);
+                break;
+            }
+            if (!upper && dst_coord == 0 && src_coord >= dst_coord) {
+                periodic_extents[axis] = static_cast<int>(src_coord + 1);
+                break;
             }
         }
-        corners.phases[axis]={static_cast<ExchangePhaseId>(axis),first,corners.operations.size()-first};
     }
-    corners.fingerprint=compute_same_level_exchange_fingerprint(corners);
-    if(corners.fingerprint==0)throw std::overflow_error("corner plan fingerprint is invalid");
+
+    std::map<LogicalBlockKey, ExchangeEndpoint> block_map;
+    for (const auto& endpoint : faces.blocks) {
+        block_map.emplace(endpoint.logical, endpoint);
+    }
+    std::set<std::tuple<LogicalBlockKey, int, int>> has_face_neighbor;
+    for (const auto& op : faces.operations) {
+        const int axis = static_cast<int>(op.phase);
+        const int dir = op.destination_box.first[axis] > 0 ? 1 : -1;
+        has_face_neighbor.emplace(op.destination.logical, axis, dir);
+    }
+
+    const auto wrap_coord = [&](int axis, std::uint32_t base, int delta,
+                                std::uint32_t& out) -> bool {
+        const std::int64_t raw = static_cast<std::int64_t>(base) + delta;
+        if (periodic_extents[axis] > 0) {
+            const std::int64_t ext = periodic_extents[axis];
+            std::int64_t wrapped = raw % ext;
+            if (wrapped < 0) wrapped += ext;
+            out = static_cast<std::uint32_t>(wrapped);
+            return true;
+        }
+        if (raw < 0 || raw > std::numeric_limits<std::uint32_t>::max()) {
+            return false;
+        }
+        out = static_cast<std::uint32_t>(raw);
+        return true;
+    };
+
+    const int ng = static_cast<int>(faces.ghost_depth);
+    const std::uint32_t ug = faces.ghost_depth;
+    const auto make_offset_boxes = [&](const std::array<int, 3>& offset) {
+        LogicalExchangeBox src{};
+        LogicalExchangeBox dst{};
+        for (int a = 0; a < 3; ++a) {
+            if (a >= faces.dimension) {
+                src.first[a] = dst.first[a] = 0;
+                src.extent[a] = dst.extent[a] = 1;
+            } else if (offset[a] == 0) {
+                src.first[a] = dst.first[a] = 0;
+                src.extent[a] = dst.extent[a] =
+                    static_cast<std::uint32_t>(faces.active_extent[a]);
+            } else if (offset[a] > 0) {
+                src.first[a] = 0;
+                dst.first[a] = faces.active_extent[a];
+                src.extent[a] = dst.extent[a] = ug;
+            } else {
+                src.first[a] = faces.active_extent[a] - ng;
+                dst.first[a] = -ng;
+                src.extent[a] = dst.extent[a] = ug;
+            }
+        }
+        return std::pair{src, dst};
+    };
+
+    auto corners = faces;
+    corners.operations.clear();
+    for (int axis = 0; axis < 3; ++axis) {
+        const auto phase_id = static_cast<ExchangePhaseId>(axis);
+        const auto first = corners.operations.size();
+        if (axis < faces.dimension) {
+            for (const auto& original : faces.operations) {
+                if (original.phase != phase_id) continue;
+                if (faces.dimension == 2) {
+                    const int tangent = 1 - axis;
+                    for (int side = 0; side < 2; ++side) {
+                        auto operation = original;
+                        operation.source_box.first[tangent] =
+                            operation.destination_box.first[tangent] =
+                                side ? corners.active_extent[tangent] : -ng;
+                        operation.source_box.extent[tangent] =
+                            operation.destination_box.extent[tangent] = ug;
+                        operation.ordinal = corners.operations.size();
+                        corners.operations.push_back(operation);
+                    }
+                } else {
+                    const int t0 = (axis == 0) ? 1 : 0;
+                    const int t1 = (axis == 2) ? 1 : 2;
+                    const std::int32_t n0 = corners.active_extent[t0];
+                    const std::int32_t n1 = corners.active_extent[t1];
+                    const std::array<std::array<std::int32_t, 4>, 4> slabs{{
+                        {-ng, static_cast<std::int32_t>(ug),
+                         -ng, n1 + 2 * ng},
+                        {n0, static_cast<std::int32_t>(ug),
+                         -ng, n1 + 2 * ng},
+                        {0, n0, -ng, static_cast<std::int32_t>(ug)},
+                        {0, n0, n1, static_cast<std::int32_t>(ug)},
+                    }};
+                    for (const auto& slab : slabs) {
+                        auto operation = original;
+                        operation.source_box.first[t0] =
+                            operation.destination_box.first[t0] = slab[0];
+                        operation.source_box.extent[t0] =
+                            operation.destination_box.extent[t0] =
+                                static_cast<std::uint32_t>(slab[1]);
+                        operation.source_box.first[t1] =
+                            operation.destination_box.first[t1] = slab[2];
+                        operation.source_box.extent[t1] =
+                            operation.destination_box.extent[t1] =
+                                static_cast<std::uint32_t>(slab[3]);
+                        operation.ordinal = corners.operations.size();
+                        corners.operations.push_back(operation);
+                    }
+                }
+            }
+
+            if (axis == 0) {
+                for (const auto& dst : faces.blocks) {
+                    const int max_oz = faces.dimension == 3 ? 1 : 0;
+                    for (int oz = -max_oz; oz <= max_oz; ++oz) {
+                        for (int oy = -1; oy <= 1; ++oy) {
+                            for (int ox = -1; ox <= 1; ++ox) {
+                                const int rank = (ox != 0) + (oy != 0) + (oz != 0);
+                                if (rank != 2) continue;
+                                const std::array<int, 3> offset{ox, oy, oz};
+                                bool covered = false;
+                                for (int a = 0; a < faces.dimension; ++a) {
+                                    if (offset[a] != 0
+                                        && has_face_neighbor.contains(
+                                            {dst.logical, a, offset[a]})) {
+                                        covered = true;
+                                        break;
+                                    }
+                                }
+                                if (covered) continue;
+                                std::uint32_t nx = 0;
+                                std::uint32_t ny = 0;
+                                std::uint32_t nz = 0;
+                                if (!wrap_coord(0, dst.logical.logical_x1, ox, nx)
+                                    || !wrap_coord(1, dst.logical.logical_x2, oy, ny)
+                                    || (faces.dimension == 3
+                                        && !wrap_coord(2, dst.logical.logical_x3, oz, nz))) {
+                                    continue;
+                                }
+                                const LogicalBlockKey target{
+                                    faces.dimension, dst.logical.level, nx, ny, nz};
+                                const auto found = block_map.find(target);
+                                if (found == block_map.end()) continue;
+                                const auto [src_box, dst_box] = make_offset_boxes(offset);
+                                corners.operations.push_back({
+                                    corners.operations.size(),
+                                    phase_id,
+                                    found->second,
+                                    dst,
+                                    src_box,
+                                    dst_box});
+                            }
+                        }
+                    }
+                }
+            } else if (axis == 2 && faces.dimension == 3) {
+                for (const auto& dst : faces.blocks) {
+                    for (int oz : {-1, 1}) {
+                        for (int oy : {-1, 1}) {
+                            for (int ox : {-1, 1}) {
+                                if (has_face_neighbor.contains({dst.logical, 1, oy})
+                                    || has_face_neighbor.contains({dst.logical, 2, oz})) {
+                                    continue;
+                                }
+                                std::uint32_t nx = 0;
+                                std::uint32_t ny = 0;
+                                std::uint32_t nz = 0;
+                                if (!wrap_coord(0, dst.logical.logical_x1, ox, nx)
+                                    || !wrap_coord(1, dst.logical.logical_x2, oy, ny)
+                                    || !wrap_coord(2, dst.logical.logical_x3, oz, nz)) {
+                                    continue;
+                                }
+                                const LogicalBlockKey target{
+                                    faces.dimension, dst.logical.level, nx, ny, nz};
+                                const auto found = block_map.find(target);
+                                if (found == block_map.end()) continue;
+                                const std::array<int, 3> offset{ox, oy, oz};
+                                const auto [src_box, dst_box] = make_offset_boxes(offset);
+                                corners.operations.push_back({
+                                    corners.operations.size(),
+                                    phase_id,
+                                    found->second,
+                                    dst,
+                                    src_box,
+                                    dst_box});
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        corners.phases[axis] = {
+            phase_id, first, corners.operations.size() - first};
+    }
+    corners.fingerprint = compute_same_level_exchange_fingerprint(corners);
+    if (corners.fingerprint == 0)
+        throw std::overflow_error("corner plan fingerprint is invalid");
     return corners;
 }
 

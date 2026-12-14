@@ -239,8 +239,8 @@ inline auto canonical_key(const AmrTransferOperation& operation)
         axis_value(operation.axis), side_value(operation.side),
         operation.destination.logical, operation.destination.handle.uid,
         operation.source.logical, operation.source.handle.uid,
-        static_cast<int>(operation.field), operation.component,
-        operation.destination_box, operation.source_box};
+        operation.destination_box, operation.source_box,
+        static_cast<int>(operation.field), operation.component};
 }
 
 } // namespace amr_plan_detail
