@@ -23,7 +23,7 @@ The package manifest selects direct dependencies; `package-lock.json` fixes the 
 | globals | 16.5.0 | MIT | devDependencies |
 | typescript | 5.9.3 | Apache-2.0 | devDependencies |
 | typescript-eslint | 8.74.0 | MIT | devDependencies |
-| vite | 8.3.4 | MIT | devDependencies |
+| vite | 8.4.4 | MIT | devDependencies |
 
 H5Web supplies the public visualization API. h5wasm decodes HDF5 for the browser and isolated Host worker; preserve its NIST notice and bundled HDF5 license. Its source is maintained by [NIST](https://github.com/usnistgov/h5wasm).
 
