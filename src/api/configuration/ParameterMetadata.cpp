@@ -11,6 +11,7 @@
 #include <cmath>
 
 #include "api/configuration/ParameterMetadata.h"
+#include "core/problem/ProblemRegistry.h"
 
 namespace arch::api {
 namespace {
@@ -97,13 +98,34 @@ void PublishParameterMetadata(Json &response, const preview::ParameterReadTrace 
 }
 
 detail::Json ParameterExtensionCapabilities() {
+    auto metadata_cases = Json::array();
+    auto binding_cases = Json::array();
+    const auto &registry = ProblemRegistry::Get();
+    for (const auto &name : registry.Names()) {
+        const auto *registration = registry.Registration(name);
+        if (!registration) continue;
+        if (!registration->preview.traced_parameters.empty()) {
+            auto keys = Json::array();
+            for (const auto &key : registration->preview.traced_parameters)
+                keys.push(key);
+            metadata_cases.push(Json::object({{"caseId", name}, {"keys", keys}}));
+        }
+        if (!registration->preview.graphical_bindings.empty()) {
+            auto ids = Json::array();
+            auto kinds = Json::array();
+            for (const auto &binding : registration->preview.graphical_bindings) {
+                ids.push(binding.id);
+                kinds.push(binding.kind);
+            }
+            binding_cases.push(Json::object({{"caseId", name}, {"ids", ids}, {"kinds", kinds}}));
+        }
+    }
     return Json::object({
         {"parameterMetadata", Json::object({{"version", "1"}, {"complete", false},
             {"coverage", "observed-case-setup-reads"},
-            {"cases", Json::array({Json::object({{"caseId", "Sod"}, {"keys", Json::array({"x_pos"})}})})}})},
+            {"cases", metadata_cases}})},
         {"graphicalBindings", Json::object({{"version", "1"},
-            {"cases", Json::array({Json::object({{"caseId", "Sod"},
-                {"ids", Json::array({"Sod.x_pos"})}, {"kinds", Json::array({"axis-position"})}})})}})}
+            {"cases", binding_cases}})}
     });
 }
 } // namespace arch::api

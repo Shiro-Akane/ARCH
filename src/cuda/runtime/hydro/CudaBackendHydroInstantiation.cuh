@@ -137,7 +137,7 @@ CudaBackendLaunchResult launch_cuda_backend_hydro_stage_batch(
     const scheduler::StageDescriptor& descriptor, double dt, cudaStream_t stream,
     SpeciesWorkspaceView workspace, Physical::Gravity::ExternalGravityView gravity)
 {
-    if (plan.flux == dispatch::FluxId::Hll || plan.flux == dispatch::FluxId::Hllc)
+    if (cuda_flux_compile_family(plan.flux) == 2)
         return detail::launch_cuda_backend_hydro_stage_batch_hll(plan, host_blocks,
             device_blocks, eos, coefficient, density_floor, min_e, max_e,
             descriptor, dt, stream, workspace, gravity);

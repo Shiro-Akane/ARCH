@@ -20,6 +20,11 @@ class ExternalGravityProblem
     double velocity_x_ = 0.0;
 
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        return {{arch::preview::line}};
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution&)
     {

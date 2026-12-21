@@ -111,6 +111,11 @@ class CooperativeHotspots
     }
 
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        return {{arch::preview::plane}};
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution& inputs)
     {

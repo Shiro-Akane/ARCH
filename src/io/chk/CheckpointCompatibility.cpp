@@ -115,7 +115,7 @@ CheckpointProvenance make_checkpoint_provenance(
             "Checkpoint provenance requires an EOS identity");
     require_execution_identity(result);
 
-    if (result.eos_type == "ideal") {
+    if (!arch::dispatch::eos_requires_external_table(resolved_eos)) {
         if (!std::isfinite(result.ideal_gamma) || result.ideal_gamma <= 1.0)
             throw std::runtime_error(
                 "Checkpoint provenance received an invalid ideal-gas gamma");
@@ -160,12 +160,14 @@ CheckpointProvenance inspect_checkpoint_provenance(
     if (eos_type.empty())
         throw std::runtime_error(
             "Checkpoint provenance requires an EOS identity");
-    if (eos_type != "ideal" && path.empty())
+    const bool requires_table =
+        arch::dispatch::eos_requires_external_table(resolved_eos);
+    if (requires_table && path.empty())
         throw std::runtime_error(
             "Checkpoint provenance requires an EOS table path");
-    const bool tabular = resolved_eos == arch::dispatch::EosId::Tabular3D
-        || resolved_eos == arch::dispatch::EosId::Tabular4D;
-    const std::string digest = eos_type == "ideal" ? std::string{}
+    const bool tabular =
+        arch::dispatch::eos_uses_tabular_source_fingerprint(resolved_eos);
+    const std::string digest = !requires_table ? std::string{}
         : tabular ? tabular_source_fingerprint(path,unquote(config.physics.eos_helm_table_path))
                   : arch::core::file_sha256(path);
     return make_checkpoint_provenance(
@@ -189,7 +191,7 @@ bool require_checkpoint_provenance_compatible(
     const std::string expected_eos = lower_ascii(expected.eos_type);
     require_equal(!saved_eos.empty() && saved_eos == expected_eos,
                   "EOS policy");
-    if (expected_eos == "ideal") {
+    if (!arch::dispatch::eos_name_requires_external_table(expected_eos)) {
         require_equal(saved.eos_table_path.empty()
                           && saved.eos_table_sha256.empty()
                           && expected.eos_table_path.empty()

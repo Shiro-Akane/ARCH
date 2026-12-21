@@ -30,6 +30,11 @@ class SmoothAdvectionProblem
     bool cylindrical_axis_ = false;
 
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        return {{arch::preview::line}};
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution& inputs)
     {

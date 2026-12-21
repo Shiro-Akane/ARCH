@@ -15,10 +15,60 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "interface/ProblemGenerator.h"
 #include "core/config/CaseConfiguration.h"
+
+namespace arch::preview {
+
+inline constexpr unsigned line = 1u << 1;
+inline constexpr unsigned plane = 1u << 2;
+inline constexpr unsigned volume = 1u << 3;
+inline constexpr unsigned all_dimensions = line | plane | volume;
+
+// Explicit audited initialization domains owned by each registered case.
+// SetupChecked remains authoritative for configuration-dependent restrictions.
+struct InitialPreviewDomain {
+    unsigned dimensions = 0;
+    bool curved = false;
+    bool uniform_state = false;
+
+    constexpr bool supported() const noexcept { return dimensions != 0; }
+
+    constexpr bool accepts(int dimension, std::string_view geometry) const noexcept {
+        return dimension >= 1 && dimension <= 3 && (dimensions & (1u << dimension))
+            && (geometry == "cartesian" || (curved
+                && (geometry == "spherical" || geometry == "cylindrical")));
+    }
+};
+
+struct GraphicalBindingCapability {
+    std::string id;
+    std::string kind;
+};
+
+struct CasePreviewDeclaration {
+    InitialPreviewDomain domain{};
+    int display_order = 1000;
+    bool legacy_sampling = false;
+    bool legacy_flat_capability = false;
+    std::vector<int> supported_shock_directions;
+    std::vector<std::string> traced_parameters;
+    std::vector<GraphicalBindingCapability> graphical_bindings;
+    std::function<void(const SimConfig&)> validate_support;
+};
+
+template <class T>
+CasePreviewDeclaration DescribeRegisteredPreview() {
+    if constexpr (requires { T::DescribePreview(); })
+        return T::DescribePreview();
+    else
+        return {};
+}
+
+} // namespace arch::preview
 
 /**
  * @brief Callback signature to instantiate a specific problem generator.
@@ -31,6 +81,7 @@ struct ProblemRegistration {
     bool point_initialization = false;
     std::function<arch::config::CaseConfiguration(
         const arch::config::StandardInputResolution&)> configuration_declaration;
+    arch::preview::CasePreviewDeclaration preview{};
 };
 
 class ProblemRegistry

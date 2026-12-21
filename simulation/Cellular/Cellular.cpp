@@ -31,6 +31,21 @@ class CellularDetonation
     std::vector<double> default_X;
 
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        arch::preview::CasePreviewDeclaration preview;
+        preview.domain = {arch::preview::plane};
+        preview.display_order = 1;
+        preview.legacy_sampling = true;
+        preview.supported_shock_directions = {0, 1};
+        preview.validate_support = [](const SimConfig &config) {
+            const int direction = config.Get<int>("shock_dir", 0);
+            if (direction != 0 && direction != 1)
+                throw std::invalid_argument("CellularDet 2D supports shock_dir=0 or 1 only");
+        };
+        return preview;
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution& inputs)
     {
@@ -71,6 +86,8 @@ public:
         distance = config.Get<double>("radiusPerturb", 0.5);
         noise_amp = config.Get<double>("noiseAmplitude", 0.0);
         shock_dir = config.Get<int>("shock_dir", 0);
+        if (shock_dir < 0 || shock_dir >= config.grid.dim)
+            throw std::invalid_argument("CellularDet shock_dir must select an active grid axis");
 
         // [3. Setup Species & Mass Fractions]
         ProblemHelper::SetupNetworkAndFractions(config, specs, default_X);

@@ -7,15 +7,16 @@
  */
 
 #include "physics/eos/eosdispatch.h"
-#include "driver/dispatch/PolicyDescriptor.h"
 #include "physics/eos/sources/TabularSource.h"
 #include "physics/eos/sources/TabularLoaderUtils.h"
 #include "physics/eos/sources/TabularBaryonSource.h"
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 #include <highfive/H5File.hpp>
 
@@ -48,6 +49,17 @@ int normalized_rank(const HighFive::File& file)
 
     throw std::runtime_error("Normalized EOS requires explicit table_rank");
 }
+bool ascii_iequals_local(std::string_view left, std::string_view right) noexcept
+{
+    if (left.size() != right.size()) return false;
+    for (std::size_t i = 0; i < left.size(); ++i) {
+        const auto lc = static_cast<unsigned char>(left[i]);
+        const auto rc = static_cast<unsigned char>(right[i]);
+        if (std::tolower(lc) != std::tolower(rc)) return false;
+    }
+    return true;
+}
+
 } // namespace
 
 TabularSourceInfo inspect_tabular_source(const std::string& path)
@@ -151,34 +163,35 @@ int inspect_eos_table_rank(const std::string& path)
 
 std::optional<arch::dispatch::EosId> EOSDispatcher::configured_eos(const SimConfig& config)
 {
-    const auto eos = arch::dispatch::resolve_eos_policy(config.physics.eos_type, [&] {
-        return inspect_eos_table_rank(table_path(config, "Tabular"));
-    });
-    if (!eos.ok) return std::nullopt;
-    return eos.value;
+    using arch::dispatch::EosId;
+    const std::string_view requested = config.physics.eos_type;
+    if (ascii_iequals_local(requested, "ideal")) return EosId::Ideal;
+    if (ascii_iequals_local(requested, "helmholtz")) return EosId::Helmholtz;
+    if (!ascii_iequals_local(requested, "tabular")) return std::nullopt;
+    switch (inspect_eos_table_rank(table_path(config, "Tabular"))) {
+    case 3: return EosId::Tabular3D;
+    case 4: return EosId::Tabular4D;
+    default: return std::nullopt;
+    }
 }
 
 void EOSDispatcher::validate_coupling(const SimConfig& config,
-    const TabularSourceInfo& source, bool requires_composition_gamma)
+    const TabularSourceInfo& source, bool requires_composition_gamma,
+    bool requires_electron_chemical_potential)
 {
     if (source.nuclear_equilibrium && config.physics.burn.use_burn)
         throw std::invalid_argument(
             "This EOS source already includes nuclear-equilibrium binding energy. "
             "Independent kinetic burning/NSE would double-count nuclear energy; "
             "use_burn must be false until a consistent coupled model is supplied.");
-    if (config.physics.burn.use_burn) {
-        const auto network = arch::dispatch::parse_registered_policy<
-            arch::dispatch::NetworkPolicies>(config.physics.burn.network_name);
-        // Total pressure/free energy does not determine an electron chemical
-        // potential. The table view's unused eta placeholder must never feed
-        // the proton/electron and neutron/positron captures in these networks.
-        if (network.ok && (network.value == arch::dispatch::NetworkId::Aprox19
-                           || network.value == arch::dispatch::NetworkId::Aprox21))
-            throw std::invalid_argument(
-                "Tabular EOS does not provide the physical electron chemical-potential "
-                "diagnostic eta required by aprox19/aprox21 electron captures. "
-                "Disable burning for these networks or select an EOS with electron diagnostics.");
-    }
+    // Total pressure/free energy does not determine an electron chemical
+    // potential. The table view's unused eta placeholder must never feed
+    // weak electron/positron captures required by the selected network policy.
+    if (config.physics.burn.use_burn && requires_electron_chemical_potential)
+        throw std::invalid_argument(
+            "Tabular EOS does not provide the physical electron chemical-potential "
+            "diagnostic eta required by the selected reaction network. "
+            "Disable burning for this network or select an EOS with electron diagnostics.");
     if (requires_composition_gamma)
         throw std::invalid_argument(
             "Steger-Warming requires a composition-only gamma and is not compatible "

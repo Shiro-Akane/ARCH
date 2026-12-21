@@ -267,6 +267,58 @@ std::unique_ptr<CudaAmrFluxPlanRuntime> make_cuda_amr_flux_plan_runtime(
 std::array<CudaAmrFluxDirectionRouteView, 3> make_cuda_amr_route_views(
     const CudaAmrFluxPlanRuntime* plan, amr::BlockHandle source);
 
+struct IDeviceEosOwner {
+    virtual ~IDeviceEosOwner() = default;
+    virtual void mark_stream_quiesced() noexcept = 0;
+};
+
+template <class Owner>
+struct TypedDeviceEosOwner final : IDeviceEosOwner {
+    Owner owner;
+    template <class... Args>
+    explicit TypedDeviceEosOwner(Args&&... args)
+        : owner(std::forward<Args>(args)...) {}
+    void mark_stream_quiesced() noexcept override {
+        owner.mark_stream_quiesced();
+    }
+};
+
+template <class CudaBinding>
+struct CudaEosBindingTraits;
+
+template <>
+struct CudaEosBindingTraits<dispatch::CudaIdealBinding> {
+    using ViewType = IdealGasView;
+};
+
+template <>
+struct CudaEosBindingTraits<dispatch::CudaHelmholtzBinding> {
+    using ViewType = HelmEosView;
+};
+
+template <>
+struct CudaEosBindingTraits<dispatch::CudaTabular3DBinding> {
+    using ViewType = Tabular3DEOSView;
+};
+
+template <>
+struct CudaEosBindingTraits<dispatch::CudaTabular4DBinding> {
+    using ViewType = Tabular4DEOSView;
+};
+
+template <class List>
+struct DeviceEosVariantFor;
+
+template <class Id, dispatch::UnknownPolicyBehavior Behavior, class... Registrations>
+struct DeviceEosVariantFor<dispatch::TypeList<Id, Behavior, Registrations...>> {
+    using type = std::variant<
+        std::monostate,
+        typename CudaEosBindingTraits<
+            typename dispatch::PolicyRegistration<Registrations>::CudaBinding>::ViewType...>;
+};
+
+using DeviceEosVariant = typename DeviceEosVariantFor<dispatch::EosPolicies>::type;
+
 struct CudaBackend::Impl {
     struct RetiredCudaResources {
         DeviceRetirementFence fence{};
@@ -279,10 +331,7 @@ struct CudaBackend::Impl {
     int device_ordinal;
     CudaLaunchConfig launch;
     StreamOwner stream;
-    std::unique_ptr<DeviceSpeciesOwner> species_owner;
-    std::unique_ptr<HelmEosDeviceOwner> helm_owner;
-    std::unique_ptr<Tabular3DEOSDeviceOwner> tabular3_owner;
-    std::unique_ptr<Tabular4DEOSDeviceOwner> tabular4_owner;
+    std::unique_ptr<IDeviceEosOwner> eos_owner;
     SpeciesPODView species_view{};
     // All transport launches on this backend are ordered on `stream`. One
     // bounded scratch allocation is therefore shared across every block/stage.
@@ -348,8 +397,7 @@ struct CudaBackend::Impl {
         std::unique_ptr<DeviceAllocation<std::byte>> selection, bindings;
         std::unique_ptr<DeviceAllocation<double>> arena, summary;
     } refinement_scratch;
-    std::variant<std::monostate, IdealGasView, HelmEosView,
-                 Tabular3DEOSView, Tabular4DEOSView> eos;
+    DeviceEosVariant eos;
     // One bounded sparse ODE/factor pool serves all blocks on the ordered stream;
     // AMR topology changes must not allocate a separate solver pool per block.
     std::unique_ptr<CudaSparseBurnOwner> sparse_burn_owner;

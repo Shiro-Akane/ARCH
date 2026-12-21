@@ -64,6 +64,12 @@ struct ResolvedUserBoundaries
     std::string identity;
 };
 
+struct BoundarySelectionNames
+{
+    std::string physical_name;
+    std::string gravity_name;
+};
+
 namespace detail
 {
 /** Lexically normalized path text; no filesystem access is performed. */
@@ -111,16 +117,8 @@ inline bool IsLowercaseSha256(const std::string &text)
     return true;
 }
 
-/**
- * @brief Reject an unusable registration for one resolved entry.
- * @param kind "physical" or "gravity", quoted in every diagnostic.
- * @param expected_file Exact sibling file name required by the contract.
- * @param case_source_file Lexically normalized registered case source path.
- */
 template <typename Entry>
-void ValidateResolvedEntry(const char *kind, const std::string &expected_file,
-                           const std::string &name, const Entry &entry,
-                           const std::string &case_source_file)
+void ValidateCommonResolvedEntry(const char *kind, const std::string &name, const Entry &entry)
 {
     if (!entry.duplicate_sources.empty())
     {
@@ -138,6 +136,10 @@ void ValidateResolvedEntry(const char *kind, const std::string &expected_file,
             " boundary callback named '" + name + "' from field source_file; registered in " +
             joined);
     }
+    if (entry.source_file.empty())
+        throw std::runtime_error(
+            std::string("boundary registration error: ") + kind +
+            " boundary callback '" + name + "' has an empty source_file field");
     if (entry.source_sha256.empty())
         throw std::runtime_error(
             std::string("boundary registration error: ") + kind +
@@ -151,6 +153,20 @@ void ValidateResolvedEntry(const char *kind, const std::string &expected_file,
             "' in file '" + NormalizedLexicalPath(entry.source_file) +
             "'; field source_sha256 must be exactly 64 lowercase hexadecimal characters "
             "as supplied by CMake's ARCH_BOUNDARY_SOURCE_SHA256");
+}
+
+/**
+ * @brief Reject an unusable registration for one default same-case entry.
+ * @param kind "physical" or "gravity", quoted in every diagnostic.
+ * @param expected_file Exact sibling file name required by the default contract.
+ * @param case_source_file Lexically normalized registered case source path.
+ */
+template <typename Entry>
+void ValidateResolvedEntry(const char *kind, const std::string &expected_file,
+                           const std::string &name, const Entry &entry,
+                           const std::string &case_source_file)
+{
+    ValidateCommonResolvedEntry(kind, name, entry);
 
     const std::string registered_file = NormalizedLexicalPath(entry.source_file);
     const std::string registered_name = PathFileName(registered_file);
@@ -222,7 +238,8 @@ public:
      * @param need_gravity Require a same-directory gravity_boundary.cpp.
      */
     ResolvedUserBoundaries Resolve(const std::string &name, const std::string &case_source_file,
-                                   bool need_physical, bool need_gravity) const
+                                   bool need_physical, bool need_gravity,
+                                   const BoundarySelectionNames &explicit_names = {}) const
     {
         if (case_source_file.empty())
             throw std::runtime_error(
@@ -234,16 +251,29 @@ public:
 
         if (need_physical)
         {
-            const auto entry = physical_.find(name);
+            const bool explicit_selection = !explicit_names.physical_name.empty();
+            const std::string &target_name =
+                explicit_selection ? explicit_names.physical_name : name;
+            const auto entry = physical_.find(target_name);
             if (entry == physical_.end())
+            {
+                if (explicit_selection)
+                    throw std::runtime_error(
+                        "boundary registration error: no physical boundary callback registered for "
+                        "explicit policy '" + target_name + "' requested by case '" + name + "'");
                 throw std::runtime_error(
                     "boundary registration error: no physical boundary callback registered for "
                     "case '" + name + "' (field name); expected same-directory file "
                     "'physical_boundary.cpp' next to case source '" + normalized_case + "'");
-            detail::ValidateResolvedEntry("physical", "physical_boundary.cpp", name, entry->second,
-                                          normalized_case);
+            }
+            if (explicit_selection)
+                detail::ValidateCommonResolvedEntry("physical", target_name, entry->second);
+            else
+                detail::ValidateResolvedEntry("physical", "physical_boundary.cpp", target_name,
+                                              entry->second, normalized_case);
             resolved.physical = entry->second.callback;
-            identity += detail::BoundaryIdentityText("physical", name, entry->second.source_file,
+            identity += detail::BoundaryIdentityText("physical", target_name,
+                                                     entry->second.source_file,
                                                      entry->second.source_sha256);
         }
         else
@@ -254,16 +284,29 @@ public:
 
         if (need_gravity)
         {
-            const auto entry = gravity_.find(name);
+            const bool explicit_selection = !explicit_names.gravity_name.empty();
+            const std::string &target_name =
+                explicit_selection ? explicit_names.gravity_name : name;
+            const auto entry = gravity_.find(target_name);
             if (entry == gravity_.end())
+            {
+                if (explicit_selection)
+                    throw std::runtime_error(
+                        "boundary registration error: no gravity boundary callback registered for "
+                        "explicit policy '" + target_name + "' requested by case '" + name + "'");
                 throw std::runtime_error(
                     "boundary registration error: no gravity boundary callback registered for "
                     "case '" + name + "' (field name); expected same-directory file "
                     "'gravity_boundary.cpp' next to case source '" + normalized_case + "'");
-            detail::ValidateResolvedEntry("gravity", "gravity_boundary.cpp", name, entry->second,
-                                          normalized_case);
+            }
+            if (explicit_selection)
+                detail::ValidateCommonResolvedEntry("gravity", target_name, entry->second);
+            else
+                detail::ValidateResolvedEntry("gravity", "gravity_boundary.cpp", target_name,
+                                              entry->second, normalized_case);
             resolved.gravity = entry->second.callback;
-            identity += detail::BoundaryIdentityText("gravity", name, entry->second.source_file,
+            identity += detail::BoundaryIdentityText("gravity", target_name,
+                                                     entry->second.source_file,
                                                      entry->second.source_sha256);
         }
         else
@@ -325,20 +368,43 @@ struct UserBoundarySelection
     const SpeciesManager *species = nullptr;
 };
 
-/** Resolve compiled same-directory callbacks needed by this configuration. */
-inline ResolvedUserBoundaries ResolveCaseBoundaries(const std::string& name,
-    const std::string& source_file, const SimConfig& config)
+/** Resolve compiled boundary callbacks needed by this configuration. */
+inline ResolvedUserBoundaries ResolveCaseBoundaries(
+    const std::string& name, const std::string& source_file,
+    const SimConfig& config, BoundarySelectionNames explicit_names = {})
 {
     const auto& registry = BoundaryRegistry::Get();
-    bool physical = config.physics.diffusion.use_diffusion && registry.HasPhysical(name);
+    const auto declared = config.DeclaredInputTokens();
+    const auto unquote_policy = [](std::string value) {
+        value.erase(std::remove(value.begin(), value.end(), '"'), value.end());
+        value.erase(std::remove(value.begin(), value.end(), '\''), value.end());
+        return value;
+    };
+    if (explicit_names.physical_name.empty()
+        && declared.contains("physical_boundary_policy")) {
+        explicit_names.physical_name = unquote_policy(
+            config.Get<std::string>("physical_boundary_policy", ""));
+    }
+    if (explicit_names.gravity_name.empty()
+        && declared.contains("gravity_boundary_policy")) {
+        explicit_names.gravity_name = unquote_policy(
+            config.Get<std::string>("gravity_boundary_policy", ""));
+    }
+    const std::string& effective_physical =
+        !explicit_names.physical_name.empty() ? explicit_names.physical_name : name;
+    bool physical = !explicit_names.physical_name.empty()
+        || (config.physics.diffusion.use_diffusion
+            && registry.HasPhysical(effective_physical));
     const std::string faces[]{config.grid.x1l_boundary_type, config.grid.x1r_boundary_type,
         config.grid.x2l_boundary_type, config.grid.x2r_boundary_type,
         config.grid.x3l_boundary_type, config.grid.x3r_boundary_type};
     for (int face = 0; face < 2*config.grid.dim; ++face)
         physical = physical || faces[face] == "user" || faces[face] == "inflow" || faces[face] == "dirichlet";
-    const bool gravity = config.physics.gravity.type == "self" && config.physics.gravity.boundary == "user";
+    const bool gravity = !explicit_names.gravity_name.empty()
+        || (config.physics.gravity.type == "self"
+            && config.physics.gravity.boundary == "user");
     if (!physical && !gravity) return {};
-    return registry.Resolve(name, source_file, physical, gravity);
+    return registry.Resolve(name, source_file, physical, gravity, explicit_names);
 }
 
 /** Portable scientific identity; source paths and output/backend settings are excluded. */

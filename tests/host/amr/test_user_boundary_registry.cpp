@@ -502,4 +502,48 @@ void test_user_boundary_registry()
         require(ProblemRegistry::Get().Create("RegistryBindingAbsentCase") == nullptr,
                 "unknown case still creates nothing");
     }
+
+    {
+        // 11. Explicit named boundary policy reuse across cases and files
+        //     resolves cleanly while keeping digest/duplicate validation and
+        //     default same-case sibling enforcement intact.
+        registry.RegisterPhysical("SharedSubsonicInflow", CountingPhysicalCallback,
+                                  "simulation/common/shared_inflow_boundary.cpp",
+                                  kPhysicalOnlyDigest);
+        registry.RegisterGravity("SharedMultipoleOuter", CountingGravityCallback,
+                                 "simulation/common/shared_gravity_boundary.cpp",
+                                 kGravityOnlyDigest);
+        const ResolvedUserBoundaries reused = registry.Resolve(
+            "ConsumerCase", "simulation/ConsumerCase/ConsumerCase.cpp", true, true,
+            {"SharedSubsonicInflow", "SharedMultipoleOuter"});
+        require(static_cast<bool>(reused.physical) && static_cast<bool>(reused.gravity),
+                "explicit cross-case physical and gravity boundary policies must resolve");
+        require_contains(reused.identity,
+                         "physical:name=SharedSubsonicInflow,file=shared_inflow_boundary.cpp,sha="
+                             + std::string(kPhysicalOnlyDigest),
+                         "explicit physical policy identity records shared policy name and digest");
+        require_contains(reused.identity,
+                         "gravity:name=SharedMultipoleOuter,file=shared_gravity_boundary.cpp,sha="
+                             + std::string(kGravityOnlyDigest),
+                         "explicit gravity policy identity records shared policy name and digest");
+
+        const std::string missing_explicit = require_rejected(
+            [&] {
+                registry.Resolve("ConsumerCase", "simulation/ConsumerCase/ConsumerCase.cpp",
+                                 true, false, {"NoSuchSharedPolicy", ""});
+            },
+            "unknown explicit boundary policy must be rejected");
+        require_contains(missing_explicit, "NoSuchSharedPolicy",
+                         "diagnostic names the missing explicit boundary policy");
+
+        SimConfig consumer_config;
+        consumer_config.grid.dim = 1;
+        consumer_config.grid.x1l_boundary_type = "user";
+        consumer_config.grid.x1r_boundary_type = "outflow";
+        const ResolvedUserBoundaries config_reused = ResolveCaseBoundaries(
+            "ConsumerCase", "simulation/ConsumerCase/ConsumerCase.cpp", consumer_config,
+            {"SharedSubsonicInflow", ""});
+        require(static_cast<bool>(config_reused.physical) && !config_reused.gravity,
+                "ResolveCaseBoundaries forwards explicit named boundary reuse");
+    }
 }

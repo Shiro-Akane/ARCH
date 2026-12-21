@@ -397,7 +397,8 @@ CudaBlockRuntime::CudaBlockRuntime(
         // follow this block's normal allocation/regrid/retirement lifetime.
         const bool radial_pressure_balance = block.grid.geometry == "cylindrical"
             || (block.grid.geometry == "spherical" && block.grid.dim == 2);
-        if (launch.plan.eos != dispatch::EosId::Ideal || radial_pressure_balance) {
+        if (dispatch::eos_requires_stage_thermo_cache(launch.plan.eos)
+            || radial_pressure_balance) {
             mean_pressure.allocate(total);
             mean_sound_speed.allocate(total);
         }
@@ -857,10 +858,7 @@ CudaBackend::Impl::~Impl() noexcept
 {
     // Member resources are destroyed after this body.
     quiesce_or_terminate();
-    if (species_owner) species_owner->mark_stream_quiesced();
-    if (helm_owner) helm_owner->mark_stream_quiesced();
-    if (tabular3_owner) tabular3_owner->mark_stream_quiesced();
-    if (tabular4_owner) tabular4_owner->mark_stream_quiesced();
+    if (eos_owner) eos_owner->mark_stream_quiesced();
     if (dense_network_owner) dense_network_owner->mark_stream_quiesced();
 }
 

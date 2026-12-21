@@ -98,5 +98,6 @@ void UserGravityInit(const PointCoords &point, PrimitiveData &out)
 }
 } // namespace
 
-REGISTER_PROBLEM_WITH_CONFIGURATION("UserGravity", UserGravitySetup, UserGravityInit,
-                                    UserGravityConfiguration)
+REGISTER_PROBLEM_WITH_CONFIGURATION_AND_PREVIEW(
+    "UserGravity", UserGravitySetup, UserGravityInit, UserGravityConfiguration,
+    (::arch::preview::CasePreviewDeclaration{{::arch::preview::all_dimensions, true}}))

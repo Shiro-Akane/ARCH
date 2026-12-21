@@ -26,6 +26,11 @@ class GravityBoxProblem {
     int dimension_=1,profile_dimension_=1;double hydrostatic_drop_=0.;
     std::vector<double> fractions_;
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        return {{arch::preview::all_dimensions, true}};
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution& inputs)
     {

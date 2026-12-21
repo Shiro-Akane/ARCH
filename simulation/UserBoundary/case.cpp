@@ -44,6 +44,11 @@ double NativeX1(const PointCoords &point, const std::string &geometry)
 class UserBoundaryExample
 {
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        return {{arch::preview::all_dimensions, true}};
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution&)
     {

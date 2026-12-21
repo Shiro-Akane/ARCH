@@ -26,6 +26,11 @@ class JeansWaveProblem {
     double x_min_ = 0.0, wave_number_ = 0.0, average_ = 1.0;
 
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        return {{arch::preview::line}};
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution&)
     {

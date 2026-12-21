@@ -135,9 +135,73 @@ ARCH_FOR_EACH_CUDA_CUSTOM_NETWORK(ARCH_DECLARE_CUDA_CUSTOM_NETWORK)
 #undef ARCH_DECLARE_CUDA_CUSTOM_NETWORK
 
 template <class PolicyTag>
+struct FluxPolicyMetadata
+{
+    static constexpr bool requires_composition_gamma = false;
+};
+
+template <>
+struct FluxPolicyMetadata<SwPolicy>
+{
+    static constexpr bool requires_composition_gamma = true;
+};
+
+template <class PolicyTag>
+struct EosPolicyMetadata
+{
+    static constexpr bool requires_external_table = false;
+    static constexpr bool requires_species = false;
+    static constexpr bool requires_stage_thermo_cache = false;
+    static constexpr bool uses_tabular_source_fingerprint = false;
+    static constexpr bool provides_composition_gamma = false;
+    static constexpr bool provides_electron_chemical_potential = false;
+};
+
+template <>
+struct EosPolicyMetadata<IdealPolicy>
+{
+    static constexpr bool requires_external_table = false;
+    static constexpr bool requires_species = false;
+    static constexpr bool requires_stage_thermo_cache = false;
+    static constexpr bool uses_tabular_source_fingerprint = false;
+    static constexpr bool provides_composition_gamma = true;
+    static constexpr bool provides_electron_chemical_potential = false;
+};
+
+template <>
+struct EosPolicyMetadata<HelmholtzPolicy>
+{
+    static constexpr bool requires_external_table = true;
+    static constexpr bool requires_species = true;
+    static constexpr bool requires_stage_thermo_cache = true;
+    static constexpr bool uses_tabular_source_fingerprint = false;
+    static constexpr bool provides_composition_gamma = false;
+    static constexpr bool provides_electron_chemical_potential = true;
+};
+
+template <>
+struct EosPolicyMetadata<Tabular3DPolicy>
+{
+    static constexpr bool requires_external_table = true;
+    static constexpr bool requires_species = true;
+    static constexpr bool requires_stage_thermo_cache = true;
+    static constexpr bool uses_tabular_source_fingerprint = true;
+    static constexpr bool provides_composition_gamma = false;
+    static constexpr bool provides_electron_chemical_potential = false;
+};
+
+template <>
+struct EosPolicyMetadata<Tabular4DPolicy> : EosPolicyMetadata<Tabular3DPolicy>
+{
+};
+
+template <class PolicyTag>
 struct NetworkPolicyMetadata
 {
     static constexpr bool supports_nse = false;
+    // Retained conservatively on weak-capable Timmes networks until a full
+    // tabular weak-process closure audit replaces the fixed Scheme-A zeroing.
+    static constexpr bool requires_electron_chemical_potential = false;
     static constexpr std::string_view nse_reason = "missing_nse_metadata";
 };
 
@@ -145,24 +209,27 @@ template <>
 struct NetworkPolicyMetadata<NoNetworkPolicy>
 {
     static constexpr bool supports_nse = false;
+    static constexpr bool requires_electron_chemical_potential = false;
     static constexpr std::string_view nse_reason = "burn_disabled";
 };
 
-#define ARCH_DECLARE_NSE_NETWORK_METADATA(TAG) \
+#define ARCH_DECLARE_NSE_NETWORK_METADATA(TAG, REQUIRES_ETA) \
     template <> struct NetworkPolicyMetadata<TAG> { \
         static constexpr bool supports_nse = true; \
+        static constexpr bool requires_electron_chemical_potential = REQUIRES_ETA; \
         static constexpr std::string_view nse_reason = "builtin_timmes"; \
     }
-ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox13Policy);
-ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox19Policy);
-ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox21Policy);
-ARCH_DECLARE_NSE_NETWORK_METADATA(Iso7Policy);
+ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox13Policy, false);
+ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox19Policy, true);
+ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox21Policy, true);
+ARCH_DECLARE_NSE_NETWORK_METADATA(Iso7Policy, false);
 #undef ARCH_DECLARE_NSE_NETWORK_METADATA
 
 #ifdef ARCH_FOR_EACH_CUSTOM_NETWORK_NSE
 #define ARCH_DECLARE_CUSTOM_NETWORK_METADATA(TAG, SUPPORTED, REASON) \
     template <> struct NetworkPolicyMetadata<TAG##Policy> { \
         static constexpr bool supports_nse = SUPPORTED; \
+        static constexpr bool requires_electron_chemical_potential = false; \
         static constexpr std::string_view nse_reason = REASON; \
     };
 ARCH_FOR_EACH_CUSTOM_NETWORK_NSE(ARCH_DECLARE_CUSTOM_NETWORK_METADATA)
@@ -387,6 +454,18 @@ using LinearSolverPolicies = TypeList<LinearSolverId, UnknownPolicyBehavior::Err
 using DiffusionIntegratorPolicies = TypeList<DiffusionIntegratorId, UnknownPolicyBehavior::Error,
     NoDiffusionPolicy, Rkl1Policy, Rkl2Policy>;
 
+struct PolicyCapabilities
+{
+    bool requires_composition_gamma = false;
+    bool requires_external_table = false;
+    bool requires_species = false;
+    bool requires_stage_thermo_cache = false;
+    bool uses_tabular_source_fingerprint = false;
+    bool provides_composition_gamma = false;
+    bool provides_electron_chemical_potential = false;
+    bool requires_electron_chemical_potential = false;
+};
+
 template <class Id>
 struct PolicyDescriptor
 {
@@ -399,6 +478,7 @@ struct PolicyDescriptor
     std::size_t auxiliary_equations;
     StaticRequirements requirements;
     std::string_view nse_reason;
+    PolicyCapabilities capabilities{};
 };
 
 template <class Registration>
@@ -412,7 +492,16 @@ consteval auto describe_policy()
         NetworkPolicyMetadata<Registration>::supports_nse,
         NetworkAuxiliaryState<Registration>::value,
         Data::requirements,
-        NetworkPolicyMetadata<Registration>::nse_reason};
+        NetworkPolicyMetadata<Registration>::nse_reason,
+        PolicyCapabilities{
+            FluxPolicyMetadata<Registration>::requires_composition_gamma,
+            EosPolicyMetadata<Registration>::requires_external_table,
+            EosPolicyMetadata<Registration>::requires_species,
+            EosPolicyMetadata<Registration>::requires_stage_thermo_cache,
+            EosPolicyMetadata<Registration>::uses_tabular_source_fingerprint,
+            EosPolicyMetadata<Registration>::provides_composition_gamma,
+            EosPolicyMetadata<Registration>::provides_electron_chemical_potential,
+            NetworkPolicyMetadata<Registration>::requires_electron_chemical_potential}};
 }
 
 template <class List>
@@ -537,6 +626,87 @@ constexpr bool policy_cuda_supported(typename List::id_type id) noexcept
     constexpr auto descriptors = make_policy_descriptors<List>();
     for (const auto& descriptor : descriptors)
         if (descriptor.id == id) return descriptor.cuda_supported;
+    return false;
+}
+
+constexpr bool flux_requires_composition_gamma(FluxId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<FluxPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_composition_gamma;
+    return false;
+}
+
+constexpr bool eos_requires_external_table(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_external_table;
+    return false;
+}
+
+constexpr bool eos_requires_species(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_species;
+    return false;
+}
+
+constexpr bool eos_requires_stage_thermo_cache(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_stage_thermo_cache;
+    return false;
+}
+
+constexpr bool eos_uses_tabular_source_fingerprint(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.uses_tabular_source_fingerprint;
+    return false;
+}
+
+constexpr bool eos_provides_composition_gamma(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.provides_composition_gamma;
+    return false;
+}
+
+constexpr bool eos_provides_electron_chemical_potential(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.provides_electron_chemical_potential;
+    return false;
+}
+
+constexpr bool eos_name_requires_external_table(std::string_view canonical_name) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (ascii_iequals(descriptor.canonical_name, canonical_name))
+            return descriptor.capabilities.requires_external_table;
+    return true;
+}
+
+constexpr bool network_requires_electron_chemical_potential(NetworkId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<NetworkPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_electron_chemical_potential;
     return false;
 }
 

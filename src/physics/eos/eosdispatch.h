@@ -122,7 +122,8 @@ struct EOSDispatcher
     // Source declarations constrain coupling before either backend is built.
     // Existing undeclared normalized-table behavior remains unchanged.
     static void validate_coupling(const SimConfig& config,
-        const TabularSourceInfo& source, bool requires_composition_gamma);
+        const TabularSourceInfo& source, bool requires_composition_gamma,
+        bool requires_electron_chemical_potential = false);
 
     /**
      * @brief Visit the already-resolved EOS without parsing configuration.

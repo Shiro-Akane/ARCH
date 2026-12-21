@@ -12,6 +12,7 @@
 #include "physics/eos/tabular/Tabular4DEOS.h"
 #include "physics/eos/sources/TabularSource.h"
 #include "physics/eos/eosdispatch.h"
+#include "driver/dispatch/PolicyDescriptor.h"
 #include "core/files/FileFingerprint.h"
 #include <highfive/H5File.hpp>
 #include <algorithm>
@@ -526,17 +527,36 @@ void coupling_controls()
     kinetic.components = {true, true, true};
     config.physics.diffusion.use_diffusion = false;
     for (const char* network : {"aprox19", "APROX21"}) {
+        const auto parsed = arch::dispatch::parse_registered_policy<
+            arch::dispatch::NetworkPolicies>(network);
+        require(parsed.ok
+                    && arch::dispatch::network_requires_electron_chemical_potential(
+                           parsed.value),
+                "aprox19/21 must retain conservative electron-chemical-potential metadata");
         config.physics.burn.network_name = network;
         config.physics.burn.use_burn = false;
-        EOSDispatcher::validate_coupling(config, kinetic, false);
+        EOSDispatcher::validate_coupling(config, kinetic, false, true);
         config.physics.burn.use_burn = true;
-        rejects([&] { EOSDispatcher::validate_coupling(config, kinetic, false); },
+        rejects([&] { EOSDispatcher::validate_coupling(config, kinetic, false, true); },
             "diagnostic eta", "missing electron chemical potential silently became zero weak rates");
     }
     for (const char* network : {"aprox13", "ISO7"}) {
+        const auto parsed = arch::dispatch::parse_registered_policy<
+            arch::dispatch::NetworkPolicies>(network);
+        require(parsed.ok
+                    && !arch::dispatch::network_requires_electron_chemical_potential(
+                           parsed.value),
+                "non-weak networks must not require electron chemical potential");
         config.physics.burn.network_name = network;
-        EOSDispatcher::validate_coupling(config, kinetic, false);
+        EOSDispatcher::validate_coupling(config, kinetic, false, false);
     }
+    require(!arch::dispatch::eos_provides_electron_chemical_potential(
+                arch::dispatch::EosId::Tabular3D)
+                && !arch::dispatch::eos_provides_electron_chemical_potential(
+                    arch::dispatch::EosId::Tabular4D)
+                && arch::dispatch::eos_provides_electron_chemical_potential(
+                    arch::dispatch::EosId::Helmholtz),
+            "EOS electron-chemical-potential capability traits drifted");
 }
 } // namespace
 
