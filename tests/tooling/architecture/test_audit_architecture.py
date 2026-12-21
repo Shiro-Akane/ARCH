@@ -286,6 +286,18 @@ target_sources(arch_cuda_backend PRIVATE $<TARGET_OBJECTS:${{route_target}}>)
         self.assert_rejected_with(
             {"CMakeLists.txt": "add_library(arch_build_contract INTERFACE)"},
             "one strict Host/CUDA build contract")
+        self.assert_rejected_with(
+            {"cmake/project/Application.cmake": "link_libraries(arch_build_contract)"},
+            "directory-wide link_libraries() is forbidden")
+        self.assert_rejected_with(
+            {"cmake/project/Application.cmake": "target_include_directories(arch_build_contract INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)"},
+            "arch_build_contract must not export global include directories")
+        self.assert_rejected_with(
+            {"cmake/project/Application.cmake": "target_include_directories(arch_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cases)"},
+            "nonexistent cases/ include path is forbidden")
+        self.assert_rejected_with(
+            {"cmake/project/Application.cmake": "target_include_directories(arch_cases PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)"},
+            "simulation target arch_cases must only include public include/")
 
     def test_accepts_shared_strict_floating_point_contract(self):
         contract = """

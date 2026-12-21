@@ -1051,6 +1051,17 @@ def audit_tree(root: pathlib.Path):
                                      "-fno-fast-math", "-ffp-contract=off")):
                     violations.append(
                         "shared mathematics needs strict final-link semantics")
+            if any(cmd == "link_libraries" for cmd, _ in _cmake_commands(cmake_code, "link_libraries")):
+                violations.append("directory-wide link_libraries() is forbidden; declare target_link_libraries per target")
+            if re.search(r"target_include_directories\s*\(\s*arch_build_contract\b", cmake_code):
+                violations.append("arch_build_contract must not export global include directories")
+            if re.search(r"\$\{cmake_current_source_dir\}/cases\b", cmake_code):
+                violations.append("nonexistent cases/ include path is forbidden")
+            for _, inc_args in _cmake_commands(cmake_code, "target_include_directories"):
+                if inc_args and inc_args[0] == "arch_cases":
+                    paths = [arg for arg in inc_args[1:] if arg not in {"private", "public", "interface", "system"}]
+                    if not paths or any(not arg.rstrip('"/').endswith("/include") for arg in paths):
+                        violations.append("simulation target arch_cases must only include public include/")
             if re.search(r"\bif\s*\(\s*true\s*\)", cmake_code):
                 violations.append("CMake feature guards must not be unconditional")
             if re.search(
@@ -1076,7 +1087,7 @@ def audit_tree(root: pathlib.Path):
                 for object_target in re.findall(
                         r"\$<target_objects:([^>]+)>", " ".join(arguments)):
                     allowed_solver = (owner == "arch"
-                                      and object_target == "arch_solver_dispatch")
+                                      and object_target in {"arch_solver_dispatch", "arch_cases"})
                     allowed_backend = (owner == "arch_cuda_backend"
                                        and (object_target in allowed_backend_objects
                                             or object_target in generated_objects))

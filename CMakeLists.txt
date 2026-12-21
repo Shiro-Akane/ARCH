@@ -5,9 +5,9 @@ endif()
 
 project(ARCH LANGUAGES C CXX)
 
-# Build order is explicit: shared contract, backend, providers, then I/O tests.
+# Build order is explicit: layered archives, backend, providers, then I/O tests.
 # Modules are included in this directory (not add_subdirectory), preserving
-# source properties, output paths and the directory-wide numerical contract.
+# source properties, output paths and target-explicit numerical contracts.
 # See cmake/README.md for module ownership and extension points.
 include(cmake/project/BuildOptions.cmake)
 include(cmake/project/Application.cmake)

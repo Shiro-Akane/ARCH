@@ -26,6 +26,9 @@
 #include "driver/schedule/DriverControl.h"
 #include "driver/schedule/StageScheduler.h"
 #include "driver/stages/DriverStages.h"
+#if ARCH_CUDA_BUILD_ENABLED
+#include "cuda/runtime/CudaBackend.h"
+#endif
 #include "numerics/flux/FluxHLLC.h"
 #include "numerics/integrator/HostHydroIntegrator.h"
 #include "numerics/integrator/HydroSolverImpl.h"

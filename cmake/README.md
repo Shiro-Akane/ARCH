@@ -7,7 +7,7 @@
 | Module | Responsibility |
 | --- | --- |
 | [BuildOptions.cmake](project/BuildOptions.cmake) | C++ standard, options, compiler cache, optimized-build policy and IPO linker selection |
-| [Application.cmake](project/Application.cmake) | Application sources, numerical build contract, run identity, dispatch targets and Windows helpers |
+| [Application.cmake](project/Application.cmake) | Unidirectional layered static targets (`arch_core`, `arch_numerics`, `arch_physics`, `arch_io`, `arch_driver_runtime`, `arch_solver_dispatch`, `arch_api`), `include/`-scoped `arch_cases` objects, numerical build contract, run identity and Windows helpers |
 | [BuildIdentity.cmake](project/BuildIdentity.cmake) | Source ownership and configured C/C++/CUDA/resource-compiler identity |
 | [CustomNetworks.cmake](CustomNetworks.cmake) | Generated-package checks and shared network registry |
 | [HostTests.cmake](tests/HostTests.cmake) | CPU and tooling tests; deferred I/O regression registration |
@@ -29,7 +29,7 @@ The dependency module reduces repeated SuiteSparse status messages unless an exp
 
 Release optimization and the host instruction set come from the CMake toolchain or the caller's per-language flags. Supported LTO/IPO is enabled for optimized configurations. The shared `arch_build_contract` applies `-fno-fast-math -fno-math-errno -ffp-contract=off` to GNU/Clang, `/fp:strict` to MSVC, and the corresponding host settings and strict device flags to NVCC. Keep the contract on both compilation and final linking. Build concurrency controls memory demand.
 
-`arch_run_identity` provides UUID generation to the I/O owners and their tests. Linux uses `getrandom` and Windows uses system CNG entropy. Targets that compile `SparseWrap.h` use `arch_klu` to consume the selected KLU package's headers and libraries. The directory-wide contract keeps `ARCH_HAS_KLU` consistent across translation units. Windows application and Host-test executables share a private UTF-8 manifest.
+`arch_run_identity` provides UUID generation to the I/O owners and their tests. Linux uses `getrandom` and Windows uses system CNG entropy. Targets that compile `SparseWrap.h` link `arch_klu`, whose `<klu.h>` dependency stays private to `SparseWrap.cpp`. Explicit target links to `arch_build_contract` keep `ARCH_HAS_KLU` and strict floating-point options consistent across translation units without exporting internal `src/` paths to `simulation/` (`arch_cases`). Windows application and Host-test executables share a private UTF-8 manifest.
 
 The Plotfile test's `std::regex` entry translation unit uses `-fno-lto` on UCRT64/GCC 16.2.0 because that combination fails IPO. The exception is limited to that test source; production, writer/fingerprint objects and strict floating-point settings retain their normal contract.
 

@@ -96,6 +96,9 @@ if(ARCH_ENABLE_CUDSS)
             $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
         # Linux loads sparse vendors on demand to retain RLIMIT_AS semantics.
         # Native Windows uses import libraries and Job commit accounting.
+        target_include_directories(arch_cuda_sparse_provider PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src"
+            "${ARCH_CUSTOM_REGISTRY_DIR}")
         target_include_directories(arch_cuda_sparse_provider SYSTEM PRIVATE "${CuDSS_INCLUDE_DIR}")
         target_link_libraries(arch_cuda_sparse_provider
             PUBLIC arch_build_contract CUDA::cudart
@@ -183,7 +186,10 @@ function(arch_configure_cuda_backend_object target source)
     add_library(${target} OBJECT ${source})
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_include_directories(${target} PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${ARCH_CUSTOM_REGISTRY_DIR}")
+    target_link_libraries(${target} PRIVATE
+        arch_build_contract CUDA::cudart)
     target_compile_options(${target} PRIVATE
         $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
     set_target_properties(${target} PROPERTIES
@@ -427,7 +433,7 @@ target_include_directories(arch_cuda_backend PRIVATE
     "${ARCH_CUSTOM_REGISTRY_DIR}")
 target_link_libraries(arch_cuda_backend
     PUBLIC arch_build_contract
-    PRIVATE arch_diffusion_math CUDA::cudart)
+    PRIVATE arch_core arch_numerics arch_physics arch_diffusion_math CUDA::cudart)
 target_compile_options(arch_cuda_backend PRIVATE
     $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
 set_target_properties(arch_cuda_backend PROPERTIES
@@ -435,7 +441,6 @@ set_target_properties(arch_cuda_backend PROPERTIES
     CUDA_STANDARD_REQUIRED ON
     INTERPROCEDURAL_OPTIMIZATION OFF)
 target_link_libraries(arch_solver_dispatch PRIVATE arch_cuda_backend)
-target_link_libraries(ARCH PRIVATE arch_cuda_backend)
 foreach(custom_id IN LISTS ARCH_CUSTOM_CUDA_IDS)
     set(custom_type "${ARCH_CUSTOM_TYPE_${custom_id}}")
     set(custom_header "${ARCH_CUSTOM_HEADER_${custom_id}}")
@@ -477,6 +482,7 @@ arch_add_completion_barrier(
     arch_driver_runtime_complete arch_driver_runtime)
 arch_add_completion_barrier(
     arch_solver_dispatch_complete arch_solver_dispatch)
+add_dependencies(arch_api arch_driver_runtime_complete arch_solver_dispatch_complete)
 add_dependencies(ARCH arch_driver_runtime_complete arch_solver_dispatch_complete)
 if(BUILD_TESTING)
     set_property(TARGET arch_runtime_probe_capabilities APPEND PROPERTY

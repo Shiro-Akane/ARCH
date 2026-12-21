@@ -3,6 +3,8 @@
 #include "cuda/diffusion/DiffusionKernels.cuh"
 #include "cuda/hydro/kernels/HydroSourceKernels.cuh"
 #include "cuda/hydro/kernels/HydroFaceKernel.cuh"
+#include "numerics/diffusion/DiffFlux.h"
+#include "numerics/integrator/TimeIntegratorHelper.h"
 #include "physics/eos/IdealGas.h"
 #include "math/geometry/CurvilinearMetricCases.h"
 #include "math/geometry/ViscousGeometryCases.h"

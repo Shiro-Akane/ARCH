@@ -2,6 +2,9 @@
 # This runs after test/backend declaration so their narrow dependencies stay local.
 
 # 1. OpenMP
+set(ARCH_HOST_OPENMP_TARGETS
+    ARCH arch_core arch_numerics arch_gravity_cpu arch_physics arch_io
+    arch_driver_runtime arch_solver_dispatch arch_api)
 if(ARCH_ENABLE_OPENMP)
     if(MSVC)
         # DenseWrap uses the existing OpenMP SIMD directives. MSVC's plain
@@ -12,7 +15,7 @@ if(ARCH_ENABLE_OPENMP)
         set(OpenMP_CXX_FLAGS "/openmp:llvm /openmp:experimental")
     endif()
     find_package(OpenMP REQUIRED COMPONENTS CXX)
-    foreach(target ARCH arch_driver_runtime arch_solver_dispatch arch_gravity_cpu)
+    foreach(target IN LISTS ARCH_HOST_OPENMP_TARGETS)
         target_link_libraries(${target} PRIVATE OpenMP::OpenMP_CXX)
         target_compile_definitions(${target} PRIVATE ARCH_OPENMP_ENABLED=1)
     endforeach()
@@ -43,7 +46,7 @@ else()
         target_link_options(arch_build_contract INTERFACE
             $<$<LINK_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-fno-openmp>)
     endif()
-    foreach(target ARCH arch_driver_runtime arch_solver_dispatch arch_gravity_cpu)
+    foreach(target IN LISTS ARCH_HOST_OPENMP_TARGETS)
         target_compile_definitions(${target} PRIVATE ARCH_OPENMP_ENABLED=0)
     endforeach()
     if(TARGET arch_reduction_contract)
@@ -85,7 +88,8 @@ else()
     target_link_libraries(arch_hdf5_adapter INTERFACE ${HDF5_LIBRARIES})
 endif()
 
-target_link_libraries(ARCH PRIVATE arch_hdf5_adapter)
+target_link_libraries(arch_physics PRIVATE arch_hdf5_adapter)
+target_link_libraries(arch_io PRIVATE arch_hdf5_adapter)
 message(STATUS "[DEP] HDF5 C library and HighFive headers configured via arch_hdf5_adapter")
 
 # The Host comparison utility reads the production checkpoint schema directly.

@@ -28,7 +28,11 @@ endif()
 function(arch_configure_cuda_math_test target)
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_include_directories(${target} PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${ARCH_CUSTOM_REGISTRY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(${target} PRIVATE arch_build_contract CUDA::cudart)
     set(cuda_options --expt-relaxed-constexpr)
     list(APPEND cuda_options ${ARGN})
     target_compile_options(${target} PRIVATE
@@ -40,7 +44,12 @@ endfunction()
 # Leaf witnesses inherit host features from their original dependencies.
 # Keep their explicit IPO-off contract distinct from the broader math tests.
 function(arch_configure_cuda_leaf_test target)
-    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_include_directories(${target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${ARCH_CUSTOM_REGISTRY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(${target} PRIVATE arch_build_contract CUDA::cudart)
     target_compile_options(${target} PRIVATE
         $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
     set_target_properties(${target} PROPERTIES
@@ -48,7 +57,12 @@ function(arch_configure_cuda_leaf_test target)
 endfunction()
 
 function(arch_configure_generated_cuda_test target custom_id)
-    target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_include_directories(${target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${ARCH_CUSTOM_REGISTRY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(${target} PRIVATE arch_build_contract CUDA::cudart)
     target_compile_options(${target} PRIVATE
         $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr>)
     target_compile_definitions(${target} PRIVATE
@@ -129,10 +143,13 @@ arch_configure_cuda_leaf_test(arch_cuda_flux_limiter)
 add_test(NAME cuda_flux_limiter COMMAND arch_cuda_flux_limiter)
 
 add_executable(arch_cuda_regrid_transaction tests/cuda/amr/test_cuda_regrid_transaction.cpp)
-target_include_directories(arch_cuda_regrid_transaction PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+target_include_directories(arch_cuda_regrid_transaction PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 # BCHandler now has one compiled owner shared with the production driver.
 target_link_libraries(arch_cuda_regrid_transaction PRIVATE
-    arch_cuda_backend arch_solver_dispatch CUDA::cudart)
+    arch_build_contract arch_cuda_backend arch_solver_dispatch CUDA::cudart)
 add_test(NAME cuda_regrid_transaction COMMAND arch_cuda_regrid_transaction)
 set_tests_properties(cuda_regrid_transaction PROPERTIES SKIP_RETURN_CODE 77)
 # Exercise the same setup kernel owned by the production backend without
@@ -153,7 +170,11 @@ add_test(NAME cuda_grid_metrics_cache COMMAND arch_cuda_grid_metrics_cache)
 set_tests_properties(cuda_grid_metrics_cache PROPERTIES SKIP_RETURN_CODE 77)
 if(TARGET arch_cuda_sparse_provider)
     add_executable(arch_cuda_sparse_burn_factory tests/cuda/microphysics/linalg/test_cuda_sparse_burn_factory.cpp)
-    target_link_libraries(arch_cuda_sparse_burn_factory PRIVATE arch_cuda_backend CUDA::cudart)
+    target_include_directories(arch_cuda_sparse_burn_factory PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${ARCH_CUSTOM_REGISTRY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(arch_cuda_sparse_burn_factory PRIVATE arch_build_contract arch_cuda_backend CUDA::cudart)
     add_test(NAME cuda_sparse_burn_factory COMMAND arch_cuda_sparse_burn_factory)
     set_tests_properties(cuda_sparse_burn_factory PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(arch_cuda_sparse_be_nr_batch tests/cuda/microphysics/linalg/test_sparse_be_nr_batch.cu)
@@ -162,7 +183,11 @@ if(TARGET arch_cuda_sparse_provider)
     add_test(NAME cuda_sparse_be_nr_batch COMMAND arch_cuda_sparse_be_nr_batch)
     set_tests_properties(cuda_sparse_be_nr_batch PROPERTIES SKIP_RETURN_CODE 77)
     add_executable(arch_cuda_cudss_sparse_solver tests/cuda/microphysics/linalg/test_cudss_sparse_solver.cpp)
-    target_link_libraries(arch_cuda_cudss_sparse_solver PRIVATE arch_cuda_sparse_provider)
+    target_include_directories(arch_cuda_cudss_sparse_solver PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${ARCH_CUSTOM_REGISTRY_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_link_libraries(arch_cuda_cudss_sparse_solver PRIVATE arch_build_contract arch_cuda_sparse_provider)
     add_test(NAME cuda_cudss_sparse_solver COMMAND arch_cuda_cudss_sparse_solver)
     set_tests_properties(cuda_cudss_sparse_solver PROPERTIES SKIP_RETURN_CODE 77)
 
@@ -238,6 +263,10 @@ endif()
 add_executable(arch_cuda_refinement_indicators
     tests/cuda/amr/test_refinement_indicators.cpp
     $<TARGET_OBJECTS:arch_cuda_backend_amr_indicators>)
+target_include_directories(arch_cuda_refinement_indicators PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
 target_link_libraries(arch_cuda_refinement_indicators PRIVATE
     arch_cuda_jeans_witness arch_build_contract CUDA::cudart)
 add_test(NAME cuda_refinement_indicators COMMAND arch_cuda_refinement_indicators)
@@ -388,11 +417,12 @@ set_source_files_properties(tests/cuda/hydro/test_cuda_multiblock_hydro.cu
     PROPERTIES LANGUAGE CXX COMPILE_FLAGS "${arch_cuda_host_language_option}")
 target_compile_features(arch_cuda_multiblock_hydro PRIVATE cxx_std_20)
 target_include_directories(arch_cuda_multiblock_hydro PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
 set_target_properties(arch_cuda_multiblock_hydro PROPERTIES
     CUDA_STANDARD 20 CUDA_STANDARD_REQUIRED ON)
 target_link_libraries(arch_cuda_multiblock_hydro PRIVATE
-    arch_cuda_backend arch_solver_dispatch arch_driver_runtime CUDA::cudart)
+    arch_build_contract arch_cuda_backend arch_solver_dispatch arch_driver_runtime CUDA::cudart)
 target_compile_definitions(arch_cuda_multiblock_hydro PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 add_executable(arch_cuda_multiblock_diffusion
@@ -401,34 +431,38 @@ set_source_files_properties(tests/cuda/numerics/test_cuda_multiblock_diffusion.c
     PROPERTIES LANGUAGE CXX COMPILE_FLAGS "${arch_cuda_host_language_option}")
 target_compile_features(arch_cuda_multiblock_diffusion PRIVATE cxx_std_20)
 target_include_directories(arch_cuda_multiblock_diffusion PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
 target_link_libraries(arch_cuda_multiblock_diffusion PRIVATE
-    arch_cuda_backend arch_solver_dispatch)
+    arch_build_contract arch_cuda_backend arch_solver_dispatch)
 add_executable(arch_cuda_multiblock_burn
     tests/cuda/microphysics/burn/test_cuda_multiblock_burn.cu)
 set_source_files_properties(tests/cuda/microphysics/burn/test_cuda_multiblock_burn.cu
     PROPERTIES LANGUAGE CXX COMPILE_FLAGS "${arch_cuda_host_language_option}")
 target_compile_features(arch_cuda_multiblock_burn PRIVATE cxx_std_20)
 target_include_directories(arch_cuda_multiblock_burn PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
 target_compile_definitions(arch_cuda_multiblock_burn PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(arch_cuda_multiblock_burn PRIVATE
-    arch_klu arch_cuda_backend arch_solver_dispatch arch_driver_runtime)
+    arch_build_contract arch_klu arch_cuda_backend arch_solver_dispatch arch_driver_runtime)
 add_executable(arch_cuda_store_lifecycle
     tests/cuda/runtime/test_cuda_store_lifecycle.cpp)
 target_compile_features(arch_cuda_store_lifecycle PRIVATE cxx_std_20)
 target_include_directories(arch_cuda_store_lifecycle PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
 target_link_libraries(arch_cuda_store_lifecycle PRIVATE
-    arch_cuda_backend arch_solver_dispatch CUDA::cudart)
+    arch_build_contract arch_cuda_backend arch_solver_dispatch CUDA::cudart)
 add_executable(arch_cuda_amr_exchange
     tests/cuda/amr/test_cuda_amr_exchange.cpp)
 target_compile_features(arch_cuda_amr_exchange PRIVATE cxx_std_20)
 target_include_directories(arch_cuda_amr_exchange PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
 target_link_libraries(arch_cuda_amr_exchange PRIVATE
-    arch_cuda_backend arch_solver_dispatch CUDA::cudart)
+    arch_build_contract arch_cuda_backend arch_solver_dispatch CUDA::cudart)
 add_executable(arch_cuda_diffusion_rkl_parity
     tests/cuda/numerics/test_diffusion_rkl_parity.cu
     tests/cuda/numerics/test_diffusion_rkl_tabular.cu)

@@ -5,8 +5,11 @@
 function(arch_configure_host_test target)
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_include_directories(${target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${ARCH_CUSTOM_REGISTRY_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests" ${ARGN})
+    target_link_libraries(${target} PRIVATE arch_build_contract)
     if(WIN32)
         target_sources(${target} PRIVATE ${arch_windows_resource_sources})
     endif()
@@ -100,27 +103,25 @@ set_tests_properties(tooling_contracts PROPERTIES
 
 # Syntax is checked before any model, EOS or device resource is constructed.
 add_executable(arch_config_input_records tests/host/io/test_config_input_records.cpp)
-target_link_libraries(arch_config_input_records PRIVATE arch_build_contract)
+arch_configure_host_test(arch_config_input_records)
 add_test(NAME config_input_records COMMAND arch_config_input_records
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration")
 
 add_executable(arch_input_resolution tests/host/core/test_input_resolution.cpp)
-target_link_libraries(arch_input_resolution PRIVATE arch_build_contract)
+arch_configure_host_test(arch_input_resolution)
 add_test(NAME input_resolution COMMAND arch_input_resolution
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration")
 
 add_executable(arch_case_configuration tests/host/core/test_case_configuration.cpp
     src/core/config/CompositionInput.cpp)
-target_link_libraries(arch_case_configuration PRIVATE arch_build_contract)
+arch_configure_host_test(arch_case_configuration)
 add_test(NAME case_configuration COMMAND arch_case_configuration)
 
 add_executable(arch_configuration_input tests/host/core/test_configuration_input.cpp
     src/core/config/CompositionInput.cpp src/core/files/FileFingerprint.cpp)
-target_include_directories(arch_configuration_input PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/simulation" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+arch_configure_host_test(arch_configuration_input "${CMAKE_CURRENT_SOURCE_DIR}/simulation")
 target_compile_definitions(arch_configuration_input PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(arch_configuration_input PRIVATE arch_build_contract)
 add_test(NAME configuration_input COMMAND arch_configuration_input
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration")
 
@@ -143,25 +144,20 @@ target_sources(arch_curvilinear_metrics PRIVATE src/physics/boundary/PhysicalBou
 # The real hydro policy instantiates SelfGravity stage/source calls. Reuse its
 # existing production owner rather than test-local definitions or stubs.
 target_link_libraries(arch_curvilinear_metrics PRIVATE arch_gravity_cpu)
-target_include_directories(arch_compensated_sum PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_compile_features(arch_compensated_sum PRIVATE cxx_std_20)
+arch_configure_host_test(arch_compensated_sum)
 add_test(NAME compensated_sum COMMAND arch_compensated_sum)
 add_executable(arch_sparse_ode_continuation tests/host/burn/test_sparse_ode_continuation.cpp)
-target_include_directories(arch_sparse_ode_continuation PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(arch_sparse_ode_continuation PRIVATE arch_build_contract)
+arch_configure_host_test(arch_sparse_ode_continuation)
 add_test(NAME sparse_ode_continuation COMMAND arch_sparse_ode_continuation)
 add_executable(arch_sparse_residual tests/host/numerics/test_sparse_residual.cpp)
-target_link_libraries(arch_sparse_residual PRIVATE arch_build_contract)
+arch_configure_host_test(arch_sparse_residual)
 add_test(NAME sparse_residual COMMAND arch_sparse_residual)
 add_executable(arch_checkpoint_conservation_metrics tests/host/io/test_checkpoint_conservation_metrics.cpp)
-target_include_directories(arch_checkpoint_conservation_metrics PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(arch_checkpoint_conservation_metrics PRIVATE arch_build_contract)
+arch_configure_host_test(arch_checkpoint_conservation_metrics)
 add_test(NAME checkpoint_conservation_metrics COMMAND arch_checkpoint_conservation_metrics)
 add_executable(arch_burn_mainline_reference
     tests/host/burn/test_burn_mainline_reference.cpp src/core/files/FileFingerprint.cpp)
-target_include_directories(arch_burn_mainline_reference PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_compile_features(arch_burn_mainline_reference PRIVATE cxx_std_20)
-target_link_libraries(arch_burn_mainline_reference PRIVATE arch_build_contract)
+arch_configure_host_test(arch_burn_mainline_reference)
 target_compile_definitions(arch_burn_mainline_reference PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 # This independent stiff reference evaluates full networks many times. Keep
@@ -529,7 +525,8 @@ set_tests_properties(self_gravity_physics PROPERTIES TIMEOUT 300 ENVIRONMENT "OM
 # installed publisher, and neither target links numerical or scientific I/O code.
 if(WIN32)
     add_executable(arch_windows_build_publish_test src/core/files/WindowsBuildPublish.cpp)
-    target_link_libraries(arch_windows_build_publish_test PRIVATE ntdll advapi32)
+    target_include_directories(arch_windows_build_publish_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(arch_windows_build_publish_test PRIVATE arch_build_contract ntdll advapi32)
     target_compile_definitions(arch_windows_build_publish_test PRIVATE
         _WIN32_WINNT=0x0A00 ARCH_BUILD_PUBLISH_TEST)
     target_link_options(arch_windows_build_publish_test PRIVATE

@@ -1,20 +1,9 @@
-# Collect application sources and establish the shared compilation contract.
+# Declare layered static targets and establish the shared compilation contract.
 # Target ownership stays in the project directory, including when tests are off.
 
 include(GNUInstallDirs)
 find_package(Threads REQUIRED)
 
-set(APP_SRC_DIRS
-    "src/api"
-    "src/core"
-    "src/interface"
-    "src/physics"
-    "src/numerics"
-    "src/io"
-    "simulation"
-)
-
-set(ARCH_APPLICATION_SOURCES src/main.cpp)
 set(ARCH_BUILTIN_CUSTOM_NETWORK_ROOT
     "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/network/custom")
 file(REAL_PATH "${ARCH_BUILTIN_CUSTOM_NETWORK_ROOT}"
@@ -35,37 +24,23 @@ if(custom_root_contains_project OR
         "inside the source tree, must stay under src/physics/network/custom; "
         "use an external directory for audit builds")
 endif()
-foreach(dir IN LISTS APP_SRC_DIRS)
-    file(GLOB_RECURSE dir_srcs CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/${dir}/*.cpp")
-    foreach(candidate_source IN LISTS dir_srcs)
-        file(REAL_PATH "${candidate_source}" candidate_source_real)
-        cmake_path(IS_PREFIX ARCH_BUILTIN_CUSTOM_NETWORK_ROOT_REAL
-            "${candidate_source_real}" NORMALIZE source_in_builtin_custom_root)
-        cmake_path(IS_PREFIX ARCH_CUSTOM_NETWORK_ROOT_REAL
-            "${candidate_source_real}" NORMALIZE source_in_configured_custom_root)
-        if(NOT source_in_builtin_custom_root AND
-           NOT source_in_configured_custom_root)
-            list(APPEND ARCH_APPLICATION_SOURCES "${candidate_source}")
-        endif()
-    endforeach()
-endforeach()
+
+file(GLOB_RECURSE ARCH_CASE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/simulation/*.cpp")
+list(SORT ARCH_CASE_SOURCES)
 
 # Bind reviewed unit evidence to the case source actually compiled. Edits
 # invalidate evidence until Core re-audits it; no declarations in user cases.
-foreach(case_source IN LISTS ARCH_APPLICATION_SOURCES)
-    if(case_source MATCHES "/simulation/.*\\.cpp$")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${case_source}")
-        file(SHA256 "${case_source}" case_source_sha256)
-        set_property(SOURCE "${case_source}" APPEND PROPERTY COMPILE_DEFINITIONS
-            ARCH_CASE_SOURCE_SHA256="${case_source_sha256}")
-    endif()
+foreach(case_source IN LISTS ARCH_CASE_SOURCES)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${case_source}")
+    file(SHA256 "${case_source}" case_source_sha256)
+    set_property(SOURCE "${case_source}" APPEND PROPERTY COMPILE_DEFINITIONS
+        ARCH_CASE_SOURCE_SHA256="${case_source_sha256}")
     # Same-directory boundary helpers carry their own digest, kept separate
     # from the case digest so neither literal identity is combined.
     get_filename_component(case_source_name "${case_source}" NAME)
     if(case_source_name STREQUAL "physical_boundary.cpp" OR
        case_source_name STREQUAL "gravity_boundary.cpp")
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${case_source}")
         file(SHA256 "${case_source}" boundary_source_sha256)
         set_property(SOURCE "${case_source}" APPEND PROPERTY COMPILE_DEFINITIONS
             ARCH_BOUNDARY_SOURCE_SHA256="${boundary_source_sha256}")
@@ -74,8 +49,46 @@ endforeach()
 
 include("${CMAKE_CURRENT_LIST_DIR}/../CustomNetworks.cmake")
 
-list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
-    "/src/physics/boundary/PhysicalBoundaryHandler\\.cpp$")
+set(ARCH_CORE_SOURCES
+    src/core/config/CompositionInput.cpp
+    src/core/config/ConfigurationIdentity.cpp
+    src/core/files/BuildIdentity.cpp
+    src/core/files/FileFingerprint.cpp
+    src/interface/ProblemGenerator.cpp)
+
+set(ARCH_NUMERICS_SOURCES
+    src/numerics/elliptic/CartesianPoisson.cpp
+    src/numerics/elliptic/CompositePoisson.cpp
+    src/numerics/multigrid/HostMultigrid.cpp
+    src/numerics/multigrid/CompositeMultigrid.cpp
+    src/numerics/multigrid/CompositeExecution.cpp)
+
+set(ARCH_GRAVITY_CPU_SOURCES
+    src/physics/gravity/GravityBoundary.cpp
+    src/physics/gravity/GravityExecution.cpp
+    src/physics/gravity/UniformGravity.cpp
+    src/physics/gravity/self/GravityWorkspace.cpp
+    src/physics/gravity/self/SelfGravity.cpp
+    src/physics/gravity/self/GravityUserBoundary.cpp)
+
+set(ARCH_PHYSICS_SOURCES
+    src/physics/eos/eosdispatch.cpp
+    src/physics/eos/sources/Tabular3DEOS.cpp
+    src/physics/eos/sources/Tabular4DEOS.cpp
+    src/physics/eos/sources/TabularBaryonSource.cpp
+    src/physics/eos/sources/TabularCompletion.cpp
+    src/physics/network/aprox13/NetAprox13.cpp
+    src/physics/network/aprox19/NetAprox19.cpp
+    src/physics/network/aprox21/NetAprox21.cpp
+    src/physics/network/iso7/NetIso7.cpp
+    src/core/problem/ProblemHelper.cpp
+    ${ARCH_CUSTOM_NETWORK_SOURCES})
+
+set(ARCH_IO_SOURCES
+    src/io/hdf5/HDF5Writer.cpp
+    src/io/chk/CheckpointCompatibility.cpp
+    src/io/chk/ChkIO.cpp
+    src/io/plot/PlotIO.cpp)
 
 # Runtime owns the concrete topology, boundary, and accounting implementations.
 # Keep lifecycle consumers independent of the policy-template dispatch archive.
@@ -87,43 +100,38 @@ set(ARCH_DRIVER_RUNTIME_SOURCES
     src/driver/runtime/DriverRegrid.cpp)
 
 # Dispatch sources stay in their own static target for template instantiation.
-set(DISPATCH_SRC_DIRS
-    "src/driver/dispatch/bindings"
-    "src/driver/dispatch/capability"
-)
-# Policy binding and its I/O/gravity adapters consume the shared Runtime owner.
 set(ARCH_DISPATCH_SOURCES
     src/driver/SolverDispatch.cpp
     src/driver/dispatch/ExecutionPreflight.cpp
+    src/driver/dispatch/bindings/DispatchHydro.cpp
+    src/driver/dispatch/capability/RuntimeProbe.cpp
     src/driver/io/DriverIO.cpp
     src/driver/stages/DriverBackendStartup.cpp
     src/driver/stages/GravityStage.cpp
     src/amr/elliptic/EllipticMeshAdapter.cpp)
-foreach(dir IN LISTS DISPATCH_SRC_DIRS)
-    file(GLOB dir_srcs CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/${dir}/*.cpp")
-    list(APPEND ARCH_DISPATCH_SOURCES ${dir_srcs})
-endforeach()
-# DiffFunction is a shared Host authority used by both the CPU driver and the
-# production CUDA backend. Compile it once as a narrow math leaf rather than
-# changing its language or duplicating it in CUDA targets.
-list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
-    "/src/numerics/diffusion/DiffFunction\\.cpp$")
+
+set(ARCH_API_SOURCES
+    src/api/configuration/Configuration.cpp
+    src/api/configuration/ParameterMetadata.cpp
+    src/api/configuration/PresentationMetadata.cpp
+    src/api/inspection/CaseInspection.cpp
+    src/api/inspection/CaseUnitEvidence.cpp
+    src/api/inspection/Discovery.cpp
+    src/api/inspection/ExecutionPreflight.cpp
+    src/api/preview/Preview.cpp
+    src/api/preview/PreviewCommand.cpp
+    src/api/preview/ResourceEstimates.cpp
+    src/api/preview/StateSnapshot.cpp
+    src/api/resources/WorkerLimits.cpp
+    src/api/session/PreviewSession.cpp)
+
+set(ARCH_APPLICATION_SOURCES src/main.cpp)
+
 # ==============================================================================
-# Target Definition & Properties
+# Shared Strict Floating-Point & Language Contract (Zero Include Directories)
 # ==============================================================================
-# Provider discovery runs after the consumers are declared. SparseWrap.cpp is
-# the sole translation unit that reads <klu.h>; consumers link arch_klu without
-# receiving SuiteSparse headers.
-list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
-    "/src/numerics/linalg/SparseWrap\\.cpp$")
 add_library(arch_build_contract INTERFACE)
 target_compile_features(arch_build_contract INTERFACE cxx_std_20)
-target_include_directories(arch_build_contract INTERFACE
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/cases
-    ${ARCH_CUSTOM_REGISTRY_DIR})
 target_compile_definitions(arch_build_contract INTERFACE
     ARCH_CUDA_BUILD_ENABLED=$<BOOL:${ARCH_ENABLE_CUDA}>)
 if(WIN32)
@@ -168,59 +176,92 @@ if(NOT MSVC)
         $<$<LINK_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-fno-fast-math;-fno-math-errno;-ffp-contract=off>
         $<$<LINK_LANG_AND_ID:CUDA,NVIDIA>:$<HOST_LINK:-fno-fast-math;-fno-math-errno;-ffp-contract=off>>)
 endif()
+
+# ==============================================================================
+# Unidirectional Layered Static Targets
+# ==============================================================================
 # Run identity has one compiled owner, keeping OS headers out of public headers
 # and consumers such as HighFive. It contains no numerical implementation.
-list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
-    "/src/core/files/RunIdentity\\.cpp$")
 add_library(arch_run_identity STATIC src/core/files/RunIdentity.cpp)
 target_include_directories(arch_run_identity PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_compile_features(arch_run_identity PRIVATE cxx_std_20)
+target_link_libraries(arch_run_identity PUBLIC arch_build_contract)
 if(WIN32)
     target_link_libraries(arch_run_identity PRIVATE bcrypt)
 endif()
 
-# Every ARCH target declared below consumes headers whose policy layout depends
-# on this generated registry and the build-feature macros populated later.
-# Keep one directory-wide contract instead of maintaining a fragile target list.
-link_libraries(arch_build_contract)
+add_library(arch_core STATIC ${ARCH_CORE_SOURCES})
+target_include_directories(arch_core PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_core PUBLIC arch_build_contract arch_run_identity)
 
-add_library(arch_klu STATIC
-    src/numerics/linalg/SparseWrap.cpp)
+# SparseWrap.cpp is the sole translation unit that reads <klu.h>; consumers link
+# arch_klu without receiving SuiteSparse headers.
+add_library(arch_klu STATIC src/numerics/linalg/SparseWrap.cpp)
+target_include_directories(arch_klu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(arch_klu PUBLIC arch_build_contract)
 
-add_library(arch_diffusion_math STATIC
-    src/numerics/diffusion/DiffFunction.cpp)
+# DiffFunction is a shared Host authority used by both the CPU driver and the
+# production CUDA backend.
+add_library(arch_diffusion_math STATIC src/numerics/diffusion/DiffFunction.cpp)
+target_include_directories(arch_diffusion_math PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(arch_diffusion_math PUBLIC arch_build_contract)
 
-# One compiled owner for domain gravity; also available to policy/lifecycle tests.
-set(ARCH_GRAVITY_CPU_SOURCES
-    src/numerics/elliptic/CartesianPoisson.cpp src/numerics/elliptic/CompositePoisson.cpp
-    src/numerics/multigrid/HostMultigrid.cpp src/numerics/multigrid/CompositeMultigrid.cpp
-    src/numerics/multigrid/CompositeExecution.cpp
-    src/physics/gravity/GravityBoundary.cpp
-    src/physics/gravity/GravityExecution.cpp
-    src/physics/gravity/self/GravityWorkspace.cpp src/physics/gravity/self/SelfGravity.cpp
-    src/physics/gravity/self/GravityUserBoundary.cpp)
-foreach(source IN LISTS ARCH_GRAVITY_CPU_SOURCES)
-    list(REMOVE_ITEM ARCH_APPLICATION_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
-endforeach()
-add_library(arch_gravity_cpu STATIC ${ARCH_GRAVITY_CPU_SOURCES})
-target_link_libraries(arch_gravity_cpu PUBLIC arch_build_contract)
-add_library(arch_driver_runtime STATIC ${ARCH_DRIVER_RUNTIME_SOURCES})
-target_link_libraries(arch_driver_runtime
-    PUBLIC arch_build_contract
-    PRIVATE arch_diffusion_math)
-add_library(arch_solver_dispatch STATIC ${ARCH_DISPATCH_SOURCES})
-target_link_libraries(arch_solver_dispatch
-    PUBLIC arch_build_contract
-    PRIVATE arch_driver_runtime arch_diffusion_math arch_gravity_cpu arch_run_identity arch_klu)
+add_library(arch_numerics STATIC ${ARCH_NUMERICS_SOURCES})
+target_include_directories(arch_numerics PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_numerics PUBLIC arch_build_contract arch_core arch_diffusion_math arch_klu)
 
-# The Windows Host process entry point is never part of the numerical CLI.
-list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
-    "/src/api/resources/WindowsProcess\\.cpp$")
-list(FILTER ARCH_APPLICATION_SOURCES EXCLUDE REGEX
-    "/src/core/files/WindowsBuildPublish\\.cpp$")
-add_executable(ARCH ${ARCH_APPLICATION_SOURCES})
+# One compiled owner for domain gravity; also available to policy/lifecycle tests.
+add_library(arch_gravity_cpu STATIC ${ARCH_GRAVITY_CPU_SOURCES})
+target_include_directories(arch_gravity_cpu PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_gravity_cpu PUBLIC arch_build_contract arch_numerics)
+
+add_library(arch_physics STATIC ${ARCH_PHYSICS_SOURCES})
+target_include_directories(arch_physics PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_physics PUBLIC arch_build_contract arch_core arch_numerics arch_gravity_cpu)
+
+add_library(arch_io STATIC ${ARCH_IO_SOURCES})
+target_include_directories(arch_io PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_io PUBLIC arch_build_contract arch_core arch_numerics arch_physics)
+
+add_library(arch_driver_runtime STATIC ${ARCH_DRIVER_RUNTIME_SOURCES})
+target_include_directories(arch_driver_runtime PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_driver_runtime PUBLIC arch_build_contract arch_core arch_numerics)
+
+add_library(arch_solver_dispatch STATIC ${ARCH_DISPATCH_SOURCES})
+target_include_directories(arch_solver_dispatch PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_solver_dispatch
+    PUBLIC arch_build_contract arch_driver_runtime arch_io arch_physics arch_numerics arch_core)
+
+add_library(arch_api STATIC ${ARCH_API_SOURCES})
+target_include_directories(arch_api PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_api
+    PUBLIC arch_build_contract arch_solver_dispatch arch_driver_runtime arch_physics arch_core)
+
+# User cases under simulation/ compile exclusively against the public include/
+# surface with zero direct visibility into internal src/ directories.
+add_library(arch_cases OBJECT ${ARCH_CASE_SOURCES})
+target_include_directories(arch_cases PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(arch_cases PRIVATE arch_build_contract)
+
+add_executable(ARCH ${ARCH_APPLICATION_SOURCES} $<TARGET_OBJECTS:arch_cases>)
+target_include_directories(ARCH PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${ARCH_CUSTOM_REGISTRY_DIR}")
 if(WIN32)
     # One application entry encoding; numerical and file-format owners are shared.
     target_sources(ARCH PRIVATE ${arch_windows_resource_sources})
@@ -228,14 +269,16 @@ if(WIN32)
     # Host runners; it does not link the solver or implement another workflow.
     add_executable(arch_windows_process src/api/resources/WindowsProcess.cpp
         ${arch_windows_resource_sources})
-    target_link_libraries(arch_windows_process PRIVATE advapi32 shell32 ole32 uuid)
+    target_include_directories(arch_windows_process PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(arch_windows_process PRIVATE arch_build_contract advapi32 shell32 ole32 uuid)
     target_compile_definitions(arch_windows_process PRIVATE _WIN32_WINNT=0x0A00)
     target_link_options(arch_windows_process PRIVATE
         $<$<CXX_COMPILER_ID:GNU>:-municode>)
     # Opaque manifest publication stays in Core file primitives, outside the solver.
     add_executable(arch_windows_build_publish src/core/files/WindowsBuildPublish.cpp
         ${arch_windows_resource_sources})
-    target_link_libraries(arch_windows_build_publish PRIVATE ntdll advapi32)
+    target_include_directories(arch_windows_build_publish PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(arch_windows_build_publish PRIVATE arch_build_contract ntdll advapi32)
     target_compile_definitions(arch_windows_build_publish PRIVATE _WIN32_WINNT=0x0A00)
     target_link_options(arch_windows_build_publish PRIVATE
         $<$<CXX_COMPILER_ID:GNU>:-municode>)
@@ -270,21 +313,11 @@ if(ARCH_EMIT_LINK_DEPENDENCIES)
     target_link_options(ARCH PRIVATE "LINKER:--dependency-file=ARCH.link.d")
 endif()
 
-target_link_libraries(ARCH PRIVATE arch_solver_dispatch arch_run_identity arch_klu)
-target_link_libraries(ARCH PRIVATE Threads::Threads)
+target_link_libraries(ARCH PRIVATE arch_build_contract arch_api arch_solver_dispatch Threads::Threads)
 if(CMAKE_DL_LIBS)
     target_link_libraries(arch_driver_runtime PRIVATE ${CMAKE_DL_LIBS})
     target_link_libraries(arch_solver_dispatch PRIVATE ${CMAKE_DL_LIBS})
 endif()
-
-foreach(target ARCH arch_driver_runtime arch_solver_dispatch)
-    target_compile_features(${target} PRIVATE cxx_std_20)
-    target_include_directories(${target} PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_SOURCE_DIR}/cases
-        ${ARCH_CUSTOM_REGISTRY_DIR}
-    )
-endforeach()
 
 # Each owner gets a private PCH with the existing STL header contract.
 # Separate PCH ownership avoids reversing Runtime's dependency on dispatch.
@@ -295,10 +328,6 @@ set(ARCH_DRIVER_COMMON_PCH_HEADERS
 foreach(target arch_driver_runtime arch_solver_dispatch)
     target_precompile_headers(${target} PRIVATE ${ARCH_DRIVER_COMMON_PCH_HEADERS})
 endforeach()
-
-# Runtime and dispatch use the same Release optimization and configuration-specific IPO
-# as the application. There is no lower-optimization policy matrix override;
-# build concurrency, rather than runtime optimization, bounds build memory.
 
 set_target_properties(ARCH PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${ARCH_RUNTIME_OUTPUT_DIRECTORY}")
 

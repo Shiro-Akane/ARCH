@@ -449,7 +449,7 @@ class PrivateFixtureRecipeTests(unittest.TestCase):
         self.assertNotIn('"ninja","-t","commands","ARCH"', runner)
 
     def test_provider_objects_follow_fixture_and_leave_libraries_in_original_order(self):
-        providers = ["/build/CMakeFiles/ARCH.dir/src/io/plot/PlotIO.cpp.o",
+        providers = ["/build/CMakeFiles/arch_io.dir/src/io/plot/PlotIO.cpp.o",
                      "/build/CMakeFiles/arch_solver_dispatch.dir/src/driver/io/DriverIO.cpp.o"]
         original = fixture_build.fixture_link_recipe(self.link_line(), self.originals,
             Path("/private/0.o"), Path("/private/exe"))
@@ -552,11 +552,11 @@ class PrivateProviderReuseTests(unittest.TestCase):
         self.build = self.root / "build"
         self.build.mkdir()
         self.name = "src/core/files/FileFingerprint.cpp"
-        self.owner = "ARCH"
+        self.owner = "arch_core"
         self.source = self.root / self.name
         self.source.parent.mkdir(parents=True)
         self.source.write_text("synthetic compile metadata input; never compiled\n")
-        self.object = self.build / "CMakeFiles/ARCH.dir" / (self.name + ".o")
+        self.object = self.build / "CMakeFiles/arch_core.dir" / (self.name + ".o")
         self.object.parent.mkdir(parents=True)
         self.object.write_bytes(b"synthetic object identity; never linked")
         self.controls = ["/usr/bin/c++", "-DARCH_CUDA_BUILD_ENABLED=0", "-DARCH_HAS_KLU=1",
@@ -588,6 +588,7 @@ class PrivateProviderReuseTests(unittest.TestCase):
         for mapping in ({"src/main.cpp": "ARCH"}, {"src/driver/runtime/DriverRuntime.cpp": "ARCH"},
                         {"src/driver/runtime/DriverBoundaryDiagnostics.cpp": "arch_driver_runtime"},
                         {"src/physics/boundary/PhysicalBoundaryHandler.cpp": "ARCH"},
+                        {self.name: "ARCH"},
                         {self.name: "arch_preview_cellular_reference"},
                         {"src/driver/dispatch/bindings/DispatchHydro.cpp": "arch_solver_dispatch"}):
             with self.subTest(mapping=mapping), self.assertRaisesRegex(RuntimeError, "unapproved"):
@@ -595,7 +596,7 @@ class PrivateProviderReuseTests(unittest.TestCase):
 
     def test_wrong_directory_missing_source_or_object_escape_fail_before_use(self):
         for entry in ({**self.entry, "directory": str(self.root)},
-                      {**self.entry, "output": "CMakeFiles/ARCH.dir/../../../escape.o"}):
+                      {**self.entry, "output": "CMakeFiles/arch_core.dir/../../../escape.o"}):
             with self.subTest(entry=entry), self.assertRaisesRegex(RuntimeError, "another build"):
                 self.select([entry])
         self.object.unlink()
@@ -837,7 +838,7 @@ class PrivateFixtureFreshnessTests(unittest.TestCase):
                 self.check()
 
     def test_selected_object_targets_share_canonical_no_work_metadata_check(self):
-        targets = ["CMakeFiles/ARCH.dir/src/io/chk/ChkIO.cpp.o",
+        targets = ["CMakeFiles/arch_io.dir/src/io/chk/ChkIO.cpp.o",
                    "CMakeFiles/arch_solver_dispatch.dir/src/driver/io/DriverIO.cpp.o"]
         self.expected_targets += targets
         with mock.patch.object(fixture_build, "_metadata_command", side_effect=self.metadata):
@@ -845,7 +846,7 @@ class PrivateFixtureFreshnessTests(unittest.TestCase):
         self.assertEqual(result["dryRunArgv"][3:], ["-n", *self.expected_targets])
 
     def test_stale_selected_object_is_not_rebuilt_or_accepted(self):
-        target = "CMakeFiles/ARCH.dir/src/io/chk/ChkIO.cpp.o"
+        target = "CMakeFiles/arch_io.dir/src/io/chk/ChkIO.cpp.o"
         self.expected_targets += [target]
         self.dry_output = "[1/1] Building CXX object " + target + "\n"
         with mock.patch.object(fixture_build, "_metadata_command", side_effect=self.metadata), \
