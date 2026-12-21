@@ -47,6 +47,9 @@ struct RepairView {
     double* values = nullptr;
     int species = 0;
     static constexpr int fixed_size = 10;
+    static constexpr int event_count_index = 0;
+    static constexpr int volume_index = 1;
+    static constexpr int first_trigger_cell_index = 9;
     /** Accumulate one repair statistic on host or device. */
     ARCH_INLINE void add(int index, double value) const {
         if (!values) return;
@@ -111,6 +114,18 @@ struct RepairBudget {
     void reset(int species) { *this = RepairBudget(species); }
     /** Borrow the compact accounting row for a worker or kernel. */
     RepairView view() { return {values.data(), species()}; }
+    /** Total number of floor-repair events accumulated in this budget. */
+    double event_count() const noexcept {
+        return values.size() > RepairView::event_count_index
+            ? values[RepairView::event_count_index] : 0.0;
+    }
+    /** True when at least one floor-repair event has been recorded. */
+    bool has_events() const noexcept { return event_count() > 0.0; }
+    /** Local linear cell offset of the first triggering repair event. */
+    int first_trigger_cell() const noexcept {
+        return values.size() > RepairView::first_trigger_cell_index
+            ? static_cast<int>(values[RepairView::first_trigger_cell_index]) : 0;
+    }
     /** Merge a block budget while retaining the first triggering location. */
     void combine(const RepairBudget& other, double weight = 1.0) {
         if (values.size() < other.values.size()) values.resize(other.values.size(), 0.0);

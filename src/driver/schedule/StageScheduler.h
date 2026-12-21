@@ -17,7 +17,9 @@
 
 #pragma once
 #include <functional>
+#include <optional>
 
+#include "driver/dispatch/capability/ResolvedExecutionPlan.h"
 #include "driver/runtime/StateResidency.h"
 #include "physics/boundary/BoundaryFlux.h"
 
@@ -49,6 +51,8 @@ struct StageDescriptor {
     bool refresh_ghost_after = false;
     // Time of the input state relative to the beginning of the Hydro step.
     double input_time_fraction = 0.0;
+    // Adjoint conservation gain of stage floor repairs in the final step state.
+    double repair_weight = 1.0;
 };
 
 /** Compare the complete prepared stage, keeping source quadrature separate from repair weights. */
@@ -91,27 +95,28 @@ inline HydroPlan make_hydro_plan(HydroMethod method)
     case HydroMethod::Euler:
         return {method,
                 {{1, StateSlot::Current, StateSlot::Current,
-                  StateSlot::Next, 0.0, 1.0, 1.0, true, false}},
+                  StateSlot::Next, 0.0, 1.0, 1.0, true, false, 0.0, 1.0}},
                 {StateSlot::Next, StateSlot::Current, StateSlot::Scratch},
                 true};
     case HydroMethod::RK2:
         return {method,
                 {{1, StateSlot::Current, StateSlot::Current,
-                  StateSlot::Scratch, 0.0, 1.0, 0.5, true, true},
+                  StateSlot::Scratch, 0.0, 1.0, 0.5, true, true, 0.0, 0.5},
                  {2, StateSlot::Current, StateSlot::Scratch,
-                  StateSlot::Next, 0.5, 0.5, 0.5, true, false, 1.0}},
+                  StateSlot::Next, 0.5, 0.5, 0.5, true, false, 1.0, 1.0}},
                 {StateSlot::Next, StateSlot::Current, StateSlot::Scratch},
                 true};
     case HydroMethod::RK3:
         return {method,
                 {{1, StateSlot::Current, StateSlot::Current,
-                  StateSlot::Scratch, 0.0, 1.0, 1.0 / 6.0, true, true},
+                  StateSlot::Scratch, 0.0, 1.0, 1.0 / 6.0, true, true, 0.0,
+                  1.0 / 6.0},
                  {2, StateSlot::Current, StateSlot::Scratch,
                   StateSlot::Next, 3.0 / 4.0, 1.0 / 4.0, 1.0 / 6.0,
-                  true, true, 1.0},
+                  true, true, 1.0, 2.0 / 3.0},
                  {3, StateSlot::Current, StateSlot::Next,
                   StateSlot::Scratch, 1.0 / 3.0, 2.0 / 3.0,
-                  2.0 / 3.0, true, false, 0.5}},
+                  2.0 / 3.0, true, false, 0.5, 1.0}},
                 {StateSlot::Scratch, StateSlot::Next, StateSlot::Current},
                 true};
     }
@@ -1018,4 +1023,38 @@ state::CompletionToken complete_boundary(
         context, handles, slot, version, std::forward<Boundary>(boundary));
 }
 
+/** Map the resolved time-integrator identifier to the shared Hydro stage plan enum. */
+inline HydroMethod resolve_hydro_method(dispatch::TimeIntegratorId selected)
+{
+    switch (selected) {
+    case dispatch::TimeIntegratorId::Euler: return HydroMethod::Euler;
+    case dispatch::TimeIntegratorId::Rk2: return HydroMethod::RK2;
+    case dispatch::TimeIntegratorId::Rk3: return HydroMethod::RK3;
+    }
+    throw std::logic_error("Hydro received an invalid time integrator");
+}
+
+/** Map the resolved diffusion policy identifier to the shared RKL stage engine. */
+inline std::optional<RklMethod> resolve_rkl_method(
+    bool enabled, dispatch::DiffusionIntegratorId selected)
+{
+    using dispatch::DiffusionIntegratorId;
+    if (!enabled) {
+        if (selected != DiffusionIntegratorId::None)
+            throw std::logic_error("disabled diffusion received an active plan");
+        return std::nullopt;
+    }
+    switch (selected) {
+    case DiffusionIntegratorId::Rkl1: return RklMethod::RKL1;
+    case DiffusionIntegratorId::Rkl2: return RklMethod::RKL2;
+    case DiffusionIntegratorId::None:
+        throw std::logic_error("enabled diffusion received an inactive plan");
+    }
+    throw std::logic_error("enabled diffusion received an invalid resolved route");
+}
+
 } // namespace arch::scheduler
+
+namespace Numerics::Diffusion {
+using arch::scheduler::resolve_rkl_method;
+} // namespace Numerics::Diffusion

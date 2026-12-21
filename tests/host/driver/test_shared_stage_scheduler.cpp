@@ -589,7 +589,8 @@ void test_hydro_and_rkl_descriptor_fingerprints()
            "Euler slot route");
     expect(euler.stages[0].old_weight == 0.0
                && euler.stages[0].update_weight == 1.0
-               && euler.stages[0].flux_register_weight == 1.0,
+               && euler.stages[0].flux_register_weight == 1.0
+               && euler.stages[0].repair_weight == 1.0,
            "Euler weights");
     expect(euler.final_rotation.current_from == StateSlot::Next
                && euler.final_rotation.next_from == StateSlot::Current
@@ -601,18 +602,21 @@ void test_hydro_and_rkl_descriptor_fingerprints()
     expect(rk2.stages.size() == 2, "RK2 stage count");
     expect(rk2.stages[0].output_slot == StateSlot::Scratch
                && rk2.stages[0].refresh_ghost_after
-               && rk2.stages[0].flux_register_weight == 0.5,
+               && rk2.stages[0].flux_register_weight == 0.5
+               && rk2.stages[0].repair_weight == 0.5,
            "RK2 stage 1 fingerprint");
     expect(rk2.stages[1].input_slot == StateSlot::Scratch
                && rk2.stages[1].output_slot == StateSlot::Next
                && rk2.stages[1].old_weight == 0.5
                && rk2.stages[1].update_weight == 0.5
+               && rk2.stages[1].repair_weight == 1.0
                && !rk2.stages[1].refresh_ghost_after,
            "RK2 stage 2 fingerprint");
 
     const HydroPlan rk3 = make_hydro_plan(HydroMethod::RK3);
     expect(rk3.stages.size() == 3, "RK3 stage count");
     expect(rk3.stages[0].flux_register_weight == 1.0 / 6.0
+               && rk3.stages[0].repair_weight == 1.0 / 6.0
                && rk3.stages[0].stage == 1
                && rk3.stages[0].input_slot == StateSlot::Current
                && rk3.stages[0].output_slot == StateSlot::Scratch
@@ -621,11 +625,13 @@ void test_hydro_and_rkl_descriptor_fingerprints()
                && rk3.stages[1].output_slot == StateSlot::Next
                && rk3.stages[1].old_weight == 3.0 / 4.0
                && rk3.stages[1].update_weight == 1.0 / 4.0
+               && rk3.stages[1].repair_weight == 2.0 / 3.0
                && rk3.stages[2].stage == 3
                && rk3.stages[2].input_slot == StateSlot::Next
                && rk3.stages[2].output_slot == StateSlot::Scratch
                && rk3.stages[2].old_weight == 1.0 / 3.0
-               && rk3.stages[2].update_weight == 2.0 / 3.0,
+               && rk3.stages[2].update_weight == 2.0 / 3.0
+               && rk3.stages[2].repair_weight == 1.0,
            "RK3 stage fingerprints");
     expect(rk3.final_rotation.current_from == StateSlot::Scratch
                && rk3.final_rotation.next_from == StateSlot::Next
@@ -2026,8 +2032,10 @@ void test_driver_production_ledger_wiring()
 void test_euler_production_lane_uses_shared_plan()
 {
     const std::string source = read_source(
-        "src/numerics/integrator/TimeIntegratorEuler.h");
-    expect(source.find("execute_euler_lane(") != std::string::npos,
+        "src/numerics/integrator/HostHydroIntegrator.h");
+    expect(source.find("execute_hydro_lane(") != std::string::npos
+               && source.find("using SolverEuler = HostHydroIntegrator<arch::scheduler::HydroMethod::Euler>;")
+                      != std::string::npos,
            "Euler production consumes its runtime-tested seam");
     expect(source.find("descriptor.old_slot") != std::string::npos
                && source.find("descriptor.input_slot") != std::string::npos
@@ -2041,8 +2049,10 @@ void test_euler_production_lane_uses_shared_plan()
 void test_rk2_production_lane_uses_shared_plan()
 {
     const std::string source = read_source(
-        "src/numerics/integrator/TimeIntegratorRK2.h");
-    expect(source.find("execute_rk2_lane(") != std::string::npos,
+        "src/numerics/integrator/HostHydroIntegrator.h");
+    expect(source.find("execute_hydro_lane(") != std::string::npos
+               && source.find("using SolverRK2 = HostHydroIntegrator<arch::scheduler::HydroMethod::RK2>;")
+                      != std::string::npos,
            "RK2 production consumes its runtime-tested seam");
     expect(source.find("execute_stage(") == std::string::npos
                && source.find("rotate_slots(") == std::string::npos,
@@ -2052,8 +2062,10 @@ void test_rk2_production_lane_uses_shared_plan()
 void test_rk3_production_lane_uses_shared_plan()
 {
     const std::string source = read_source(
-        "src/numerics/integrator/TimeIntegratorRK3.h");
-    expect(source.find("execute_rk3_lane(") != std::string::npos,
+        "src/numerics/integrator/HostHydroIntegrator.h");
+    expect(source.find("execute_hydro_lane(") != std::string::npos
+               && source.find("using SolverRK3 = HostHydroIntegrator<arch::scheduler::HydroMethod::RK3>;")
+                      != std::string::npos,
            "RK3 production consumes its runtime-tested seam");
     expect(source.find("execute_stage(") == std::string::npos
                && source.find("rotate_slots(") == std::string::npos,
@@ -2062,7 +2074,8 @@ void test_rk3_production_lane_uses_shared_plan()
 
 void test_rkl_production_lanes_use_shared_plan()
 {
-    const auto driver = read_source("src/driver/stages/DriverStages.h");
+    const auto driver = read_source("src/driver/stages/DriverStages.h")
+        + read_source("src/driver/stages/HostStageExecutor.h");
     const auto stages = read_source("src/numerics/diffusion/DiffusionAMRStages.h");
     expect(driver.find("Numerics::Diffusion::advance_single_rkl(") != std::string::npos
                && driver.find("Numerics::Diffusion::advance_amr_rkl(") != std::string::npos
@@ -2105,39 +2118,33 @@ void test_production_lane_fingerprints_and_authority_absence()
     expect(energy_read != std::string::npos && energy_read < registration_apply
                && registration_apply < receipt_commit,
            "caller-owned Energy is gathered before registration and committed only after it succeeds");
-    const std::string euler = read_source(
-        "src/numerics/integrator/TimeIntegratorEuler.h");
-    const std::string rk2 = read_source(
-        "src/numerics/integrator/TimeIntegratorRK2.h");
-    const std::string rk3 = read_source(
-        "src/numerics/integrator/TimeIntegratorRK3.h");
-    for (const std::string* lane : {&euler, &rk2, &rk3}) {
-        const auto domain = lane->find("require_hydro_geometry_domain(");
-        const auto clear = lane->find("amr_ctrl.flux_register.Clear()");
+    const std::string host_hydro = read_source(
+        "src/numerics/integrator/HostHydroIntegrator.h");
+    {
+        const auto domain = host_hydro.find("require_hydro_geometry_domain(");
+        const auto clear = host_hydro.find("amr_ctrl.flux_register.Clear()");
         expect(domain != std::string::npos && clear != std::string::npos && domain < clear
-                   && lane->find("require_hydro_geometry_domain(amr_ctrl,boundary_condition,hydro)")
+                   && host_hydro.find("require_hydro_geometry_domain(amr_ctrl, boundary_condition, hydro)")
                         != std::string::npos,
                "actual solver and domain preflight precede register mutation");
-        expect(source_occurrences(*lane, "execute_stage(") == 0
-                   && source_occurrences(*lane, "rotate_slots(") == 0,
-               "each Hydro adapter delegates scheduler ordering");
-        expect(source_occurrences(*lane, "amr_ctrl.ApplyReflux(dt,&amr::Block::fluid_state)") == 1,
-               "each Hydro physical adapter supplies one reflux callback");
-        expect(source_occurrences(*lane, "require_hydro_geometry_domain(") == 1
-                   && source_occurrences(*lane, "TimeIntegration::synchronize_domain_boundary(") == 1
-                   && lane->find("output_member, binding.handles)") != std::string::npos
-                   && source_occurrences(*lane, "ghost_exchange.ExecuteExchange(") == 0,
-               "each Host Hydro lane passes its actual slot/handles to the shared boundary owner");
-        expect(lane->find("hydro_boundary_state_member(output)") != std::string::npos,
+        expect(source_occurrences(host_hydro, "execute_stage(") == 0
+                   && source_occurrences(host_hydro, "rotate_slots(") == 0,
+               "Hydro adapter delegates scheduler ordering");
+        expect(source_occurrences(host_hydro, "amr_ctrl.ApplyReflux(dt, &amr::Block::fluid_state)") == 1,
+               "Hydro physical adapter supplies one reflux callback");
+        expect(source_occurrences(host_hydro, "require_hydro_geometry_domain(") == 1
+                   && source_occurrences(host_hydro, "TimeIntegration::synchronize_domain_boundary(") == 1
+                   && host_hydro.find("output_member, binding.handles)") != std::string::npos
+                   && source_occurrences(host_hydro, "ghost_exchange.ExecuteExchange(") == 0,
+               "Host Hydro lane passes its actual slot/handles to the shared boundary owner");
+        expect(host_hydro.find("hydro_boundary_state_member(output)") != std::string::npos,
                "post-reflux boundary synchronization names its actual state slot");
-        expect(source_occurrences(*lane, "publish_completed_interior(") == 0,
+        expect(source_occurrences(host_hydro, "publish_completed_interior(") == 0,
                "Hydro adapters cannot publish around the scheduler seam");
-        expect(lane->find("descriptor.old_slot") != std::string::npos
-                   && lane->find("descriptor.input_slot")
-                          != std::string::npos
-                   && lane->find("descriptor.output_slot")
-                          != std::string::npos,
-               "each Hydro physical route consumes descriptor slots");
+        expect(host_hydro.find("descriptor.old_slot") != std::string::npos
+                   && host_hydro.find("descriptor.input_slot") != std::string::npos
+                   && host_hydro.find("descriptor.output_slot") != std::string::npos,
+               "Hydro physical route consumes descriptor slots");
     }
 
 
@@ -2272,11 +2279,7 @@ void test_production_lane_fingerprints_and_authority_absence()
                &&boundary_owner.find("complete_boundary(*context, stage_handles, slot, version,")
                    !=std::string::npos,
            "Driver boundary publication retains the requested slot's exact interior version");
-    expect(euler.find("std::vector<StageDescriptor>") == std::string::npos
-               && rk2.find("std::vector<StageDescriptor>")
-                      == std::string::npos
-               && rk3.find("std::vector<StageDescriptor>")
-                      == std::string::npos,
+    expect(host_hydro.find("std::vector<StageDescriptor>") == std::string::npos,
            "Hydro adapters contain no second descriptor table");
 
     const std::string scheduler = read_source("src/driver/schedule/StageScheduler.h");

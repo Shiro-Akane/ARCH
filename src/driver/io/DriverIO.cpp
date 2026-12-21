@@ -232,7 +232,7 @@ void DriverIO::write_measurements(std::span<const CudaDiffusionScheduleRecord> c
                << ctrl.repairs.position[1] << "," << ctrl.repairs.position[2] << "\n";
         // Buffered text failures must propagate before announcing diagnostics.
         close_diagnostic(report, "state repair diagnostics");
-        std::cout << "[State] floor repairs=" << ctrl.repairs.values[0]
+        std::cout << "[State] floor repairs=" << ctrl.repairs.event_count()
                   << " delta_mass=" << ctrl.repairs.values[2]
                   << " delta_energy=" << ctrl.repairs.values[7] << std::endl;
     }

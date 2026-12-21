@@ -36,22 +36,12 @@
 #include "driver/dispatch/ExecutionPreflight.h"
 #include "driver/dispatch/PolicyDescriptor.h"
 
-// Integrator-specific translation units expose these narrow dispatch entries.
-void Dispatch_Euler(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
-                    const RunState&,
-                    const arch::dispatch::ExecutionPreflight&,
-                    arch::dispatch::StartupOrder&,
-                    const arch::boundary::UserBoundarySelection&);
-void Dispatch_RK2(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
-                  const RunState&,
-                  const arch::dispatch::ExecutionPreflight&,
-                  arch::dispatch::StartupOrder&,
-                  const arch::boundary::UserBoundarySelection&);
-void Dispatch_RK3(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
-                  const RunState&,
-                  const arch::dispatch::ExecutionPreflight&,
-                  arch::dispatch::StartupOrder&,
-                  const arch::boundary::UserBoundarySelection&);
+// Single policy-binding translation unit instantiates the EOS x Flux matrix once.
+void DispatchHydro(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
+                   const RunState&,
+                   const arch::dispatch::ExecutionPreflight&,
+                   arch::dispatch::StartupOrder&,
+                   const arch::boundary::UserBoundarySelection&);
 
 namespace
 {
@@ -280,20 +270,5 @@ void DispatchSolver(ProblemGenerator &problem,
                   << " (CFL_diff = " << config.physics.diffusion.diff_cfl << ")" << std::endl;
     }
 
-    if (plan.time_integrator == arch::dispatch::TimeIntegratorId::Rk2)
-    {
-        Dispatch_RK2(amr_ctrl, runtime, run_state, preflight, startup_order, boundary_selection);
-    }
-    else if (plan.time_integrator == arch::dispatch::TimeIntegratorId::Rk3)
-    {
-        Dispatch_RK3(amr_ctrl, runtime, run_state, preflight, startup_order, boundary_selection);
-    }
-    else if (plan.time_integrator == arch::dispatch::TimeIntegratorId::Euler)
-    {
-        Dispatch_Euler(amr_ctrl, runtime, run_state, preflight, startup_order, boundary_selection);
-    }
-    else
-    {
-        throw std::logic_error("resolved time integrator has no dispatcher");
-    }
+    DispatchHydro(amr_ctrl, runtime, run_state, preflight, startup_order, boundary_selection);
 }

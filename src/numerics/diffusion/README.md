@@ -11,9 +11,10 @@ grid and AMR hierarchy.
   cylindrical metric gradients, face traction, geometry and work with their row bounds.
 - [DiffFunction.h](DiffFunction.h) and [DiffFunction.cpp](DiffFunction.cpp) own
   RKL stage selection and recurrence coefficients.
-- [DiffDispatch.h](DiffDispatch.h) binds the registered diffusion policy to the
-  shared scheduler method at startup. The driver uses this selection for its
-  timestep bound and each diffusion half-step.
+- [StageScheduler.h](../../driver/schedule/StageScheduler.h) maps the registered
+  diffusion policy (`resolve_rkl_method`) to the shared scheduler method at
+  startup. The driver uses this selection for its timestep bound and each
+  diffusion half-step.
 - [DiffusionAMRStages.h](DiffusionAMRStages.h) advances a single host block or
   the AMR hierarchy using that method. The composite path synchronizes ghosts
   and refluxes coarse-fine interfaces at every stage.

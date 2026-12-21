@@ -11,7 +11,7 @@
 #include "driver/dispatch/capability/ResolvedExecutionPlan.h"
 #include "driver/dispatch/capability/RuntimeProbe.h"
 #include "numerics/burnsolver/BurnDispatch.h"
-#include "numerics/diffusion/DiffDispatch.h"
+#include "driver/schedule/StageScheduler.h"
 #include "physics/gravity/GravityDispatch.h"
 
 #include <cstdlib>

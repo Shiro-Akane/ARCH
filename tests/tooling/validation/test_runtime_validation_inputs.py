@@ -589,7 +589,7 @@ class PrivateProviderReuseTests(unittest.TestCase):
                         {"src/driver/runtime/DriverBoundaryDiagnostics.cpp": "arch_driver_runtime"},
                         {"src/physics/boundary/PhysicalBoundaryHandler.cpp": "ARCH"},
                         {self.name: "arch_preview_cellular_reference"},
-                        {"src/driver/dispatch/bindings/Dispatch_RK3.cpp": "arch_solver_dispatch"}):
+                        {"src/driver/dispatch/bindings/DispatchHydro.cpp": "arch_solver_dispatch"}):
             with self.subTest(mapping=mapping), self.assertRaisesRegex(RuntimeError, "unapproved"):
                 self.select(mapping=mapping)
 

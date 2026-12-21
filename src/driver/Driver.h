@@ -24,8 +24,8 @@
 #include "driver/stages/GravityStage.h"
 #include "driver/io/DriverIO.h"
 #include "amr/refinement/RefinementThermodynamics.h"
+#include "driver/schedule/StageScheduler.h"
 #include "numerics/curvilinear/GridMetrics.h"
-#include "numerics/diffusion/DiffDispatch.h"
 #include "numerics/state/StateAdmissibility.h"
 #include <iostream>
 #include <limits>
@@ -137,15 +137,11 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
     bool has_burn = config.physics.burn.use_burn;
     bool has_diff = config.physics.diffusion.use_diffusion;
 
-    // JENS startup workflow: the CPU consumes accepted Host Current before
-    // backend construction; CUDA first uploads and publishes resident Current,
-    // then the same Runtime owner acquires its accepted Device lease. Neither
-    // route borrows stale Host storage after a device publication.
-    if (backend.resolved_backend == arch::dispatch::ComputeBackend::Cpu)
-        runtime.ensure_jeans_resolution(ctrl.step_count, ctrl.t_current);
+    // JENS startup workflow: once the selected backend has started (uploading
+    // resident Current on CUDA or retaining accepted Host Current on CPU), the
+    // unified Runtime owner qualifies Jeans resolution against active storage.
     start_compute_backend(runtime, eos, plan, backend, startup_order);
-    if (backend.resolved_backend == arch::dispatch::ComputeBackend::Cuda)
-        runtime.ensure_jeans_resolution(ctrl.step_count, ctrl.t_current);
+    runtime.ensure_jeans_resolution(ctrl.step_count, ctrl.t_current);
     GravityStage gravity_stage(runtime, gravity);
     {
         CpuStageTimer timed(cpu_stages, CpuStage::Gravity, time_cpu_stages);

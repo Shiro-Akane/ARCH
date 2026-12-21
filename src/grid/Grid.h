@@ -226,6 +226,29 @@ public:
                                         GetCellCenterY(j), GetCellCenterZ(k));
     }
 
+    /**
+     * @brief Unravel a padded linear cell offset (i + j*stride_y + k*stride_z) into (i, j, k).
+     */
+    void UnravelIndex(int linear_cell, int& i, int& j, int& k) const noexcept
+    {
+        k = linear_cell / stride_z;
+        const int remainder = linear_cell - k * stride_z;
+        j = remainder / stride_y;
+        i = remainder - j * stride_y;
+    }
+
+    /**
+     * @brief Return physical coordinates for one padded linear cell offset.
+     */
+    PointCoords GetPhysicalCoordsFromLinearIndex(int linear_cell) const
+    {
+        int i = 0;
+        int j = 0;
+        int k = 0;
+        UnravelIndex(linear_cell, i, j, k);
+        return GetPhysicalCoords(i, j, k);
+    }
+
     // Shared coordinate expansion for grid cells and initial-preview samples.
     // This does not allocate a grid or change sampling resolution.
     static PointCoords PhysicalCoordsFromNative(int dim, const std::string &geometry,
