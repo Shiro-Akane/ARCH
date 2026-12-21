@@ -16,22 +16,14 @@
 
 #include <cmath>
 #include <limits>
-#include "physics/constant/PhysicalConstants.h"
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include "amr/topology/AmrDefines.h"
-#include "data/GlobalDefs.h"
-#include "numerics/curvilinear/GridGeometryView.h"
-
-// One physical point expressed in each supported coordinate system.
-struct PointCoords
-{
-    double x, y, z;            // Cartesian
-    double r, theta, phi;      // Spherical
-    double r_cy, phi_cy, z_cy; // Cylindrical
-};
+#include "../amr/topology/AmrDefines.h"
+#include "../data/GlobalDefs.h"
+#include "../data/PointCoords.h"
+#include "../numerics/curvilinear/GridGeometryView.h"
+#include "../physics/constant/PhysicalConstants.h"
 
 // Grid Setup
 struct Grid

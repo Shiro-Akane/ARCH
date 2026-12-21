@@ -25,7 +25,7 @@
 #include "core/config/ConfigurationInput.h"
 #include "core/files/BuildIdentity.h"
 #include "core/files/FileFingerprint.h"
-#include "driver/dispatch/PolicyDescriptor.h"
+#include "core/policy/PolicyIds.h"
 
 namespace arch::config {
 namespace {
@@ -133,10 +133,8 @@ void declared_values(Record& record, const SimConfig& config,
 }
 
 /** Use the canonical name of the actual resolved policy, never infer it from a request alias. */
-template<class Policies>
-std::string policy(typename Policies::id_type id)
+std::string require_canonical_policy(std::string_view name)
 {
-    const auto name=arch::dispatch::canonical_policy_name<Policies>(id);
     if(name.empty())throw std::invalid_argument("Unknown resolved output policy identity");
     return std::string(name);
 }
@@ -320,15 +318,15 @@ io::PlotSourceIdentity make_plot_source_identity(
     Record runtime("arch-resolved-execution-1","resolved-execution.version");
     result.resolved_backend=backend==ComputeBackend::Cuda?"cuda":"cpu";
     runtime.add("backend",result.resolved_backend);
-    runtime.add("flux",policy<FluxPolicies>(plan.flux));
-    runtime.add("reconstruction",policy<ReconstructionPolicies>(plan.reconstruction));
-    runtime.add("limiter",policy<LimiterPolicies>(plan.limiter));
-    runtime.add("time",policy<TimeIntegratorPolicies>(plan.time_integrator));
-    runtime.add("eos",policy<EosPolicies>(plan.eos));
-    runtime.add("network",policy<NetworkPolicies>(plan.network));
-    runtime.add("ode",policy<OdeSolverPolicies>(plan.ode_solver));
-    runtime.add("linear",policy<LinearSolverPolicies>(plan.linear_solver));
-    runtime.add("diffusion",policy<DiffusionIntegratorPolicies>(plan.diffusion_integrator));
+    runtime.add("flux",require_canonical_policy(canonical_flux_name(plan.flux)));
+    runtime.add("reconstruction",require_canonical_policy(canonical_reconstruction_name(plan.reconstruction)));
+    runtime.add("limiter",require_canonical_policy(canonical_limiter_name(plan.limiter)));
+    runtime.add("time",require_canonical_policy(canonical_time_integrator_name(plan.time_integrator)));
+    runtime.add("eos",require_canonical_policy(canonical_eos_name(plan.eos)));
+    runtime.add("network",require_canonical_policy(canonical_network_name(plan.network)));
+    runtime.add("ode",require_canonical_policy(canonical_ode_solver_name(plan.ode_solver)));
+    runtime.add("linear",require_canonical_policy(canonical_linear_solver_name(plan.linear_solver)));
+    runtime.add("diffusion",require_canonical_policy(canonical_diffusion_integrator_name(plan.diffusion_integrator)));
     runtime.add("boundary-identity",provenance.boundary_identity);
     result.effective_config_record+=runtime.text();
     result.effective_config_sha256=arch::core::string_sha256(result.effective_config_record);

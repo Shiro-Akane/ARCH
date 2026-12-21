@@ -1366,7 +1366,7 @@ directory inventories.
 | Area | Primary files |
 | --- | --- |
 | application entry | `src/main.cpp` |
-| parameter loading | `src/io/ConfigParser.h`, `src/core/config/RuntimeParams.h` |
+| parameter loading | `src/core/config/ConfigParser.h`, `src/core/config/RuntimeParams.h` |
 | case registration/public facade | `src/core/config/UserInterface.h`, `ProblemRegistry.h`, `ProblemHelper.h/.cpp` |
 | case adapter | `src/interface/GenericProblem.h`, `ProblemGenerator.h` |
 | case-facing data | `src/data/UserTypes.h`, `GlobalDefs.h`, `physics/species/Species.h` |

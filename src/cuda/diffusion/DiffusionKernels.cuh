@@ -33,8 +33,7 @@
 #include "cuda/hydro/GridGeometryAdapter.cuh"
 #include "cuda/runtime/amr/CudaBackendAmrFlux.h"
 #include "cuda/runtime/diffusion/CudaBackendDiffusion.h"
-#include "numerics/diffusion/DiffFlux.h"
-#include "numerics/diffusion/DiffusionAMRStages.h"
+#include "numerics/diffusion/DiffFluxMath.h"
 #include "physics/species/Species.h"
 
 namespace arch::cuda

@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include "amr/AMRControl.h"
 #include "driver/DriverUtils.h"
 #include "interface/ProblemGenerator.h"
 #include "physics/boundary/PhysicalBoundaryHandler.h"

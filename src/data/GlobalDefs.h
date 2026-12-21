@@ -23,12 +23,12 @@
 #include <type_traits>
 #include <vector>
 
-#include "core/ArchPortability.h"
-#include "core/config/ParameterKeys.h"
-#include "data/StateDiagnostics.h"
-#include "data/MaterialValue.h"
-#include "interface/PreviewMetadata.h"
-#include "physics/constant/PhysicalConstants.h"
+#include "../core/ArchPortability.h"
+#include "../core/config/ParameterKeys.h"
+#include "StateDiagnostics.h"
+#include "MaterialValue.h"
+#include "../interface/PreviewMetadata.h"
+#include "../physics/constant/PhysicalConstants.h"
 
 class RuntimeParams;
 namespace arch::config { struct ConfigurationInput; }

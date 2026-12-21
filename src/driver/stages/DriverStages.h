@@ -25,11 +25,14 @@
 #include "numerics/diffusion/DiffusionAMRStages.h"
 #include "numerics/diffusion/DiffFunction.h"
 #include "numerics/integrator/IHydroSolver.h"
+#include "physics/boundary/PhysicalBoundaryHandler.h"
 #include "physics/gravity/IGravityPolicy.h"
-#if ARCH_CUDA_BUILD_ENABLED
-#include "cuda/common/CudaLaunchConfig.h"
-#include "cuda/runtime/CudaBackend.h"
-#endif
+
+struct IdealGas;
+class HelmEos;
+struct Tabular3DEOSHostView;
+struct Tabular4DEOSHostView;
+
 namespace arch::driver {
 using state::StateSlot;
 using scheduler::StageExecutionContext;
@@ -468,26 +471,16 @@ inline void advance_hydro(DriverRuntime& runtime, DriverStageWorkspace& workspac
     accepted.combine(reflux);
 }
 /** Instantiate and bind the selected backend after configuration validation. */
-template<class EosPolicy>
-void start_compute_backend(DriverRuntime& runtime, const EosPolicy& eos,
+void start_compute_backend(DriverRuntime& runtime, const IdealGas& eos,
     const dispatch::ResolvedExecutionPlan& plan,
-    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order)
-{
-    if (resolution.resolved_backend == dispatch::ComputeBackend::Cuda) {
-#if ARCH_CUDA_BUILD_ENABLED
-        const auto bindings = runtime.prepare_backend_bindings();
-        runtime.install_backend(cuda::make_cuda_backend(bindings, resolution.device.ordinal,
-            cuda::make_cuda_launch_config(plan, runtime.configuration()), runtime.species(), eos));
-        order.record(dispatch::StartupEvent::Constructed);
-        order.record(dispatch::StartupEvent::Allocated);
-        runtime.upload_initial_state();
-#else
-        throw std::logic_error("CUDA backend is unavailable");
-#endif
-    } else {
-        order.record(dispatch::StartupEvent::Constructed);
-        order.record(dispatch::StartupEvent::Allocated);
-    }
-    order.record(dispatch::StartupEvent::Running);
-}
+    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order);
+void start_compute_backend(DriverRuntime& runtime, const HelmEos& eos,
+    const dispatch::ResolvedExecutionPlan& plan,
+    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order);
+void start_compute_backend(DriverRuntime& runtime, const Tabular3DEOSHostView& eos,
+    const dispatch::ResolvedExecutionPlan& plan,
+    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order);
+void start_compute_backend(DriverRuntime& runtime, const Tabular4DEOSHostView& eos,
+    const dispatch::ResolvedExecutionPlan& plan,
+    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order);
 } // namespace arch::driver

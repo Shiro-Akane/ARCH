@@ -21,7 +21,7 @@
 #include <vector>
 
 #include "data/GlobalDefs.h"
-#include "io/ConfigParser.h"
+#include "core/config/ConfigParser.h"
 #include "core/config/StandardParameters.h"
 #include "core/config/ConfigValidation.h"
 #include "core/config/ConfigurationInput.h"

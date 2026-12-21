@@ -28,10 +28,10 @@
 #include <utility>
 #include <vector>
 
-#include "core/config/StandardParameters.h"
-#include "data/GlobalDefs.h"
-#include "physics/boundary/BoundaryTypes.h"
-#include "physics/species/Species.h"
+#include "../../core/config/StandardParameters.h"
+#include "../../data/GlobalDefs.h"
+#include "BoundaryTypes.h"
+#include "../species/Species.h"
 
 #ifndef ARCH_BOUNDARY_SOURCE_SHA256
 /** Build-time digest of a boundary source file; empty means "not supplied". */

@@ -7,8 +7,8 @@
  */
 #pragma once
 
-#include "core/config/InputResolution.h"
-#include "core/config/CompositionInput.h"
+#include "InputResolution.h"
+#include "CompositionInput.h"
 
 namespace arch::config {
 struct CaseParameter {

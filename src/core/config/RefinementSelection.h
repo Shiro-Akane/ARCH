@@ -18,8 +18,8 @@
 #include <string>
 #include <string_view>
 
-#include "data/GlobalDefs.h"
-#include "driver/dispatch/PolicyDescriptor.h"
+#include "../../data/GlobalDefs.h"
+#include "../policy/PolicyIds.h"
 
 namespace arch::config {
 /** Check the requested JENS route; this does not probe a device or certify EOS. */

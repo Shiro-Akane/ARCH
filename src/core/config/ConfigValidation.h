@@ -12,12 +12,11 @@
 
 #include <cmath>
 
-#include "amr/topology/Morton.h"
-#include "data/GlobalDefs.h"
-#include "driver/dispatch/PolicyDescriptor.h"
-#include "io/ConfigParser.h"
-#include "core/config/ScalarControlValidation.h"
-#include "core/config/ControlRelations.h"
+#include "../../amr/topology/Morton.h"
+#include "../../data/GlobalDefs.h"
+#include "ConfigParser.h"
+#include "ScalarControlValidation.h"
+#include "ControlRelations.h"
 
 namespace arch::config {
 // Shared by text parsing, direct C++ setup and runtime dispatch. Presentation

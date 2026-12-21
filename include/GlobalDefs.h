@@ -11,5 +11,5 @@
  */
 #pragma once
 
-#include "data/GlobalDefs.h"
-#include "physics/constant/PhysicalConstants.h"
+#include "../src/data/GlobalDefs.h"
+#include "../src/physics/constant/PhysicalConstants.h"

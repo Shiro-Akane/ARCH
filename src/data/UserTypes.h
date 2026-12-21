@@ -9,11 +9,11 @@
 #include <stdexcept>
 #include <vector>
 
-#include "data/GlobalDefs.h"
+#include "GlobalDefs.h"
+#include "PointCoords.h"
 
 // Forward declaration to avoid circular dependency
 struct SpeciesManager;
-struct PointCoords;
 
 /**
  * @struct PrimitiveData

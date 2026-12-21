@@ -426,7 +426,7 @@ endfunction()
 # Observed inputs and real Init sinks, separate from reviewed dimensional evidence.
 add_executable(arch_initialization_probe tests/api/inspection/test_initialization_probe.cpp
     src/api/configuration/ParameterMetadata.cpp src/api/inspection/CaseUnitEvidence.cpp
-    src/core/config/CompositionInput.cpp)
+    src/core/config/CompositionInput.cpp src/interface/ProblemGenerator.cpp)
 arch_configure_host_test(arch_initialization_probe)
 target_link_libraries(arch_initialization_probe PRIVATE arch_build_contract)
 add_test(NAME initialization_probe COMMAND arch_initialization_probe

@@ -10,7 +10,7 @@
 
 #pragma once
 
-#include "core/MathClassification.h"
+#include "../core/MathClassification.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -19,7 +19,7 @@
 #include <stdexcept>
 #include <vector>
 
-#include "core/ArchPortability.h"
+#include "../core/ArchPortability.h"
 
 namespace arch::state {
 // Exceptions cannot cross an OpenMP structured region. Workers preserve the

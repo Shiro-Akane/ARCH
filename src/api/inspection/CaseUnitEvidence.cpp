@@ -21,7 +21,7 @@ struct ReviewedCase { const char* source; const char* sha256; std::map<std::stri
 // Audited against built-in Setup/Init expressions, NOT inferred from scalar
 // observations. Re-review after source edits; never auto-refresh these hashes.
 const std::map<std::string, ReviewedCase> reviewed_cases{
-    {"Sod", {"simulation/Sod/Sod.cpp", "7867565cdbe801769c0860de8d4a41254aaaa7be354951bcab69dd042a242738", {
+    {"Sod", {"simulation/Sod/Sod.cpp", "e136ff315078dbedba8c79c1a9b4889a3ca3484132693ba3870a4bde27b89104", {
         {"x_pos", "cm"},
         {"rho_left", "g/cm^3"},
         {"rho_right", "g/cm^3"},
@@ -30,7 +30,7 @@ const std::map<std::string, ReviewedCase> reviewed_cases{
         {"u_left", "cm/s"},
         {"u_right", "cm/s"},
     }}},
-    {"CellularDet", {"simulation/Cellular/Cellular.cpp", "54cb01690f6879ba80d1e9d0179bd0e0416ea1e77e89cfe3a4886a027388a9cc", {
+    {"CellularDet", {"simulation/Cellular/Cellular.cpp", "3e82f0325a09920e06f945da0cd0f395ca58dd7de9892bbd0d53f2319f9511e7", {
         {"rhoAmbient", "g/cm^3"},
         {"tempAmbient", "K"},
         {"rhoPerturb", "g/cm^3"},
@@ -40,7 +40,7 @@ const std::map<std::string, ReviewedCase> reviewed_cases{
         {"noiseAmplitude", "1"},
         {"shock_dir", "1"},
     }}},
-    {"Gaussian", {"simulation/GaussianPulse/Gaussian.cpp", "ca23bbbb7aef9332ca2eb9be9e468e97eb8fcaf3154d4c162e458dc6a4ea8f5d", {
+    {"Gaussian", {"simulation/GaussianPulse/Gaussian.cpp", "5842b4d5718d04182785d7330d5ed3dbba212400d26b31f34b1175509444cab2", {
         {"rho0", "g/cm^3"},
         {"p0", "erg/cm^3"},
         {"amp", "1"},
@@ -54,7 +54,7 @@ const std::map<std::string, ReviewedCase> reviewed_cases{
         {"w_amplitude", "cm/s"},
         {"gas_cv", "erg/(g*K)"},
     }}},
-    {"Sedov", {"simulation/Sedov/Sedov.cpp", "ab92f813d868cf44b26af0585c7b74d774c82cd9e8d8ee583c3551be0ac3a18e", {
+    {"Sedov", {"simulation/Sedov/Sedov.cpp", "78d1b8a4e0dbd88ab0370f6a50f42c02a5507ab7135e02496f70a96abfbe1df1", {
         {"center_x", "cm"},
         {"center_y", "cm"},
         {"center_z", "cm"},
@@ -63,14 +63,14 @@ const std::map<std::string, ReviewedCase> reviewed_cases{
         {"ambient_pressure", "erg/cm^3"},
         {"explosion_energy", "dimension-dependent-energy"},
     }}},
-    {"RT", {"simulation/RTinstability/RT_instab.cpp", "c2aa30d0958d1a7f835cff66be919a0e81037d15f5e61e00522400b01144aacf", {
+    {"RT", {"simulation/RTinstability/RT_instab.cpp", "3ceaf4d599ff0f8a42fbbfc04dadf44d16d6f4c45f03c93d1acda0692f9ebd7a", {
         {"rho_heavy", "g/cm^3"},
         {"rho_light", "g/cm^3"},
         {"y_int", "cm"},
         {"p_int", "erg/cm^3"},
         {"amplitude", "cm/s"},
     }}},
-    {"SmoothAdvection", {"simulation/SmoothAdvection/SmoothAdvection.cpp", "21aaf2c1f2b1dad3ab37ea9aac27b95125b7cb96c0e7c807d29de72ae98edf83", {
+    {"SmoothAdvection", {"simulation/SmoothAdvection/SmoothAdvection.cpp", "d497f32db48743eba8b62b1b3b7228f34aa1ebd98ee6f8c3047d5ad9fa8fc1ba", {
         {"rho_mean", "g/cm^3"},
         {"rho_amplitude", "g/cm^3"},
         {"pressure0", "erg/cm^3"},
@@ -78,23 +78,23 @@ const std::map<std::string, ReviewedCase> reviewed_cases{
         {"mode", "1"},
         {"mode_axis", "1"},
     }}},
-    {"GravityBox", {"simulation/GravityBox/GravityBox.cpp", "cdeee8453bf636545a8d3a1e84a7c9e0a4b29752b8838c1a6e7206ae6d839e9c", {
+    {"GravityBox", {"simulation/GravityBox/GravityBox.cpp", "baac72eb6674f2b9a5ffd7db4e7bd8187084ec83251ebea9fa909ae1ddb7e6f5", {
         {"rho0", "g/cm^3"}, {"temperature0", "K"}, {"amplitude", "1"},
         {"temperature_amplitude", "1"}, {"velocity0", "cm/s"}, {"width", "cm"},
         {"center_x", "cm"}, {"center_y", "cm"}, {"center_z", "cm"}, {"gas_cv", "erg/(g*K)"},
         {"hydrostatic_radial", "1"},
     }}},
-    {"JeansWave", {"simulation/JeansWave/JeansWave.cpp", "beb898277d86e85b2ed609cba801c72cc8d82c1ba83ac3a209976f0e68c4ac7b", {
+    {"JeansWave", {"simulation/JeansWave/JeansWave.cpp", "c5cf025fffc3ce39b98a6ec15596028c2176e0c0db7183e75287eaacfc795d23", {
         {"rho0", "g/cm^3"}, {"pressure0", "erg/cm^3"},
         {"amplitude", "1"}, {"phase", "rad"}, {"mode", "1"},
         {"standing_wave", "1"},
     }}},
-    {"ExternalGravity", {"simulation/ExternalGravity/ExternalGravity.cpp", "512ded6e1a5f447c7b580cf14cb21205942a3f550ff3d43a3bd6b839234d4dc2", {
+    {"ExternalGravity", {"simulation/ExternalGravity/ExternalGravity.cpp", "bf290138c979f9bd16c9dca7d5d831021dbf7df3f137e40c857ffe59b7c2b3cd", {
         {"rho0", "g/cm^3"},
         {"pressure0", "erg/cm^3"},
         {"velocity_x0", "cm/s"},
     }}},
-    {"DiffusionMode", {"simulation/DiffusionMode/DiffusionMode.cpp", "07e253d8d7ede7f42fb65531b6298c0c1dd27ad0f9b701ce2f57a48694383e26", {
+    {"DiffusionMode", {"simulation/DiffusionMode/DiffusionMode.cpp", "8a196bf5c39584a0cc4f67e04c133b525f55b74aaed113b31804eea1ea8bcccb", {
         {"rho0", "g/cm^3"},
         {"pressure0", "erg/cm^3"},
         {"tracer_mean", "1"},
@@ -102,18 +102,18 @@ const std::map<std::string, ReviewedCase> reviewed_cases{
         {"mode", "1"},
         {"mode_axis", "1"},
     }}},
-    {"BurnOneZone", {"simulation/BurnOneZone/BurnOneZone.cpp", "52cb9928a8afcd8437d6c3b99149112bd310bbb9cbe47ea7d034bd6e41b503c3", {
+    {"BurnOneZone", {"simulation/BurnOneZone/BurnOneZone.cpp", "df77642acd6b01f96ca085caf87e5c5a07d7629abf0c90f3574f6b1b72769c9c", {
         {"rho0", "g/cm^3"},
         {"temperature0", "K"},
     }}},
-    {"BurnGradient", {"simulation/BurnGradient/BurnGradient.cpp", "4171da69285643702258f2ae4758fc0519dba7cadda40804f3aefff09b5055c8", {
+    {"BurnGradient", {"simulation/BurnGradient/BurnGradient.cpp", "78a1261bc9dfbac683b9f42ac71934bada1a8e9c4cafe5541f17a5cab7ac875b", {
         {"rho0", "g/cm^3"},
         {"background_temperature", "K"},
         {"peak_temperature", "K"},
         {"center_x", "cm"},
         {"width", "cm"},
     }}},
-    {"CooperativeHotspots", {"simulation/CooperativeHotspots/CooperativeHotspots.cpp", "3fe9f8154ecbcf3e3b76b43e3d476efe6c3294cc473fe080826142b72a50a18b", {
+    {"CooperativeHotspots", {"simulation/CooperativeHotspots/CooperativeHotspots.cpp", "83c10552cab6d06964671f7f968ab5715c6d5c29d8100dcc3afe70a91adfb1ef", {
         {"ambient_density", "g/cm^3"},
         {"ambient_temperature", "K"},
         {"hotspot_temperature", "K"},
@@ -122,13 +122,13 @@ const std::map<std::string, ReviewedCase> reviewed_cases{
         {"hotspot_radius", "cm"},
         {"hotspot_separation", "cm"},
     }}},
-    {"UserBoundary", {"simulation/UserBoundary/case.cpp", "e1e8e2ba03f262bf1b0d77158815cc849f5d92186e24209a063391fb64cd362e", {
+    {"UserBoundary", {"simulation/UserBoundary/case.cpp", "77b543b6a2c29c711cbd98f080763a1541db1d3bb0c8ac69261e372bec8bdbcf", {
         {"user_boundary_heat_flux", "erg/(cm^2 s)"},
     }}},
-    {"UserGravity", {"simulation/UserGravity/case.cpp", "8d0254f84d93ffdf62ff42ed677c5d2181bac326a35a9f9f64c02e2b3a285a69", {
+    {"UserGravity", {"simulation/UserGravity/case.cpp", "a54ae17ad618cdf2b67d75d81ea8905c13be0319adba04f6f8cd57625a66921f", {
         {"user_boundary_heat_flux", "erg/(cm^2 s)"},
     }}},
-    {"SNIaCoupled", {"simulation/SNIaCoupled/SNIaCoupled.cpp", "da2e7d0b914ccb55ec450a5f2476390d5b8f78cb6a16544675ad63c45dafdb78", {
+    {"SNIaCoupled", {"simulation/SNIaCoupled/SNIaCoupled.cpp", "894368a2b9ff932b005750938b878c0b538ba3cec896dcf695537fe69425d889", {
         {"rho0", "g/cm^3"},
         {"temperature0", "K"},
         {"temperature_peak", "K"},

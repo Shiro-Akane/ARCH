@@ -13,10 +13,10 @@
 #include <variant>
 #include <vector>
 
-#include "core/config/StandardParameters.h"
-#include "core/config/ScalarControlValidation.h"
-#include "core/config/ControlRelations.h"
-#include "driver/dispatch/PolicyDescriptor.h"
+#include "StandardParameters.h"
+#include "ScalarControlValidation.h"
+#include "ControlRelations.h"
+#include "../policy/PolicyIds.h"
 
 namespace arch::config {
 using InputValue = std::variant<int, double, bool, std::string>;
@@ -131,7 +131,7 @@ inline ConditionResult condition(InputCondition id, const StandardInputResolutio
     case C::Limiter: {
         const auto* text = get<std::string>(values, "reconstruct");
         if (!text) return unknown("reconstruct");
-        const auto selected = dispatch::parse_registered_policy<dispatch::ReconstructionPolicies>(*text);
+        const auto selected = dispatch::parse_reconstruction_id(*text);
         if (!selected.ok) return unknown("reconstruct");
         return known(selected.value == dispatch::ReconstructionId::Muscl);
     }
@@ -152,7 +152,7 @@ inline ConditionResult condition(InputCondition id, const StandardInputResolutio
         if (const auto* request = get<std::string>(values, "use_nse")) {
             if (dispatch::ascii_iequals(*request, "auto")) {
                 if (const auto* network = get<std::string>(values, "network_name")) {
-                    const auto selected = dispatch::parse_registered_policy<dispatch::NetworkPolicies>(*network);
+                    const auto selected = dispatch::parse_network_id(*network);
                     nse = selected.ok ? known(dispatch::network_supports_nse(selected.value)) : unknown("network_name");
                 } else nse = unknown("network_name");
             } else nse = known(dispatch::ascii_iequals(*request, "true"));
@@ -233,20 +233,19 @@ inline ConditionResult condition(InputCondition id, const StandardInputResolutio
 
 inline bool valid_option(const std::string& key, const std::string& text) {
     using namespace dispatch;
-    if (key == "solver") return parse_registered_policy<FluxPolicies>(text).ok;
-    if (key == "reconstruct") return parse_registered_policy<ReconstructionPolicies>(text).ok;
-    if (key == "limiter") return parse_registered_policy<LimiterPolicies>(text).ok;
-    if (key == "time_integrator") return parse_registered_policy<TimeIntegratorPolicies>(text).ok;
-    if (key == "network_name") return parse_registered_policy<NetworkPolicies>(text).ok;
-    if (key == "ode_solver") return parse_registered_policy<OdeSolverPolicies>(text).ok;
+    if (key == "solver") return parse_flux_id(text).ok;
+    if (key == "reconstruct") return parse_reconstruction_id(text).ok;
+    if (key == "limiter") return parse_limiter_id(text).ok;
+    if (key == "time_integrator") return parse_time_integrator_id(text).ok;
+    if (key == "network_name") return parse_network_id(text).ok;
+    if (key == "ode_solver") return parse_ode_solver_id(text).ok;
     if (key == "linear_solver") return parse_linear_solver_request(text).ok;
-    if (key == "diff_integrator") return parse_registered_policy<DiffusionIntegratorPolicies>(text).ok;
+    if (key == "diff_integrator") return parse_diffusion_integrator_id(text).ok;
     if (key == "compute_backend") return parse_compute_backend(text).ok;
     if (key == "geometry") return parse_geometry(text).ok;
     if (key == "gravity_type") return parse_gravity(text).ok;
     if (key.ends_with("_boundary_type")) return parse_boundary(text).ok;
-    if (key == "eos_type") return registration_matches<Tabular3DPolicy>(text)
-        || parse_registered_policy<EosPolicies>(text).ok;
+    if (key == "eos_type") return is_valid_eos_option(text);
     if (key == "gravity_boundary") return ascii_iequals(text, "periodic") || ascii_iequals(text, "isolated")
         || ascii_iequals(text, "dirichlet") || ascii_iequals(text, "neumann") || ascii_iequals(text, "user");
     if (key == "use_nse") return ascii_iequals(text, "true") || ascii_iequals(text, "false") || ascii_iequals(text, "auto");

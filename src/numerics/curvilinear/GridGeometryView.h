@@ -9,11 +9,11 @@
  */
 #pragma once
 
-#include "core/ArchPortability.h"
-#include "amr/topology/AmrDefines.h"
+#include "../../core/ArchPortability.h"
+#include "../../amr/topology/AmrDefines.h"
 #include <limits>
 #include <type_traits>
-#include "physics/constant/PhysicalConstants.h"
+#include "../../physics/constant/PhysicalConstants.h"
 
 #include <array>
 #include <cmath>

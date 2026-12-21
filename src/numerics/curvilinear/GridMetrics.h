@@ -19,8 +19,8 @@
 #include <stdexcept>
 #include <string>
 
-#include "grid/Grid.h"
-#include "numerics/curvilinear/GridGeometryView.h"
+#include "../../grid/Grid.h"
+#include "GridGeometryView.h"
 
 
 

@@ -31,7 +31,7 @@
 #include "driver/schedule/DriverControl.h"
 #include "driver/dispatch/PolicyDescriptor.h"
 #include "grid/Grid.h"
-#include "io/ConfigParser.h"
+#include "core/config/ConfigParser.h"
 #include "physics/diffusionCoe/diffusion_math.hpp"
 #include "physics/eos/eos_Utils.h"
 

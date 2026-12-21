@@ -23,7 +23,7 @@
 #include <variant>
 #include <vector>
 
-#include "io/ConfigParser.h"
+#include "../core/config/ConfigParser.h"
 
 struct PointCoords;
 struct PrimitiveData;

@@ -533,27 +533,6 @@ constexpr std::string_view canonical_policy_name(
     return {};
 }
 
-template <class T>
-struct ParseResult
-{
-    T value{};
-    bool ok = false;
-    std::string_view error{};
-};
-
-constexpr char ascii_lower(char value) noexcept
-{
-    return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
-}
-
-constexpr bool ascii_iequals(std::string_view left, std::string_view right) noexcept
-{
-    if (left.size() != right.size()) return false;
-    for (std::size_t i = 0; i < left.size(); ++i)
-        if (ascii_lower(left[i]) != ascii_lower(right[i])) return false;
-    return true;
-}
-
 template <class Registration>
 constexpr bool registration_matches(std::string_view value) noexcept
 {
@@ -710,14 +689,6 @@ constexpr bool network_requires_electron_chemical_potential(NetworkId id) noexce
     return false;
 }
 
-constexpr bool network_supports_nse(NetworkId id) noexcept
-{
-    constexpr auto descriptors = make_policy_descriptors<NetworkPolicies>();
-    for (const auto& descriptor : descriptors)
-        if (descriptor.id == id) return descriptor.supports_nse;
-    return false;
-}
-
 inline std::string_view network_nse_reason(NetworkId id) noexcept
 {
     // A metadata query needs no concrete-policy visitor. Keep the reason with
@@ -754,62 +725,6 @@ constexpr StaticRequirements static_requirements_for(typename List::id_type id) 
     for (const auto& descriptor : descriptors)
         if (descriptor.id == id) return descriptor.requirements;
     return {};
-}
-
-inline ParseResult<ComputeBackend> parse_compute_backend(std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "cpu")) return {ComputeBackend::Cpu, true, {}};
-    if (ascii_iequals(value, "cuda")) return {ComputeBackend::Cuda, true, {}};
-    if (ascii_iequals(value, "auto")) return {ComputeBackend::Auto, true, {}};
-    return {{}, false, "unknown compute backend"};
-}
-
-inline ParseResult<LinearSolverRequest> parse_linear_solver_request(
-    std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "auto"))
-        return {LinearSolverRequest::Auto, true, {}};
-    const auto parsed = parse_registered_policy<LinearSolverPolicies>(value);
-    if (!parsed.ok)
-        return {{}, false, "unknown linear solver"};
-    switch (parsed.value) {
-    case LinearSolverId::None:
-        return {LinearSolverRequest::None, true, {}};
-    case LinearSolverId::DenseLu:
-        return {LinearSolverRequest::DenseLu, true, {}};
-    case LinearSolverId::SparseKlu:
-        return {LinearSolverRequest::SparseKlu, true, {}};
-    case LinearSolverId::CuDss:
-        return {LinearSolverRequest::CuDss, true, {}};
-    }
-    return {{}, false, "unknown linear solver"};
-}
-
-inline ParseResult<GeometryId> parse_geometry(std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "cartesian")) return {GeometryId::Cartesian, true, {}};
-    if (ascii_iequals(value, "cylindrical")) return {GeometryId::Cylindrical, true, {}};
-    if (ascii_iequals(value, "spherical")) return {GeometryId::Spherical, true, {}};
-    return {{}, false, "unknown geometry"};
-}
-
-inline ParseResult<GravityId> parse_gravity(std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "none")) return {GravityId::None, true, {}};
-    if (ascii_iequals(value, "external")) return {GravityId::External, true, {}};
-    if (ascii_iequals(value, "self")) return {GravityId::Self, true, {}};
-    return {{}, false, "unknown gravity"};
-}
-
-inline ParseResult<BoundaryFeature> parse_boundary(std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "periodic")) return {BoundaryFeature::Periodic, true, {}};
-    if (ascii_iequals(value, "outflow") || ascii_iequals(value, "neumann")) return {BoundaryFeature::Outflow, true, {}};
-    if (ascii_iequals(value, "reflect") || ascii_iequals(value, "reflecting"))
-        return {BoundaryFeature::Reflecting, true, {}};
-    if (ascii_iequals(value, "user") || ascii_iequals(value, "inflow") || ascii_iequals(value, "dirichlet"))
-        return {BoundaryFeature::User, true, {}};
-    return {BoundaryFeature::Unknown, false, "unknown boundary"};
 }
 
 // The public "tabular" registration selects its concrete EOS from the source.

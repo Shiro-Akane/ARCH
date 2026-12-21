@@ -18,8 +18,8 @@
 #include <string_view>
 #include <vector>
 
-#include "interface/ProblemGenerator.h"
-#include "core/config/CaseConfiguration.h"
+#include "../../interface/ProblemGenerator.h"
+#include "../config/CaseConfiguration.h"
 
 namespace arch::preview {
 

@@ -434,6 +434,7 @@ set_target_properties(arch_cuda_backend PROPERTIES
     CUDA_STANDARD 20
     CUDA_STANDARD_REQUIRED ON
     INTERPROCEDURAL_OPTIMIZATION OFF)
+target_link_libraries(arch_solver_dispatch PRIVATE arch_cuda_backend)
 target_link_libraries(ARCH PRIVATE arch_cuda_backend)
 foreach(custom_id IN LISTS ARCH_CUSTOM_CUDA_IDS)
     set(custom_type "${ARCH_CUSTOM_TYPE_${custom_id}}")

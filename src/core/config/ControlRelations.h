@@ -13,10 +13,10 @@
 #include <string>
 #include <vector>
 #include <string_view>
-#include "amr/topology/Morton.h"
-#include "driver/dispatch/PolicyDescriptor.h"
-#include "numerics/curvilinear/GridMetrics.h"
-#include "physics/constant/PhysicalConstants.h"
+#include "../../amr/topology/Morton.h"
+#include "../policy/PolicyIds.h"
+#include "../../numerics/curvilinear/GridMetrics.h"
+#include "../../physics/constant/PhysicalConstants.h"
 
 namespace arch::config::relations {
 inline bool AtLeast(double value, double lower) { return value >= lower; }

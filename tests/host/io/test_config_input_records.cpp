@@ -7,7 +7,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
-#include "io/ConfigParser.h"
+#include "core/config/ConfigParser.h"
 
 namespace {
 void require(bool value, const char* message) {

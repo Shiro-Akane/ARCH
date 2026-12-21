@@ -7,6 +7,7 @@ find_package(Threads REQUIRED)
 set(APP_SRC_DIRS
     "src/api"
     "src/core"
+    "src/interface"
     "src/physics"
     "src/numerics"
     "src/io"
@@ -95,6 +96,7 @@ set(ARCH_DISPATCH_SOURCES
     src/driver/SolverDispatch.cpp
     src/driver/dispatch/ExecutionPreflight.cpp
     src/driver/io/DriverIO.cpp
+    src/driver/stages/DriverBackendStartup.cpp
     src/driver/stages/GravityStage.cpp
     src/amr/elliptic/EllipticMeshAdapter.cpp)
 foreach(dir IN LISTS DISPATCH_SRC_DIRS)

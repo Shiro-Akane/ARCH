@@ -997,7 +997,7 @@ Species/name, Species/A, Species/Z, Species/gamma, Species/Cv
 | 区域 | 主要文件 |
 | --- | --- |
 | 程序入口 | `src/main.cpp` |
-| 参数加载 | `src/io/ConfigParser.h`、`src/core/config/RuntimeParams.h` |
+| 参数加载 | `src/core/config/ConfigParser.h`、`src/core/config/RuntimeParams.h` |
 | 算例注册/公共门面 | `src/core/config/UserInterface.h`、`ProblemRegistry.h`、`ProblemHelper.h/.cpp` |
 | 算例适配 | `src/interface/GenericProblem.h`、`ProblemGenerator.h` |
 | 算例侧数据 | `src/data/UserTypes.h`、`GlobalDefs.h`、`physics/species/Species.h` |

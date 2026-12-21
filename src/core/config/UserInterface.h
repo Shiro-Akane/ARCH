@@ -17,13 +17,13 @@
 #define ARCH_CASE_SOURCE_SHA256 ""
 #endif
 
-#include "core/problem/ProblemHelper.h"
-#include "core/problem/ProblemRegistry.h"
+#include "../problem/ProblemHelper.h"
+#include "../problem/ProblemRegistry.h"
 
-#include "physics/boundary/UserBoundary.h"
+#include "../../physics/boundary/UserBoundary.h"
 
-#include "data/UserTypes.h"
-#include "interface/GenericProblem.h"
+#include "../../data/UserTypes.h"
+#include "../../interface/GenericProblem.h"
 
 /**
  * @brief Macro to register a problem setup automatically.

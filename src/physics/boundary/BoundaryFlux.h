@@ -17,7 +17,7 @@
 #include <memory>
 #include <vector>
 
-#include "core/ArchPortability.h"
+#include "../../core/ArchPortability.h"
 
 namespace arch::boundary {
 enum class BoundaryPurpose { Hydro, Diffusion, Gravity };

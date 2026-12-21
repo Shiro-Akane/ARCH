@@ -19,9 +19,9 @@
 #include <string_view>
 #include <variant>
 
-#include "data/GlobalDefs.h"
-#include "io/ConfigParser.h"
-#include "physics/constant/PhysicalConstants.h"
+#include "../../data/GlobalDefs.h"
+#include "ConfigParser.h"
+#include "../../physics/constant/PhysicalConstants.h"
 
 namespace arch::config {
 using DefaultValue = std::variant<int, double, bool, std::string_view>;
@@ -40,7 +40,7 @@ struct ParameterDefinition {
 };
 inline const std::array<ParameterDefinition, 96> standard_parameters{{
 #define ARCH_STANDARD_PARAMETER(...) {__VA_ARGS__},
-#include "core/config/StandardParameterEntries.inc"
+#include "StandardParameterEntries.inc"
 #undef ARCH_STANDARD_PARAMETER
 }};
 // Only this named allow-list can supply a missing value during v3 resolution.

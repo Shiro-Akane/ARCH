@@ -14,7 +14,7 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
-#include "data/MaterialValue.h"
+#include "../../data/MaterialValue.h"
 
 #include <limits>
 
@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-#include "core/ArchPortability.h"
+#include "../../core/ArchPortability.h"
 
 #ifndef EOS_INLINE
 #define EOS_INLINE inline
