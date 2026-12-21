@@ -34,6 +34,7 @@ struct SolverRK2
     static void solve(amr::AMRControl &amr_ctrl,
                       double dt,
                       BCPolicy &boundary_condition,
+                      const arch::scheduler::StageBinding &binding,
                       const Physical::Gravity::IGravityPolicy* gravity,
                       const Numerics::IHydroSolver* hydro,
                       const NumericsConfig &num_cfg)
@@ -49,7 +50,6 @@ struct SolverRK2
 
         using namespace arch::scheduler;
         using arch::state::StateSlot;
-        const StageBinding& binding = current_stage_binding();
         if (binding.handles.size() != active_blocks.size())
             throw std::logic_error("RK2 scheduler handle count mismatch");
         const auto state_for = [](amr::Block& block,

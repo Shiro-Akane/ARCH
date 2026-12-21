@@ -45,13 +45,14 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                     const Physical::Gravity::IGravityPolicy* gravity,
                     const BurnerHandle<EosPolicy> &burn,
                     const Numerics::IHydroSolver* hydro,
-                    void (*integrator_solve)(amr::AMRControl&, double, BCHandler&, const Physical::Gravity::IGravityPolicy*, const Numerics::IHydroSolver*, const NumericsConfig&),
+                    void (*integrator_solve)(amr::AMRControl&, double, BCHandler&, const arch::scheduler::StageBinding&, const Physical::Gravity::IGravityPolicy*, const Numerics::IHydroSolver*, const NumericsConfig&),
                     const std::string& integrator_name,
                     const arch::config::RuntimeConfiguration &runtime_config,
                     const RunState &start_state,
                     const io::CheckpointProvenance &checkpoint_provenance,
                     const arch::dispatch::ExecutionPreflight& preflight,
-                    arch::dispatch::StartupOrder& startup_order)
+                    arch::dispatch::StartupOrder& startup_order,
+                    const arch::boundary::ResolvedUserBoundaries& user_boundaries = {})
 {
     const auto& config = runtime_config.config();
     const auto& specs = runtime_config.species();
@@ -65,15 +66,15 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
 #endif
     arch::config::ValidateControls(config, specs.count());
     using namespace arch::driver;
-    using arch::scheduler::ScopedStageBinding;
+    using arch::scheduler::StageBinding;
     SimulationController ctrl(config, start_state);
-    BCHandler bc_handler{config};
+    BCHandler bc_handler{config, user_boundaries};
     bc_handler.bind(eos, specs);
     bc_handler.configure_stage(ctrl.t_current, arch::boundary::BoundaryPurpose::Hydro);
     // Runtime binds the receipt measure before initial budgets are combined.
     // Construction publishes no topology; the real bound EOS/BC initialization
     // below remains the sole authority for completed Native ghosts.
-    DriverRuntime runtime(amr_ctrl, bc_handler, config, specs, ctrl);
+    DriverRuntime runtime(amr_ctrl, bc_handler, config, specs, ctrl, user_boundaries);
     if (!config.io.restart)
         for (int id : amr_ctrl.tree->GetActiveBlocks()) ctrl.repairs.combine(amr_ctrl.pool->GetBlock(id).fluid_state.stage_repairs);
     amr::BindRefinementThermodynamics(*amr_ctrl.tree, eos);
@@ -211,10 +212,11 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                 stage_context.physical_boundary_preparation = [&](arch::state::StateSlot slot, double time,
                     arch::boundary::BoundaryPurpose purpose) {
                     stage_context.configure_boundary_context(time, purpose);
-                    runtime.ensure_fluid_ghosts(slot);
+                    runtime.ensure_fluid_ghosts(slot, time, purpose);
                 };
             runtime.bind_boundary_accounting(stage_context);
-            ScopedStageBinding stage_binding(stage_context, runtime.handles());
+            const StageBinding stage_binding(stage_context, runtime.handles());
+            (void)stage_binding;
             bool second_diffusion_half = false;
             execute_driver_macro_step(runtime,stage_context,hydro,has_burn,
                 [&](BurnHalf half,double half_dt,arch::state::CompletionToken token) {
@@ -225,7 +227,9 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                     if (second_diffusion_half && diffusion_method && bc_handler.has_user()) {
                         effective_dt_diff_fe = std::min(
                             effective_dt_diff_fe,
-                            evaluate_diffusion_forward_euler_dt(runtime, workspace, eos));
+                            evaluate_diffusion_forward_euler_dt(
+                                runtime, workspace, eos,
+                                stage_context.boundary_start_time));
                     }
                     second_diffusion_half = true;
                     advance_diffusion(runtime,workspace,stage_context,eos,diffusion_method,

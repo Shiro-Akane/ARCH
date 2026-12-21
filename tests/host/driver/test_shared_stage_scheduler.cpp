@@ -1961,24 +1961,16 @@ void test_scoped_production_context_binding()
     ReadyLedger ready(ExecutionSide::Host);
     StageExecutionContext context{ExecutionSide::Host, ready.ledger,
                                   ready.clock};
+    const std::vector<amr::BlockHandle> empty_handles;
+    expect_throws<std::invalid_argument>(
+        [&] { (void)StageBinding(context, empty_handles); },
+        "empty production handle span rejected");
     const std::vector handles{ready.handle};
-    expect_throws<std::logic_error>(
-        [] { (void)current_stage_binding(); },
-        "unbound production lane rejected");
-    {
-        ScopedStageBinding scope(context, handles);
-        const StageBinding& binding = current_stage_binding();
-        expect(&binding.context == &context, "scope exposes exact context");
-        expect(binding.handles.size() == 1
-                   && binding.handles.front() == ready.handle,
-               "scope exposes handles without pool ids");
-        expect_throws<std::logic_error>(
-            [&] { ScopedStageBinding nested(context, handles); },
-            "nested production binding rejected");
-    }
-    expect_throws<std::logic_error>(
-        [] { (void)current_stage_binding(); },
-        "scope restores unbound state");
+    const StageBinding binding(context, handles);
+    expect(&binding.context == &context, "explicit StageBinding exposes exact context");
+    expect(binding.handles.size() == 1
+               && binding.handles.front() == ready.handle,
+           "explicit StageBinding exposes handles without pool ids");
 }
 
 std::string read_source(const char* relative)
@@ -2022,7 +2014,7 @@ void test_driver_production_ledger_wiring()
                && source.find("topology_registry.commit_after_success(")
                       != std::string::npos,
            "Driver stages topology and commits only after finalization");
-    expect(source.find("ScopedStageBinding stage_binding")
+    expect(source.find("StageBinding stage_binding")
                != std::string::npos,
            "Driver binds one shared scheduler to production lanes");
     expect(source_occurrences(source, "execute_burn_first_lane(") == 1

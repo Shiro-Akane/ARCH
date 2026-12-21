@@ -49,14 +49,16 @@ StageExecutionContext DriverRuntime::stage_context()
 }
 /** Borrow core run owners and initialize state/version bookkeeping. */
 DriverRuntime::DriverRuntime(amr::AMRControl& control, BCHandler& boundaries,
-    const SimConfig& settings, const SpeciesManager& species, SimulationController& controller)
+    const SimConfig& settings, const SpeciesManager& species, SimulationController& controller,
+    const boundary::ResolvedUserBoundaries& user_boundaries)
     : amr_ctrl(control), bc_handler(boundaries), config(settings), specs(species), ctrl(controller),
       topology_registry(topology::TopologyDomainBounds{
           config.grid.dim,
           {static_cast<std::uint32_t>(std::max(1, config.grid.nblockx1)),
            static_cast<std::uint32_t>(std::max(1, config.grid.nblockx2)),
            static_cast<std::uint32_t>(std::max(1, config.grid.nblockx3))},
-          config.amr.lrefinemax}) {
+          config.amr.lrefinemax}),
+      has_user_boundaries_(bool(user_boundaries.physical) || bool(user_boundaries.gravity) || boundaries.has_user()) {
     if(const char* value=std::getenv("ARCH_TRACE_DIFFUSION_ACTIVITY")) {
         const std::string_view option(value);
         if(option!="0"&&option!="1")

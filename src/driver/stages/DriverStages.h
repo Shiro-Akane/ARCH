@@ -53,18 +53,20 @@ struct DriverStageWorkspace {
 struct TimestepCandidates {
     double hydro = 1e99, diffusion_forward_euler = 1e99, diffusion_sts = 1e99;
 };
-/** Reduce forward-Euler diffusion stability limits over active blocks under the active boundary context. */
+/** Reduce forward-Euler diffusion stability limits over active blocks under an explicit boundary context. */
 template<class EosPolicy>
 double evaluate_diffusion_forward_euler_dt(DriverRuntime& runtime,
-    DriverStageWorkspace& workspace, const EosPolicy& eos)
+    DriverStageWorkspace& workspace, const EosPolicy& eos,
+    double eval_time)
 {
     auto& amr_ctrl = runtime.control();
     const auto& config = runtime.configuration();
     const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
     auto* compute_backend = runtime.backend();
     // Face transport depends on the neighbouring rho/T/composition.
-    // Reuse backend-local exchange; CUDA does not materialize Host fields.
-    runtime.ensure_fluid_ghosts();
+    // Reuse backend-local exchange with explicit Diffusion purpose; CUDA does not materialize Host fields.
+    runtime.ensure_fluid_ghosts(StateSlot::Current, eval_time,
+                                arch::boundary::BoundaryPurpose::Diffusion);
     workspace.diffusion_dt_candidates.clear();
     workspace.diffusion_dt_candidates.reserve(active_blocks.size());
     const auto device_diffusion_dt = compute_backend
@@ -189,21 +191,13 @@ TimestepCandidates calculate_timestep_candidates(DriverRuntime& runtime,
         auto& bc_handler = runtime.boundaries();
         const auto previous_stage = bc_handler.snapshot_stage_context();
         const double eval_time = stage_time.value_or(previous_stage.time());
-        struct RestoreBoundaryStage {
-            BCHandler& handler;
-            double time;
-            arch::boundary::BoundaryPurpose purpose;
-            ~RestoreBoundaryStage() noexcept {
-                try { handler.configure_stage(time, purpose); } catch (...) {}
-            }
-        } restore_stage{bc_handler, previous_stage.time(), previous_stage.purpose()};
-        bc_handler.configure_stage(eval_time, arch::boundary::BoundaryPurpose::Diffusion);
-        dt_diff_fe = evaluate_diffusion_forward_euler_dt(runtime, workspace, eos);
-        bc_handler.configure_stage(previous_stage.time(), previous_stage.purpose());
+        dt_diff_fe = evaluate_diffusion_forward_euler_dt(
+            runtime, workspace, eos, eval_time);
         if (!compute_backend && bc_handler.has_user()
             && (std::bit_cast<std::uint64_t>(eval_time) != std::bit_cast<std::uint64_t>(previous_stage.time())
                 || previous_stage.purpose() != arch::boundary::BoundaryPurpose::Diffusion)) {
-            runtime.ensure_fluid_ghosts();
+            runtime.ensure_fluid_ghosts(
+                StateSlot::Current, previous_stage.time(), previous_stage.purpose());
         }
         const auto rkl_order = Numerics::Diffusion::order_for(*method);
         const int usable_stages = DiffFunction::usable_max_stages(
@@ -370,6 +364,7 @@ void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
         return;
     }
 
+    const scheduler::StageBinding stage_binding(stage_context, stage_handles);
     if (active_blocks.size() > 1) {
         if (!workspace.reported_composite_diffusion) {
             std::cout << "[Diffusion] multi-block AMR uses composite "
@@ -379,11 +374,11 @@ void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
             workspace.reported_composite_diffusion = true;
         }
         Numerics::Diffusion::advance_amr_rkl(
-            amr_ctrl, diffusion_dt, dt_diff_fe, bc_handler, eos, config, *method);
+            amr_ctrl, diffusion_dt, dt_diff_fe, bc_handler, eos, config, *method, stage_binding);
     } else {
         auto& block = amr_ctrl.pool->GetBlock(active_blocks.front());
         Numerics::Diffusion::advance_single_rkl(
-            block, eos, block.grid, config, diffusion_dt, dt_diff_fe, bc_handler, *method);
+            block, eos, block.grid, config, diffusion_dt, dt_diff_fe, bc_handler, *method, stage_binding);
     }
     record_completed_diffusion();
 }
@@ -475,6 +470,7 @@ state::CompletionToken execute_burn_half(DriverRuntime& runtime,
     return token;
 }
 using IntegratorSolve = void (*)(amr::AMRControl&, double, BCHandler&,
+    const scheduler::StageBinding&,
     const Physical::Gravity::IGravityPolicy*, const Numerics::IHydroSolver*, const NumericsConfig&);
 /** Advance Hydro with per-stage gravity preparation and state repair accounting.
  */
@@ -579,8 +575,9 @@ inline void advance_hydro(DriverRuntime& runtime, DriverStageWorkspace& workspac
             StateSlot::Current, before);
     } else {
         runtime.ensure_fluid_ghosts();
+        const scheduler::StageBinding stage_binding(stage_context, stage_handles);
         integrator_solve(
-            amr_ctrl, dt, bc_handler, gravity, hydro, num_cfg);
+            amr_ctrl, dt, bc_handler, stage_binding, gravity, hydro, num_cfg);
     }
 
     auto& accepted=runtime.repair_budget();

@@ -688,7 +688,7 @@ void check_single_block_rkl_padded_species() {
                              {2, CompletionState::Complete});
         StageExecutionContext context{ExecutionSide::Host, ledger, clock};
         const std::vector handles{handle};
-        ScopedStageBinding binding(context, handles);
+        StageBinding binding(context, handles);
 #if defined(__GLIBC__)
         std::feclearexcept(FE_INVALID);
         const int previous_fe = feenableexcept(FE_INVALID);
@@ -700,7 +700,7 @@ void check_single_block_rkl_padded_species() {
             }
         } guard{previous_fe};
 #endif
-        Numerics::Diffusion::advance_single_rkl(block, eos, grid, config, dt, dt_fe, boundary, method);
+        Numerics::Diffusion::advance_single_rkl(block, eos, grid, config, dt, dt_fe, boundary, method, binding);
         for (const FluidState* slot : {&block.fluid_state, &block.state_next, &block.state_scratch}) {
             for (double value : slot->mass_fractions) {
                 require(std::isfinite(value), "single-block RKL wrote non-finite padded species");

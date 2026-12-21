@@ -76,9 +76,7 @@ PreviewResponse CheckExecutionPreflight(const PreviewRequest& request)
         SpeciesManager species;
         const auto prepared = problem->SetupChecked(config, species);
         SimConfig effective = prepared.config();
-        boundary::ScopedUserBoundarySelection selection(
-            dispatch::ResolveEvolutionBoundaries(*problem, effective),
-            effective, prepared.species());
+        (void)dispatch::ResolveEvolutionBoundaries(*problem, effective);
         dispatch::StartupOrder order;
         const auto ready = dispatch::ResolveExecutionPreflight(
             effective, prepared.species(), order);

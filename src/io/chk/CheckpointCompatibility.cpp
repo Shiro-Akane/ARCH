@@ -90,7 +90,8 @@ CheckpointProvenance make_checkpoint_provenance(
     const SimConfig& config, const SpeciesManager& species,
     arch::dispatch::EosId resolved_eos,
     bool burn_enabled, std::string_view active_network, bool nse_enabled,
-    std::string_view loaded_eos_table_sha256)
+    std::string_view loaded_eos_table_sha256,
+    const arch::boundary::ResolvedUserBoundaries& user_boundaries)
 {
     CheckpointProvenance result;
     result.available = true;
@@ -103,9 +104,8 @@ CheckpointProvenance make_checkpoint_provenance(
         result.gravity_controls={arch::constants::gravity::cgs::gravitational_constant,gravity.relative_tolerance,gravity.absolute_tolerance,
                                  static_cast<double>(gravity.max_cycles)};
     } else if (gravity.type=="external") result.gravity_controls={gravity.g_x,gravity.g_y,gravity.g_z};
-    const auto* boundaries = arch::boundary::CurrentUserBoundaries();
-    result.boundary_identity = arch::boundary::BoundaryRestartIdentity(config,
-        boundaries ? boundaries->callbacks : arch::boundary::ResolvedUserBoundaries{});
+    result.boundary_identity =
+        arch::boundary::BoundaryRestartIdentity(config, user_boundaries);
     result.burn_enabled = burn_enabled;
     result.active_network = lower_ascii(std::string(active_network));
     result.nse_enabled = nse_enabled;
@@ -153,7 +153,8 @@ CheckpointProvenance make_checkpoint_provenance(
 CheckpointProvenance inspect_checkpoint_provenance(
     const SimConfig& config, const SpeciesManager& species,
     arch::dispatch::EosId resolved_eos,
-    bool burn_enabled, std::string_view active_network, bool nse_enabled)
+    bool burn_enabled, std::string_view active_network, bool nse_enabled,
+    const arch::boundary::ResolvedUserBoundaries& user_boundaries)
 {
     const std::string eos_type = canonical_eos_identity(resolved_eos);
     const std::string path = unquote(config.physics.eos_table_path);
@@ -172,7 +173,7 @@ CheckpointProvenance inspect_checkpoint_provenance(
                   : arch::core::file_sha256(path);
     return make_checkpoint_provenance(
         config, species, resolved_eos, burn_enabled, active_network,
-        nse_enabled, digest);
+        nse_enabled, digest, user_boundaries);
 }
 
 bool require_checkpoint_provenance_compatible(

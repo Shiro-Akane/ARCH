@@ -36,7 +36,8 @@ namespace arch::boundary { class HostHydroBoundaryAuthority; class HostHydroBoun
 
 /** Boundary adapter used by all Host integrators and the shared CUDA driver. */
 struct BCHandler {
-    explicit BCHandler(const SimConfig& config);
+    explicit BCHandler(const SimConfig& config,
+                       const arch::boundary::ResolvedUserBoundaries& user_boundaries = {});
     /** Bind the original optional user conversion path. */
     template<class Eos> void bind(const Eos& eos, const SpeciesManager& species) {
 
@@ -130,8 +131,12 @@ public:
     void require_hydro_input_frame(const HydroInputFrame&,const FluidState&,const Grid&,double expected_time) const;
     /** Fill only the original logical seeds; scientific acceptance stays pending. */
     void apply_builtin(FluidState& state, const Grid& grid) const;
+    void apply(FluidState& state, const Grid& grid,
+               double time, arch::boundary::BoundaryPurpose purpose) const;
     void apply(FluidState& state, const Grid& grid) const;
     /** Gather/scatter a boundary slice; active domain arrays stay on device. */
+    void apply_device(arch::backend::ComputeBackend&, arch::backend::BackendStateAccess,
+                      const Grid&, double time, arch::boundary::BoundaryPurpose purpose) const;
     void apply_device(arch::backend::ComputeBackend&, arch::backend::BackendStateAccess,
                       const Grid&) const;
     bool has_user() const noexcept { return bool(callback_); }
@@ -151,15 +156,18 @@ private:
     };
     static arch::boundary::BoundaryPlan make_logical_plan(const SimConfig&);
     std::vector<Ghost> ghosts(const Grid&) const;
-    /** Enumerate the same physical faces for an explicit purpose, without
-     * changing the current stage or evaluating any case callback/EOS.
+    /** Enumerate the same physical faces for an explicit time and purpose,
+     * without changing the current stage or evaluating any case callback/EOS.
      */
-    std::vector<Ghost> ghosts(const Grid&,arch::boundary::BoundaryPurpose) const;
+    std::vector<Ghost> ghosts(const Grid&, double time, arch::boundary::BoundaryPurpose) const;
+    std::vector<Ghost> ghosts(const Grid&, arch::boundary::BoundaryPurpose) const;
     /** Shared actual face/count recipe for capacity and real control storage. */
     std::array<std::size_t,6> diffusion_control_extents(const Grid&,int species) const;
-    std::shared_ptr<arch::boundary::DiffusionBoundaryStorage> make_diffusion_storage(const Grid&, int) const;
+    std::shared_ptr<arch::boundary::DiffusionBoundaryStorage> make_diffusion_storage(
+        const Grid&, int, arch::boundary::BoundaryPurpose) const;
     void store_conditions(arch::boundary::DiffusionBoundaryStorage&, const Ghost&,
-                          const arch::boundary::PhysicalBoundaryData&, int) const;
+                          const arch::boundary::PhysicalBoundaryData&, int,
+                          arch::boundary::BoundaryPurpose) const;
     /** Capture the same borrowed storage/chart identity for either private role. */
     InputIdentity capture_input_identity(const FluidState&,const Grid&) const;
     /** Require the same actual input metadata before publication. */

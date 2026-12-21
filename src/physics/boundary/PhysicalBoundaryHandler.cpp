@@ -67,13 +67,13 @@ arch::boundary::BoundaryType logical_type(std::string_view token) {
 }
 }
 
-BCHandler::BCHandler(const SimConfig& config)
+BCHandler::BCHandler(const SimConfig& config,
+                     const arch::boundary::ResolvedUserBoundaries& user_boundaries)
     : config_(&config), logical_plan_(make_logical_plan(config)),
       compiled_(arch::boundary::host::compile(logical_plan_,
-          arch::boundary::host::make_canonical_layout(config.grid.dim))) {
+          arch::boundary::host::make_canonical_layout(config.grid.dim))),
+      callback_(user_boundaries.physical) {
     (void)GridMetrics::resolve_public_chart(config.grid.geometry,config.grid.dim);
-    if (const auto* selection = arch::boundary::CurrentUserBoundaries())
-        callback_ = selection->callbacks.physical;
     const auto names = face_names(config);
     for (int face = 0; face < 2 * config.grid.dim; ++face)
         if ((names[face] == "user" || names[face] == "inflow" || names[face] == "dirichlet") && !callback_)
@@ -112,15 +112,20 @@ void BCHandler::configure_stage(double time, arch::boundary::BoundaryPurpose pur
  * native moment/thermodynamic conversion remains a separate physical contract.
  */
 std::vector<BCHandler::Ghost> BCHandler::ghosts(const Grid& grid) const {
-    return ghosts(grid,purpose_);
+    return ghosts(grid, time_, purpose_);
 }
 
-/** Reuse the original face/mirror enumeration for one explicit purpose.
+std::vector<BCHandler::Ghost> BCHandler::ghosts(const Grid& grid,
+    arch::boundary::BoundaryPurpose purpose) const {
+    return ghosts(grid, time_, purpose);
+}
+
+/** Reuse the original face/mirror enumeration for one explicit time and purpose.
  * This changes no BC time/revision or callback binding; metadata-only capacity
  * preparation selects Diffusion while all original consumers keep their stage.
  */
 std::vector<BCHandler::Ghost> BCHandler::ghosts(const Grid& grid,
-    arch::boundary::BoundaryPurpose purpose) const {
+    double time, arch::boundary::BoundaryPurpose purpose) const {
     using namespace arch::boundary;
     std::vector<Ghost> result;
     const int lower[3]{grid.Is(), grid.Js(), grid.Ks()}, upper[3]{grid.Ie(), grid.Je(), grid.Ke()};
@@ -164,7 +169,7 @@ std::vector<BCHandler::Ghost> BCHandler::ghosts(const Grid& grid,
                 result.push_back({grid.GetIndex(donor[0], donor[1], donor[2]),
                     grid.GetIndex(ghost[0], ghost[1], ghost[2]), face, plane, depth == 1 && active_tangent,
                     MakeBoundaryCoordinates(grid, native, static_cast<BoundaryAxis>(axis),
-                        static_cast<BoundarySide>(side), time_, depth, purpose, ghost_native)});
+                        static_cast<BoundarySide>(side), time, depth, purpose, ghost_native)});
             }
     }
     return result;
@@ -201,17 +206,19 @@ std::array<std::size_t,6> BCHandler::diffusion_control_extents(const Grid& grid,
  * The values are populated later by the existing real producer/store_conditions;
  * a metadata count is never uploaded or advertised as a bound None condition.
  */
-std::shared_ptr<arch::boundary::DiffusionBoundaryStorage> BCHandler::make_diffusion_storage(const Grid& grid, int species) const {
+std::shared_ptr<arch::boundary::DiffusionBoundaryStorage> BCHandler::make_diffusion_storage(
+    const Grid& grid, int species, arch::boundary::BoundaryPurpose purpose) const {
     auto result = std::make_shared<arch::boundary::DiffusionBoundaryStorage>();
-    if (purpose_ != arch::boundary::BoundaryPurpose::Diffusion) return result;
+    if (purpose != arch::boundary::BoundaryPurpose::Diffusion) return result;
     const auto counts=diffusion_control_extents(grid,species);
     for(int face=0;face<6;++face)result->faces[face].resize(counts[face]);
     return result;
 }
 
 void BCHandler::store_conditions(arch::boundary::DiffusionBoundaryStorage& storage, const Ghost& ghost,
-    const arch::boundary::PhysicalBoundaryData& data, int species) const {
-    if (purpose_ != arch::boundary::BoundaryPurpose::Diffusion || !ghost.first_active_layer) return;
+    const arch::boundary::PhysicalBoundaryData& data, int species,
+    arch::boundary::BoundaryPurpose purpose) const {
+    if (purpose != arch::boundary::BoundaryPurpose::Diffusion || !ghost.first_active_layer) return;
     auto* destination = storage.faces[ghost.face].data() + ghost.plane * (4 + species);
     destination[0] = data.temperature;
     for (int d = 0; d < 3; ++d) destination[1 + d] = data.velocity[d];
@@ -330,16 +337,18 @@ void BCHandler::require_hydro_input_frame(const HydroInputFrame& frame,
     arch::boundary::host::validate_state(compiled_,state);
 }
 
-void BCHandler::apply(FluidState& state, const Grid& grid) const {
+void BCHandler::apply(FluidState& state, const Grid& grid,
+    double time, arch::boundary::BoundaryPurpose purpose) const {
+    if (!std::isfinite(time)) throw std::invalid_argument("Non-finite boundary stage time");
     apply_builtin(state,grid);
 
     if (!callback_) return;
     if (!evaluate_) throw std::logic_error("User boundary EOS has not been bound");
-    auto storage = make_diffusion_storage(grid, state.GetNumSpecies());
-    const auto list=ghosts(grid);
+    auto storage = make_diffusion_storage(grid, state.GetNumSpecies(), purpose);
+    const auto list=ghosts(grid, time, purpose);
     std::vector<FluidVector> inherited;
     std::vector<double> inherited_x;
-    if(purpose_==arch::boundary::BoundaryPurpose::Diffusion) {
+    if(purpose==arch::boundary::BoundaryPurpose::Diffusion) {
         // Snapshot the builtin plan before any callback writes a corner;
         // CUDA gathers the same immutable surface in one operation.
         for(const auto& ghost:list) {
@@ -358,25 +367,30 @@ void BCHandler::apply(FluidState& state, const Grid& grid) const {
         state.set(ghost.destination,data.conserved);
         for(int species=0;species<state.GetNumSpecies();++species) state.X(species,ghost.destination)=data.mass_fractions[species];
         state.enuc_rate[ghost.destination]=state.enuc_rate[ghost.source];
-        store_conditions(*storage,ghost,data.conditions,state.GetNumSpecies());
+        store_conditions(*storage,ghost,data.conditions,state.GetNumSpecies(),purpose);
     }
     state.diffusion_boundary = std::move(storage);
 }
 
+void BCHandler::apply(FluidState& state, const Grid& grid) const {
+    apply(state, grid, time_, purpose_);
+}
+
 void BCHandler::apply_device(arch::backend::ComputeBackend& backend, arch::backend::BackendStateAccess access,
-    const Grid& grid) const {
+    const Grid& grid, double time, arch::boundary::BoundaryPurpose purpose) const {
+    if (!std::isfinite(time)) throw std::invalid_argument("Non-finite boundary stage time");
     if (!callback_) return;
     if (!evaluate_) throw std::logic_error("User boundary EOS has not been bound");
-    const auto list = ghosts(grid);
+    const auto list = ghosts(grid, time, purpose);
     if (list.empty()) return;
     std::vector<int> sources, destinations;
     for (const auto& ghost : list) { sources.push_back(ghost.source); destinations.push_back(ghost.destination); }
     auto packed = backend.read_boundary_cells(access, sources);
     const int species = static_cast<int>(packed.species_count);
     arch::backend::BoundaryCells inherited;
-    if(purpose_==arch::boundary::BoundaryPurpose::Diffusion)
+    if(purpose==arch::boundary::BoundaryPurpose::Diffusion)
         inherited=backend.read_boundary_cells(access,destinations,arch::state::StateRegion::Ghost);
-    auto storage = make_diffusion_storage(grid, species);
+    auto storage = make_diffusion_storage(grid, species, purpose);
     // Each sample owns its gathered inputs and its outputs: slot i of the packed
     // boundary cells and the unique (face, plane) control row of its own
     // first-active-layer face. No per-sample locking or reduction is needed;
@@ -390,7 +404,7 @@ void BCHandler::apply_device(arch::backend::ComputeBackend& backend, arch::backe
                 ?std::span<const double>{}:std::span<const double>(inherited.composition).subspan(i*species,species));
         packed.conserved[i] = data.conserved;
         for (int s = 0; s < species; ++s) packed.composition[i * species + s] = data.mass_fractions[s];
-        store_conditions(*storage, list[i], data.conditions, species);
+        store_conditions(*storage, list[i], data.conditions, species, purpose);
     };
     arch::state::HostFailure failure;
 #pragma omp parallel for if(list.size() >= 512 && !omp_in_parallel()) schedule(static)
@@ -401,4 +415,9 @@ void BCHandler::apply_device(arch::backend::ComputeBackend& backend, arch::backe
     }
     failure.rethrow();
     backend.write_boundary_cells(access, destinations, packed, *storage);
+}
+
+void BCHandler::apply_device(arch::backend::ComputeBackend& backend, arch::backend::BackendStateAccess access,
+    const Grid& grid) const {
+    apply_device(backend, access, grid, time_, purpose_);
 }

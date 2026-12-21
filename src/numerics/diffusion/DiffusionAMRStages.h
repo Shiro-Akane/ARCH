@@ -490,9 +490,9 @@ inline void apply_recursive_rkl_stage(const FluidState& state_n,
 
 template <typename BCPolicy>
 inline void synchronize(amr::AMRControl& amr_ctrl, BCPolicy& boundary_condition,
-                        FluidState amr::Block::* state_ptr)
+                        FluidState amr::Block::* state_ptr,
+                        const arch::scheduler::StageBinding& binding)
 {
-    const auto& binding = arch::scheduler::current_stage_binding();
     const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
     if (binding.handles.size() != active_blocks.size())
         throw std::logic_error("RKL exchange handle count mismatch");
@@ -556,7 +556,8 @@ template <typename EosType, typename BCPolicy>
 inline void advance_single_rkl(
     amr::Block& block, const EosType& eos, const Grid& grid,
     const SimConfig& config, double dt, double dt_diff_fe,
-    BCPolicy& boundary_condition, arch::scheduler::RklMethod method)
+    BCPolicy& boundary_condition, arch::scheduler::RklMethod method,
+    const arch::scheduler::StageBinding& binding)
 {
     validate_geometry(grid,boundary_condition);
     using namespace arch::scheduler;
@@ -567,7 +568,6 @@ inline void advance_single_rkl(
         config.physics.diffusion.max_stages);
     if (stages <= 0) return;
 
-    const StageBinding& binding = current_stage_binding();
     if (binding.handles.size() != 1)
         throw std::logic_error("single RKL requires one scheduler handle");
     /** Synchronize the selected actual slot using the original local fill. */
@@ -745,7 +745,8 @@ template <typename EosType, typename BCPolicy>
 inline void advance_amr_rkl(amr::AMRControl& amr_ctrl, double dt, double dt_diff_fe,
                             BCPolicy& boundary_condition, const EosType& eos,
                             const SimConfig& config,
-                            arch::scheduler::RklMethod method)
+                            arch::scheduler::RklMethod method,
+                            const arch::scheduler::StageBinding& binding)
 {
     for(int id:amr_ctrl.tree->GetActiveBlocks())
         detail::validate_geometry(amr_ctrl.pool->GetBlock(id).grid,
@@ -761,12 +762,11 @@ inline void advance_amr_rkl(amr::AMRControl& amr_ctrl, double dt, double dt_diff
     const int stages = DiffFunction::compute_stages(order, dt, dt_diff_fe, diff_cfl, max_stages);
     if (stages <= 0) return;
 
-    const StageBinding& binding = current_stage_binding();
     if (binding.handles.size() != active_blocks.size())
         throw std::logic_error("AMR RKL scheduler handle count mismatch");
     amr_ctrl.flux_register.EnsureSpecies(
         amr_ctrl.pool->GetBlock(active_blocks.front()).fluid_state.GetNumSpecies());
-    detail::synchronize(amr_ctrl, boundary_condition, &amr::Block::fluid_state);
+    detail::synchronize(amr_ctrl, boundary_condition, &amr::Block::fluid_state, binding);
     const arch::state::StateVersion current_version =
         binding.context.ledger.inspect(
             {binding.handles.front(), StateSlot::Current}).interior.version;
@@ -869,7 +869,7 @@ inline void advance_amr_rkl(amr::AMRControl& amr_ctrl, double dt, double dt_diff
             [&](StateSlot output, arch::state::StateVersion,
                 arch::state::CompletionToken token) {
                 detail::synchronize(amr_ctrl, boundary_condition,
-                                    detail::member_for(output));
+                                    detail::member_for(output), binding);
                 return token;
             };
     const auto rotate = [&](arch::state::SlotRotation rotation) {
@@ -882,7 +882,7 @@ inline void advance_amr_rkl(amr::AMRControl& amr_ctrl, double dt, double dt_diff
             };
     (void)execute_rkl_lane(binding.context, binding.handles, method, stages,
                            executor, reflux, boundary, rotate);
-    detail::synchronize(amr_ctrl, boundary_condition, &amr::Block::fluid_state);
+    detail::synchronize(amr_ctrl, boundary_condition, &amr::Block::fluid_state, binding);
     const arch::state::StateVersion final_version =
         binding.context.ledger.inspect(
             {binding.handles.front(), StateSlot::Current}).interior.version;

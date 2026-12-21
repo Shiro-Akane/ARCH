@@ -449,41 +449,26 @@ void test_user_boundary_registry()
     }
 
     {
-        // 9. Valid selection binding and RAII restore of the previous selection.
-        require(CurrentUserBoundaries() == nullptr, "no selection is bound initially");
+        // 9. Explicit immutable UserBoundarySelection value construction without
+        //    ambient thread-local state.
         SimConfig outer_config;
         SpeciesManager outer_species;
         const ResolvedUserBoundaries outer_resolved = registry.Resolve(
             "PhysicalOnlyCase", "simulation/PhysicalOnlyCase/PhysicalOnlyCase.cpp", true, false);
-        {
-            ScopedUserBoundarySelection outer(outer_resolved, outer_config, outer_species);
-            require(CurrentUserBoundaries() == &outer.selection(), "scope publishes its selection");
-            require(CurrentUserBoundaries()->config == &outer_config,
-                    "scope binds the config reference");
-            require(CurrentUserBoundaries()->species == &outer_species,
-                    "scope binds the species reference");
-            require(CurrentUserBoundaries()->callbacks.identity == outer_resolved.identity,
-                    "published callbacks match the resolved set");
+        const UserBoundarySelection outer{outer_resolved, &outer_config, &outer_species};
+        require(outer.config == &outer_config, "selection binds the config reference");
+        require(outer.species == &outer_species, "selection binds the species reference");
+        require(outer.callbacks.identity == outer_resolved.identity,
+                "selection callbacks match the resolved set");
 
-            SimConfig inner_config;
-            SpeciesManager inner_species;
-            const auto error = require_rejected([&] {
-                ScopedUserBoundarySelection inner(
-                    registry.Resolve("GravityOnlyCase",
-                                     "simulation/GravityOnlyCase/GravityOnlyCase.cpp", false, true),
-                    inner_config, inner_species);
-                require(CurrentUserBoundaries() == &inner.selection(),
-                        "nested scope publishes its own selection");
-                require(CurrentUserBoundaries()->config == &inner_config,
-                        "nested scope binds its own config");
-                throw std::runtime_error("startup rejected");
-            }, "nested startup failure must propagate");
-            require(error == "startup rejected", "original startup failure survives unwinding");
-            require(CurrentUserBoundaries() == &outer.selection(),
-                    "failed startup restores the previous selection");
-        }
-        require(CurrentUserBoundaries() == nullptr,
-                "destruction restores the empty previous selection");
+        SimConfig inner_config;
+        SpeciesManager inner_species;
+        const UserBoundarySelection inner{
+            registry.Resolve("GravityOnlyCase",
+                             "simulation/GravityOnlyCase/GravityOnlyCase.cpp", false, true),
+            &inner_config, &inner_species};
+        require(inner.config == &inner_config && outer.config == &outer_config,
+                "independent explicit selections do not alias or overwrite each other");
     }
 
     {

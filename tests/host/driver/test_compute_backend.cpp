@@ -465,8 +465,7 @@ void test_parallel_boundary_surface()
         }
         return data;
     };
-    ScopedUserBoundarySelection selected(callbacks, config, species);
-    BCHandler handler(config); handler.bind(eos, species);
+    BCHandler handler(config, callbacks); handler.bind(eos, species);
     FluidState initial;
     initial.Preallocate(grid.GetTotalSize()); initial.InitSpecies(2);
     for (int cell = 0; cell < grid.GetTotalSize(); ++cell) {
@@ -487,13 +486,12 @@ void test_parallel_boundary_surface()
     omp_set_dynamic(0); omp_set_num_threads(4);
 #endif
     for (const auto purpose : {BoundaryPurpose::Hydro, BoundaryPurpose::Diffusion}) {
-        handler.configure_stage(.375, purpose);
         auto expected = initial, actual = initial;
         arch::boundary::host::execute(logical, actual); // CUDA built-in phase precedes gather.
-        handler.apply(expected, grid);
+        handler.apply(expected, grid, .375, purpose);
         BoundarySurfaceBackend backend(actual);
         calls = 0; thread_mask = 0;
-        handler.apply_device(backend, {backend.block, backend.storage, arch::state::StateSlot::Current}, grid);
+        handler.apply_device(backend, {backend.block, backend.storage, arch::state::StateSlot::Current}, grid, .375, purpose);
         require(calls > 512 && backend.writes == 1, "surface did not exercise the parallel-size batch");
 #ifdef _OPENMP
         require(std::popcount(thread_mask.load()) == 4, "surface samples did not use all four Host workers");

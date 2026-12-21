@@ -80,7 +80,7 @@ inline Result trajectory(int macrosteps) {
     ledger.publish_ghost({handle,StateSlot::Current},ExecutionSide::Host,{1},
         {2,CompletionState::Complete});
     StageExecutionContext context{ExecutionSide::Host,ledger,clock};
-    const std::vector handles{handle};ScopedStageBinding binding(context,handles);
+    const std::vector handles{handle};StageBinding binding(context,handles);
     int accepted_stages=0;
     // Inspect the actual descriptor output before publication; use the same
     // storage-role resolver as the producer rather than inventing a slot map.
@@ -105,7 +105,7 @@ inline Result trajectory(int macrosteps) {
         const auto seed_energy=block.fluid_state.eng;
         const auto* seed_allocation=block.fluid_state.eng.data();
         Numerics::Diffusion::advance_single_rkl(
-            block, eos, grid, config, dt, dt_fe, boundary, arch::scheduler::RklMethod::RKL2);
+            block, eos, grid, config, dt, dt_fe, boundary, arch::scheduler::RklMethod::RKL2, binding);
         // Read the actual retained input from the producer's sole rotation plan.
         const auto plan=make_rkl_plan(RklMethod::RKL2,3);
         std::optional<StateSlot> seed_slot;

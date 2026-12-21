@@ -149,14 +149,13 @@ std::vector<double> DriverRuntime::integrate_boundary_capture() {
 }
 
 void DriverRuntime::bind_boundary_accounting(scheduler::StageExecutionContext& context) {
-    const auto* selected=boundary::CurrentUserBoundaries();
     // Instrumentation only: ordinary builtin runs retain their resident fast
     // path. Opt-in uses the existing face capture and adds no physics control.
     const char* requested=std::getenv("ARCH_BOUNDARY_FLUX_DIAGNOSTICS");
     if (requested && std::string_view(requested)!="0" && std::string_view(requested)!="1")
         throw std::invalid_argument("ARCH_BOUNDARY_FLUX_DIAGNOSTICS must be 0 or 1");
     const bool explicit_capture=requested && std::string_view(requested)=="1";
-    if (!explicit_capture && (!selected || (!selected->callbacks.physical && !selected->callbacks.gravity))) return;
+    if (!explicit_capture && !has_user_boundaries_) return;
     const int fields=6+specs.count()
         + (config.grid.geometry=="cylindrical" && config.grid.dim==2 ? 1 : 0);
     if (hydro_boundary_budget_.empty()) {

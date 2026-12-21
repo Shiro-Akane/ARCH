@@ -118,7 +118,8 @@ void launch_run(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                 const RunState &run_state,
                 const arch::dispatch::ExecutionPreflight& preflight,
                 arch::dispatch::StartupOrder& startup_order,
-                const io::CheckpointProvenance& checkpoint_provenance)
+                const io::CheckpointProvenance& checkpoint_provenance,
+                const arch::boundary::ResolvedUserBoundaries& user_boundaries = {})
 {
     // Bind the selected shared EOS and flux policies; Runtime owns the checked Grid.
     Numerics::HydroSolverImpl<EosPolicy, FluxSchemePolicy> hydro_solver(eos);
@@ -129,7 +130,8 @@ void launch_run(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
     run_simulation<EosPolicy>(amr_ctrl, eos, gravity, burn, &hydro_solver,
                               &TimeIntegrator::template solve<BCHandler>,
                               integrator_name, runtime, run_state,
-                              checkpoint_provenance, preflight, startup_order);
+                              checkpoint_provenance, preflight, startup_order,
+                              user_boundaries);
 }
 
 template <typename TimeIntegrator, typename EosPolicy>
@@ -140,14 +142,16 @@ void launch_resolved_run(
     const RunState& run_state,
     const io::CheckpointProvenance& checkpoint_provenance,
     const arch::dispatch::ExecutionPreflight& preflight,
-    arch::dispatch::StartupOrder& startup_order)
+    arch::dispatch::StartupOrder& startup_order,
+    const arch::boundary::ResolvedUserBoundaries& user_boundaries = {})
 {
     const bool launched = visit_hydro_cpu_route(
         preflight.plan, [&]<typename Flux, typename Reconstruction>() {
             (void)sizeof(Reconstruction);
             launch_run<TimeIntegrator, Flux>(
                 amr_ctrl, eos, gravity, burn, runtime, run_state,
-                preflight, startup_order, checkpoint_provenance);
+                preflight, startup_order, checkpoint_provenance,
+                user_boundaries);
         });
     if (!launched)
         throw std::logic_error("resolved Hydro route has no CPU binding");

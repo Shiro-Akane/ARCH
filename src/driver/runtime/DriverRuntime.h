@@ -27,10 +27,10 @@
 #include "amr/transfer/AmrTransferPlans.h"
 #include "data/GlobalDefs.h"
 #include "driver/runtime/ComputeBackend.h"
-
 #include "driver/runtime/TopologyIdentityRegistry.h"
 #include "driver/schedule/StageScheduler.h"
 #include "numerics/curvilinear/GridMetrics.h"
+#include "physics/boundary/UserBoundary.h"
 
 #include <algorithm>
 #include <type_traits>
@@ -62,7 +62,8 @@ struct DiffusionActivityTotals {
 class DriverRuntime {
 public:
     DriverRuntime(amr::AMRControl&, BCHandler&, const SimConfig&,
-                  const SpeciesManager&, SimulationController&);
+                  const SpeciesManager&, SimulationController&,
+                  const boundary::ResolvedUserBoundaries& user_boundaries = {});
     ~DriverRuntime();
     DriverRuntime(const DriverRuntime&) = delete;
     DriverRuntime& operator=(const DriverRuntime&) = delete;
@@ -73,8 +74,14 @@ public:
     // Explicit diagnostic/enforcement request; never invoked for disabled JENS.
     std::vector<double> evaluate_current_jeans_resolution();
     // Backend-local ghosts never request Host materialization.
+    void ensure_fluid_ghosts(state::StateSlot slot,
+                             double time,
+                             boundary::BoundaryPurpose purpose);
     void ensure_fluid_ghosts(state::StateSlot slot = state::StateSlot::Current);
     void materialize_current_for_host();
+    state::CompletionToken execute_device_boundary(state::StateSlot,
+        double time, boundary::BoundaryPurpose purpose,
+        state::StateVersion, state::CompletionToken);
     state::CompletionToken execute_device_boundary(state::StateSlot,
         state::StateVersion, state::CompletionToken);
     backend::BackendStateAccess backend_access(std::size_t, state::StateSlot) const;
@@ -125,8 +132,16 @@ private:
     std::vector<topology::TopologyObservation> observe_blocks(std::span<const int>) const;
     std::vector<topology::TopologyObservation> observe_topology() const;
     state::StateVersion current_interior_version() const;
+    void complete_device_boundary(state::StateSlot,
+                                  double time,
+                                  boundary::BoundaryPurpose purpose);
     void complete_device_boundary(state::StateSlot);
     // One original boundary recipe; the caller owns storage/ledger validation.
+    state::CompletionToken execute_device_boundary_domain(
+        std::span<const backend::BackendStateAccess>,
+        std::span<const amr::BlockHandle>, state::StateSlot,
+        double time, boundary::BoundaryPurpose purpose,
+        state::StateVersion, state::CompletionToken);
     state::CompletionToken execute_device_boundary_domain(
         std::span<const backend::BackendStateAccess>,
         std::span<const amr::BlockHandle>, state::StateSlot,
@@ -154,9 +169,12 @@ private:
     std::vector<backend::BackendStateAccess> boundary_accesses, boundary_level_accesses;
     // Ghost field versions remain in the residency ledger. This extra stamp
     // identifies only the immutable callback time/purpose and topology.
+    bool has_user_boundaries_ = false;
     struct UserBoundaryStamp {
         amr::TopologyEpoch epoch{};
-        std::uint64_t revision = 0;
+        std::uint64_t time_bits = 0;
+        boundary::BoundaryPurpose purpose = boundary::BoundaryPurpose::Hydro;
+        bool valid = false;
     };
     std::array<UserBoundaryStamp, 3> user_boundary_stamps_{};
     std::vector<RegridMeasurement> regrid_measurements;

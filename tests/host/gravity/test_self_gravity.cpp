@@ -418,9 +418,9 @@ void user_robin_time() {
         const double x=ctx.point.x,n=ctx.cartesian_normal[0];
         return arch::boundary::GravityBoundaryData::Robin(1.,1.,exact(x)+n*(2.*A*x+B)+shift);
     };
-    arch::boundary::ScopedUserBoundarySelection scope(resolved,config,species);
+    const arch::boundary::UserBoundarySelection selection{resolved, &config, &species};
     Line f("outflow","user");
-    SelfGravity gravity(f.config.physics.gravity);
+    SelfGravity gravity(f.config.physics.gravity, &selection);
     gravity.bind(amr::bind_elliptic_mesh(f.control,f.config.grid,f.handles));
     gravity.prepare({f.identity,f.views});
     line_error(f,gravity,exact,force,"Robin quadratic potential","Robin quadratic force");
@@ -439,9 +439,9 @@ void user_rejections() {
     SpeciesManager species;
     arch::boundary::ResolvedUserBoundaries noncoercive;
     noncoercive.gravity=[](const arch::boundary::GravityBoundaryContext&){return arch::boundary::GravityBoundaryData::Robin(1.,0.,0.);};
-    arch::boundary::ScopedUserBoundarySelection bad_scope(noncoercive,config,species);
+    const arch::boundary::UserBoundarySelection bad_selection{noncoercive, &config, &species};
     Line f("outflow","user");
-    SelfGravity noncoercive_gravity(config.physics.gravity);
+    SelfGravity noncoercive_gravity(config.physics.gravity, &bad_selection);
     rejects([&]{noncoercive_gravity.bind(amr::bind_elliptic_mesh(f.control,f.config.grid,f.handles));},
         "non-coercive Robin side accepted");
 }
@@ -452,9 +452,9 @@ void user_periodic_mismatch() {
     SpeciesManager species;
     arch::boundary::ResolvedUserBoundaries periodic;
     periodic.gravity=[](const arch::boundary::GravityBoundaryContext&){return arch::boundary::GravityBoundaryData::Periodic();};
-    arch::boundary::ScopedUserBoundarySelection scope(periodic,config,species);
+    const arch::boundary::UserBoundarySelection selection{periodic, &config, &species};
     Line f("outflow","user");
-    SelfGravity gravity(config.physics.gravity);
+    SelfGravity gravity(config.physics.gravity, &selection);
     rejects([&]{gravity.bind(amr::bind_elliptic_mesh(f.control,f.config.grid,f.handles));},
         "periodic user side disagreed with the AMR topology");
     std::cout<<"user rejections passed\n";
@@ -614,9 +614,9 @@ void user_nonfinite() {
     const double nan=std::numeric_limits<double>::quiet_NaN();
     const auto reject=[&](arch::boundary::GravityBoundaryFunction function,const char* what,double time=0.){
         arch::boundary::ResolvedUserBoundaries resolved;resolved.gravity=std::move(function);
-        arch::boundary::ScopedUserBoundarySelection scope(resolved,config,species);
+        const arch::boundary::UserBoundarySelection selection{resolved,&config,&species};
         Line f("outflow","user");
-        SelfGravity gravity(config.physics.gravity);
+        SelfGravity gravity(config.physics.gravity,&selection);
         rejects([&]{gravity.bind(amr::bind_elliptic_mesh(f.control,f.config.grid,f.handles),time);},what);
     };
     reject([&](const arch::boundary::GravityBoundaryContext&){
@@ -652,9 +652,9 @@ void user_structure_rebuild() {
         return arch::boundary::GravityBoundaryData::Robin(a,1.,
             a*exact(ctx.point.x)+ctx.cartesian_normal[0]*slope(ctx.point.x));
     };
-    arch::boundary::ScopedUserBoundarySelection scope(resolved,config,species);
+    const arch::boundary::UserBoundarySelection selection{resolved,&config,&species};
     Line f("outflow","user");
-    SelfGravity gravity(config.physics.gravity);
+    SelfGravity gravity(config.physics.gravity,&selection);
     f.identity.input_time=0.5;
     gravity.bind(amr::bind_elliptic_mesh(f.control,f.config.grid,f.handles),0.5);
     const auto first=gravity.prepare({f.identity,f.views});
@@ -683,10 +683,10 @@ void user_restart_time() {
         if(!(ctx.time>0.)) throw std::invalid_argument("restart boundary time must be positive");
         return arch::boundary::GravityBoundaryData::Robin(1.,1.,0.);
     };
-    arch::boundary::ScopedUserBoundarySelection scope(resolved,config,species);
+    const arch::boundary::UserBoundarySelection restart_selection{resolved,&config,&species};
     Line f("outflow","user");
     f.identity.input_time=2.5;
-    SelfGravity gravity(config.physics.gravity);
+    SelfGravity gravity(config.physics.gravity,&restart_selection);
     rejects([&]{gravity.bind(amr::bind_elliptic_mesh(f.control,f.config.grid,f.handles));},
         "initial side structure sampled at the rejected zero time");
     gravity.bind(amr::bind_elliptic_mesh(f.control,f.config.grid,f.handles),2.5);
@@ -711,9 +711,9 @@ void user_periodic_payload() {
         invalid.gravity=[](const arch::boundary::GravityBoundaryContext&){
             return arch::boundary::GravityBoundaryData{
                 arch::boundary::GravityBoundaryCondition::Periodic,0.,0.,1.};};
-        arch::boundary::ScopedUserBoundarySelection scope(invalid,config,species);
+        const arch::boundary::UserBoundarySelection invalid_selection{invalid,&config,&species};
         Line f("periodic","user");
-        SelfGravity gravity(config.physics.gravity);
+        SelfGravity gravity(config.physics.gravity,&invalid_selection);
         rejects([&]{gravity.bind(amr::bind_elliptic_mesh(f.control,f.config.grid,f.handles));},
             "nonzero periodic payload accepted");
     }
@@ -721,9 +721,9 @@ void user_periodic_payload() {
         arch::boundary::ResolvedUserBoundaries valid;
         valid.gravity=[](const arch::boundary::GravityBoundaryContext&){
             return arch::boundary::GravityBoundaryData::Periodic();};
-        arch::boundary::ScopedUserBoundarySelection scope(valid,config,species);
+        const arch::boundary::UserBoundarySelection valid_selection{valid,&config,&species};
         Line f("periodic","user");
-        SelfGravity gravity(config.physics.gravity);
+        SelfGravity gravity(config.physics.gravity,&valid_selection);
         gravity.bind(amr::bind_elliptic_mesh(f.control,f.config.grid,f.handles));
         gravity.prepare({f.identity,f.views});
         require(gravity.report().residual<=gravity.report().target,"periodic user boundary residual");
@@ -742,8 +742,8 @@ void user_green_accounting() {
     callbacks.gravity=[&](const arch::boundary::GravityBoundaryContext& context) {
         return arch::boundary::GravityBoundaryData::Dirichlet(step*context.time);
     };
-    arch::boundary::ScopedUserBoundarySelection selected(callbacks,config,species);
-    Line fixture("outflow","user"); SelfGravity gravity(config.physics.gravity);
+    const arch::boundary::UserBoundarySelection selected{callbacks,&config,&species};
+    Line fixture("outflow","user"); SelfGravity gravity(config.physics.gravity,&selected);
     gravity.bind(amr::bind_elliptic_mesh(fixture.control,fixture.config.grid,fixture.handles));
     gravity.prepare({fixture.identity,fixture.views});
     const auto before=gravity.boundary_snapshot();
@@ -792,7 +792,7 @@ void axisymmetric_field_and_work() {
         const auto& x=context.native_position;
         return boundary::GravityBoundaryData::Dirichlet(a*(x[0]*x[0]+x[1]*x[1]));
     };
-    boundary::ScopedUserBoundarySelection selection(std::move(callbacks),config,species);
+    const boundary::UserBoundarySelection selection{std::move(callbacks),&config,&species};
     amr::AMRControl control(16,2);control.tree->InitRootGrid(config,0);
     std::vector<amr::BlockHandle> handles;std::vector<GravityDensityView> views;
     GravitySolveIdentity identity;identity.topology={1};identity.gravitational_constant=constants::gravity::cgs::gravitational_constant;
@@ -809,7 +809,7 @@ void axisymmetric_field_and_work() {
     SelfGravity rejected(isolated_config);auto periodic=binding;periodic.periodic[1]=true;
     rejects([&]{rejected.bind(periodic);},"isolated native periodic z accepted");
     rejects([&]{(void)rejected.cell_count();},"rejected isolated binding allocated a field workspace");
-    SelfGravity gravity(config.physics.gravity);gravity.bind(binding);gravity.prepare({identity,views});
+    SelfGravity gravity(config.physics.gravity, &selection);gravity.bind(binding);gravity.prepare({identity,views});
     const auto& phi=gravity.potential();const auto& g=gravity.acceleration();
     double phi_error=0.,force_error=0.,work_error=0.;long double expected_energy=0.;
     std::size_t cell=0;

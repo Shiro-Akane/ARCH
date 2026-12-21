@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -71,6 +72,27 @@ namespace TimeIntegration
     /** Fill block ghosts and propagate callback failures after workers join. */
     template<class BCPolicy>
     inline void apply_domain_boundary(amr::AMRControl& control, BCPolicy& boundary,
+                                     FluidState amr::Block::* member,
+                                     double time,
+                                     arch::boundary::BoundaryPurpose purpose)
+    {
+        const auto& active = control.tree->GetActiveBlocks();
+        arch::state::HostFailure failure;
+#pragma omp parallel for schedule(dynamic, 1)
+        for (std::size_t i = 0; i < active.size(); ++i) {
+            try {
+                auto& block = control.pool->GetBlock(active[i]);
+                if constexpr (requires { boundary.apply(block.*member, block.grid, time, purpose); })
+                    boundary.apply(block.*member, block.grid, time, purpose);
+                else
+                    boundary.apply(block.*member, block.grid);
+            } catch (...) { failure.capture_current(); }
+        }
+        failure.rethrow();
+    }
+
+    template<class BCPolicy>
+    inline void apply_domain_boundary(amr::AMRControl& control, BCPolicy& boundary,
                                      FluidState amr::Block::* member)
     {
         const auto& active = control.tree->GetActiveBlocks();
@@ -88,9 +110,13 @@ namespace TimeIntegration
     /** Synchronize one actual Host domain without owning GhostValid publication. */
     template<class BCPolicy>
     inline void synchronize_domain_boundary(amr::AMRControl& control,BCPolicy& boundary,
-        FluidState amr::Block::* member,std::span<const amr::BlockHandle> handles)
+        FluidState amr::Block::* member,std::span<const amr::BlockHandle> handles,
+        std::optional<std::pair<double, arch::boundary::BoundaryPurpose>> explicit_stage = std::nullopt)
     {
-        apply_domain_boundary(control,boundary,member);
+        if (explicit_stage)
+            apply_domain_boundary(control,boundary,member,explicit_stage->first,explicit_stage->second);
+        else
+            apply_domain_boundary(control,boundary,member);
         control.ghost_exchange.ExecuteExchange(control.pool,control.tree,
             control.tree->GetRootGridDim(),member,handles);
     }

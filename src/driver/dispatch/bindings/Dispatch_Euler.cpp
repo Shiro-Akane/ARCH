@@ -29,7 +29,8 @@ void Dispatch_Euler(
     amr::AMRControl &amr_ctrl, const arch::config::RuntimeConfiguration &runtime,
     const RunState &run_state,
     const arch::dispatch::ExecutionPreflight& preflight,
-    arch::dispatch::StartupOrder& startup_order)
+    arch::dispatch::StartupOrder& startup_order,
+    const arch::boundary::UserBoundarySelection& boundary_selection)
 {
     const auto& plan = preflight.plan;
     const auto& requirements = preflight.requirements;
@@ -44,7 +45,8 @@ void Dispatch_Euler(
             config, specs, plan.eos, requirements.burn,
             arch::dispatch::canonical_policy_name<
                 arch::dispatch::NetworkPolicies>(plan.network),
-            requirements.use_nse, loaded_table_sha256);
+            requirements.use_nse, loaded_table_sha256,
+            boundary_selection.callbacks);
         // Erase the burner policy after EOS resolution. Flux dispatch then sees
         // one BurnerHandle<EosPolicy> type instead of every ODE/network/linear-
         // solver combination, which controls template-instantiation memory.
@@ -53,7 +55,7 @@ void Dispatch_Euler(
             config, plan, preflight.backend);
 
         auto grav_handle = Physical::Gravity::make_gravity(
-            config, requirements.gravity);
+            config, requirements.gravity, &boundary_selection);
         std::cout << "[Dispatch] Strategy: Euler/RK1 + "
                   << config.numerics.solver_name << " + "
                   << config.numerics.reconstruction
@@ -61,6 +63,7 @@ void Dispatch_Euler(
 
         DispatchImpl::launch_resolved_run<SolverEuler>(
             amr_ctrl, eos, grav_handle.get(), burn_handle, runtime,
-            run_state, checkpoint_provenance, preflight, startup_order);
+            run_state, checkpoint_provenance, preflight, startup_order,
+            boundary_selection.callbacks);
     });
 }

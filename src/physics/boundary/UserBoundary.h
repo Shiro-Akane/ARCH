@@ -7,8 +7,8 @@
  *    together with its source file and compiled source digest.
  * 2. Resolve() checks the registered source against the case source and its
  *    same-directory sibling file name using lexical path rules only.
- * 3. The driver owns one resolved selection per simulation through
- *    ScopedUserBoundarySelection and reads it via CurrentUserBoundaries().
+ * 3. The driver owns one resolved UserBoundarySelection per simulation and
+ *    passes it explicitly to boundary handlers, self-gravity, and provenance.
  *
  * Resolution never performs filesystem IO, executes a callback, or falls back
  * to an unregistered boundary: every mismatch is reported as an error.
@@ -438,48 +438,4 @@ inline std::string BoundaryRestartIdentity(const SimConfig& config, const Resolv
     return text.str();
 }
 
-namespace detail
-{
-/** Active selection for the calling thread, or null when none is bound. */
-inline thread_local const UserBoundarySelection *current_user_boundaries = nullptr;
-} // namespace detail
-
-/** @brief Active selection for this thread, or null when no scope is bound. */
-inline const UserBoundarySelection *CurrentUserBoundaries()
-{
-    return detail::current_user_boundaries;
-}
-
-/**
- * @brief RAII owner that publishes one immutable selection and restores the
- *        previously bound selection on destruction.
- */
-class ScopedUserBoundarySelection
-{
-public:
-    ScopedUserBoundarySelection(ResolvedUserBoundaries callbacks, const SimConfig &config,
-                                const SpeciesManager &species)
-        : selection_{std::move(callbacks), &config, &species},
-          previous_(detail::current_user_boundaries)
-    {
-        detail::current_user_boundaries = &selection_;
-    }
-
-    ~ScopedUserBoundarySelection()
-    {
-        detail::current_user_boundaries = previous_;
-    }
-
-    ScopedUserBoundarySelection(const ScopedUserBoundarySelection &) = delete;
-    ScopedUserBoundarySelection &operator=(const ScopedUserBoundarySelection &) = delete;
-    ScopedUserBoundarySelection(ScopedUserBoundarySelection &&) = delete;
-    ScopedUserBoundarySelection &operator=(ScopedUserBoundarySelection &&) = delete;
-
-    /** @brief The immutable selection owned by this scope. */
-    const UserBoundarySelection &selection() const { return selection_; }
-
-private:
-    UserBoundarySelection selection_;
-    const UserBoundarySelection *previous_;
-};
 } // namespace arch::boundary

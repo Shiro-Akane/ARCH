@@ -42,7 +42,8 @@ struct GravityPatchView;
 
 class SelfGravity final : public IGravityPolicy {
 public:
-    explicit SelfGravity(GravityConfig config);
+    explicit SelfGravity(GravityConfig config,
+                         const arch::boundary::UserBoundarySelection* user_boundaries = nullptr);
     ~SelfGravity();
     /** Bind using the actual stage or restart time. */
     void bind(amr::EllipticMeshBinding binding, double time = 0.) const;

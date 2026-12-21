@@ -1000,8 +1000,7 @@ void test_handler_domain_and_stage_time()
         } else data.temperature = {ScalarBoundaryKind::OutwardFlux, 17.};
         return data;
     };
-    ScopedUserBoundarySelection selected(callbacks, fixture.config, fixture.species);
-    BCHandler handler(fixture.config); handler.bind(fixture.eos, fixture.species);
+    BCHandler handler(fixture.config, callbacks); handler.bind(fixture.eos, fixture.species);
     handler.configure_stage(.375, BoundaryPurpose::Hydro);
     const auto hydro_revision = handler.stage_revision();
     handler.configure_stage(.375, BoundaryPurpose::Hydro);
@@ -1016,7 +1015,7 @@ void test_handler_domain_and_stage_time()
         state.set(cell,interior);
         for(int species=0;species<fixture.species.count();++species) state.X(species,cell)=kComposition[species];
     }
-    handler.apply(state, grid);
+    handler.apply(state, grid, .375, BoundaryPurpose::Hydro);
     for(int depth=1;depth<=grid.ng;++depth) {
         close(state.mom_u[grid.GetIndex(grid.Is()-depth,0,0)] / interior.rho,
             .375, 1e-14, "lower multi-layer user ghost");
@@ -1031,8 +1030,10 @@ void test_handler_domain_and_stage_time()
     handler.configure_stage(.5, BoundaryPurpose::Diffusion);
     require(handler.stage_revision() != diffusion_revision,
         "changing only time must invalidate a cached context");
-    handler.configure_stage(.375, BoundaryPurpose::Diffusion);
-    handler.apply(state,grid);
+    const auto snapshot_before_explicit = handler.snapshot_stage_context();
+    handler.apply(state, grid, .375, BoundaryPurpose::Diffusion);
+    require(handler.stage_context_matches(snapshot_before_explicit),
+        "explicit (time, purpose) apply must not mutate BCHandler retained stage context");
     require(state.diffusion_boundary && state.diffusion_boundary->faces[0].size()==6,
         "temperature/velocity/species face controls not published");
     const auto view=state.diffusion_boundary->view();
@@ -1046,13 +1047,12 @@ void test_handler_domain_and_stage_time()
     auto internal_grid=Grid(4,4.,12.,0.,2.,0.,2.);
     internal_grid.dim=1;internal_grid.InitializeTopology();
     const int before=calls;
-    handler.apply(state,internal_grid);
+    handler.apply(state, internal_grid, .375, BoundaryPurpose::Diffusion);
     require(calls==before,"user callback wrote an internal AMR face");
     // A thermal-only callback leaves the existing reflected normal momentum.
     auto wall_config=fixture.config; wall_config.grid.x1l_boundary_type="reflecting";
-    ScopedUserBoundarySelection wall_selected(callbacks,wall_config,fixture.species);
-    BCHandler wall(wall_config); wall.bind(fixture.eos,fixture.species);
-    wall.configure_stage(.375,BoundaryPurpose::Diffusion); wall.apply(state,grid);
+    BCHandler wall(wall_config, callbacks); wall.bind(fixture.eos,fixture.species);
+    wall.apply(state, grid, .375, BoundaryPurpose::Diffusion);
     close(state.mom_u[grid.GetIndex(grid.Is()-1,0,0)],-interior.mom_u,1.e-14,
         "heat-only callback erased a reflecting wall");
     close(state.mom_v[grid.GetIndex(grid.Is()-1,0,0)],interior.mom_v,1.e-14,
@@ -1087,8 +1087,7 @@ void test_diffusion_purpose_changes_adaptive_dt(const Fixture& fixture)
         }
         return data;
     };
-    ScopedUserBoundarySelection selected(callbacks, cfg, fixture.species);
-    BCHandler handler(cfg);
+    BCHandler handler(cfg, callbacks);
     handler.bind(fixture.eos, fixture.species);
 
     auto grid = make_grid(1, "cartesian");
@@ -1101,12 +1100,10 @@ void test_diffusion_purpose_changes_adaptive_dt(const Fixture& fixture)
         for (int s = 0; s < fixture.species.count(); ++s) state.X(s, cell) = kComposition[s];
     }
 
-    handler.configure_stage(0.25, BoundaryPurpose::Hydro);
-    handler.apply(state, grid);
+    handler.apply(state, grid, 0.25, BoundaryPurpose::Hydro);
     const double dt_under_hydro = DiffFlux::adaptive_dt_diff(state, fixture.eos, grid, cfg, 1.0);
 
-    handler.configure_stage(0.25, BoundaryPurpose::Diffusion);
-    handler.apply(state, grid);
+    handler.apply(state, grid, 0.25, BoundaryPurpose::Diffusion);
     const double dt_under_diffusion = DiffFlux::adaptive_dt_diff(state, fixture.eos, grid, cfg, 1.0);
 
     require(std::isfinite(dt_under_hydro) && std::isfinite(dt_under_diffusion)

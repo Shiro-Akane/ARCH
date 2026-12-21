@@ -349,6 +349,14 @@ inline const RklCompletedBoundaryFrame* current_rkl_completed_boundary() noexcep
 struct StageBinding {
     StageExecutionContext& context;
     std::span<const amr::BlockHandle> handles;
+
+    StageBinding(StageExecutionContext& execution_context,
+                 std::span<const amr::BlockHandle> active_handles)
+        : context(execution_context), handles(active_handles)
+    {
+        if (handles.empty())
+            throw std::invalid_argument("stage binding requires active handles");
+    }
 };
 
 namespace detail {
@@ -377,44 +385,7 @@ inline void require_timed_hydro_plan(const HydroPlan& plan)
         (void)hydro_output_time_fraction(plan.method, plan.stages[i]);
     }
 }
-inline thread_local StageBinding* active_stage_binding = nullptr;
 } // namespace detail
-
-class ScopedStageBinding {
-public:
-    explicit ScopedStageBinding(
-        StageExecutionContext& context,
-        std::span<const amr::BlockHandle> handles)
-        : binding_{context, handles}
-    {
-        if (handles.empty())
-            throw std::invalid_argument("stage binding requires active handles");
-        if (detail::active_stage_binding != nullptr)
-            throw std::logic_error("stage binding is already active");
-        detail::active_stage_binding = &binding_;
-    }
-
-    ScopedStageBinding(const ScopedStageBinding&) = delete;
-    ScopedStageBinding& operator=(const ScopedStageBinding&) = delete;
-    ScopedStageBinding(ScopedStageBinding&&) = delete;
-    ScopedStageBinding& operator=(ScopedStageBinding&&) = delete;
-
-    ~ScopedStageBinding()
-    {
-        if (detail::active_stage_binding == &binding_)
-            detail::active_stage_binding = nullptr;
-    }
-
-private:
-    StageBinding binding_;
-};
-
-inline const StageBinding& current_stage_binding()
-{
-    if (detail::active_stage_binding == nullptr)
-        throw std::logic_error("production stage scheduler is not bound");
-    return *detail::active_stage_binding;
-}
 
 struct StageExecutionResult {
     state::StateVersion version{};

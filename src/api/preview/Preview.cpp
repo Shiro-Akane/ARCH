@@ -188,8 +188,6 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         config.parameter_reads.reset();
         const auto callbacks = arch::boundary::ResolveCaseBoundaries(
             request.case_id, problem->SourceFile(), config);
-        arch::boundary::ScopedUserBoundarySelection boundary_scope(
-            callbacks, config, specs);
         const auto positions = problem->PreviewPositions(config);
         if (reads) PublishParameterMetadata(result, *reads, positions, false);
         PublishStateSnapshot(state, config); // Setup can change the effective configuration.
@@ -221,7 +219,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
             if (request.initial_mesh) {
                 ReportStage(request, result, "initial-refinement");
                 error_code = "INITIAL_MESH_FAILED"; exit_code = 6;
-                mesh = BuildInitialMesh(*problem, config, specs, eos_id, eos, request);
+                mesh = BuildInitialMesh(*problem, config, specs, eos_id, eos, request, callbacks);
                 return;
             }
             ReportStage(request, result, "sampling");

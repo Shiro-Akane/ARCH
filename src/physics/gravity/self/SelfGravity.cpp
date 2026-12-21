@@ -37,7 +37,9 @@
 
 namespace Physical::Gravity {
 /** Validate gravity boundary kind and convergence controls once. */
-SelfGravity::SelfGravity(GravityConfig config):config_(std::move(config)) {
+SelfGravity::SelfGravity(GravityConfig config,
+                         const arch::boundary::UserBoundarySelection* selection)
+    : config_(std::move(config)) {
     const bool known=config_.boundary=="periodic" || config_.boundary=="isolated"
         || config_.boundary=="dirichlet" || config_.boundary=="neumann" || config_.boundary=="user";
     if (!known
@@ -45,9 +47,8 @@ SelfGravity::SelfGravity(GravityConfig config):config_(std::move(config)) {
         || !std::isfinite(config_.absolute_tolerance) || config_.absolute_tolerance<0. || config_.max_cycles<1)
         throw std::invalid_argument("Invalid self-gravity physical or convergence controls");
     if (config_.boundary=="user") {
-        // Capture the immutable selection once; the copied callback and the
-        // borrowed config/species stay live for every later run.
-        const auto* selection=arch::boundary::CurrentUserBoundaries();
+        // Capture the immutable selection explicitly; the copied callback and
+        // the borrowed config/species stay live for every later run.
         if (!selection || !selection->callbacks.gravity || !selection->config || !selection->species)
             throw std::invalid_argument("User self-gravity boundary requires an active resolved gravity callback");
         user_callback_=selection->callbacks.gravity;

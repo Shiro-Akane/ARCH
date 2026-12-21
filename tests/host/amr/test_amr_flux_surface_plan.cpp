@@ -750,12 +750,11 @@ void test_spherical_polar_real_mixed_rkl2()
         }
         return data;
     };
-    boundary::ScopedUserBoundarySelection selection(std::move(callbacks),config,species);
     RunState start{};start.repairs.reset(1);
     SimulationController counters(config,start);
-    BCHandler boundary(config);boundary.bind(eos,species);
+    BCHandler boundary(config, callbacks);boundary.bind(eos,species);
     boundary.configure_stage(0.,boundary::BoundaryPurpose::Diffusion);
-    driver::DriverRuntime runtime(control,boundary,config,species,counters);
+    driver::DriverRuntime runtime(control,boundary,config,species,counters,callbacks);
     runtime.initialize_topology();auto context=runtime.stage_context();
     driver::DriverStageWorkspace workspace;
     context.configure_boundary_context=[&](double time,boundary::BoundaryPurpose purpose) {
@@ -842,7 +841,6 @@ void test_spherical_polar_real_mixed_rkl2()
                 previous_energy.push_back(block.fluid_state.eng[grid.GetIndex(i,j,0)]);
         }
         {
-            scheduler::ScopedStageBinding binding(context,runtime.handles());
             driver::advance_diffusion(runtime,workspace,context,eos,method,macro,dt,candidate.diffusion_forward_euler);
         }
         validate_eos(StateSlot::Current);
@@ -950,8 +948,6 @@ void test_driver_diffusion_dt_purpose_and_burn_no_bc()
         }
         return data;
     };
-    boundary::ScopedUserBoundarySelection scoped_bc(callbacks, config, species);
-
     amr::AMRControl control(4, 1);
     control.tree->LoadLeafGrid(config, 1, {0, 0}, {0, 1}, {0, 0}, {0, 0});
     control.flux_register.EnsureSpecies(1);
@@ -972,10 +968,10 @@ void test_driver_diffusion_dt_purpose_and_burn_no_bc()
     start_state.repairs.reset(1);
     start_state.time = 0.625;
     SimulationController controller(config, start_state);
-    BCHandler bc_handler(config);
+    BCHandler bc_handler(config, callbacks);
     bc_handler.bind(eos, species);
     bc_handler.configure_stage(controller.t_current, boundary::BoundaryPurpose::Hydro);
-    driver::DriverRuntime runtime(control, bc_handler, config, species, controller);
+    driver::DriverRuntime runtime(control, bc_handler, config, species, controller, callbacks);
     runtime.initialize_topology();
     runtime.ensure_fluid_ghosts();
 
@@ -1004,7 +1000,6 @@ void test_driver_diffusion_dt_purpose_and_burn_no_bc()
     // Regression for R2-3.3 Part 1: CPU execute_burn_half must not invoke
     // single-block bc_handler.apply(), matching CUDA's interior-only contract.
     auto stage_context = runtime.stage_context();
-    scheduler::ScopedStageBinding stage_binding(stage_context, runtime.handles());
     const auto burner = BurnerHandle<IdealGas>::bind<NoOpBurnerPolicy>();
     double dt_burn_global = 1e99;
     const std::size_t before_hydro = hydro_bc_calls;

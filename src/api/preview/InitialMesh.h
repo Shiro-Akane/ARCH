@@ -26,7 +26,8 @@ template<class Eos>
 /** Construct the requested bounded initial AMR mesh without entering Driver time stepping. */
 MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
                            const SpeciesManager& species, dispatch::EosId eos_id,
-                           const Eos& eos, const PreviewRequest& request) {
+                           const Eos& eos, const PreviewRequest& request,
+                           const arch::boundary::ResolvedUserBoundaries& user_boundaries = {}) {
     using detail::Json;
     const auto start = std::chrono::steady_clock::now();
     const auto check_time = [&] {
@@ -67,9 +68,8 @@ MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
     // Initialize through the shared point-state owner, then bind the same
     // EOS used by the bounded refinement pass. Preview enters no time loop.
     amr::BindRefinementThermodynamics(*control.tree, eos);
-    BCHandler boundaries(config);
+    BCHandler boundaries(config, user_boundaries);
     boundaries.bind(eos, species);
-    boundaries.configure_stage(0.0, arch::boundary::BoundaryPurpose::Hydro);
     bool complete = true;
     int passes = 0;
     std::uint64_t epoch = 1;
@@ -80,7 +80,8 @@ MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
             std::vector<amr::BlockHandle> handles;
             for (int id : control.tree->GetActiveBlocks()) {
                 auto& block = control.pool->GetBlock(id);
-                boundaries.apply(block.fluid_state, block.grid);
+                boundaries.apply(block.fluid_state, block.grid, 0.0,
+                                 arch::boundary::BoundaryPurpose::Hydro);
                 handles.push_back({{std::uint64_t(id)+1}, {epoch}});
             }
             control.ghost_exchange.ExecuteExchange(control.pool, control.tree, config.grid.dim,

@@ -128,13 +128,12 @@ int main() {
         data.hydro = prim;
         return data;
     };
-    arch::boundary::ScopedUserBoundarySelection scoped_user_bc(callbacks, user_bc_cfg, species);
     StepRefineFixture step_problem;
     PreviewRequest user_req;
     user_req.mesh_max_blocks = 16;
     user_req.mesh_memory_mib = 128;
     const auto user_mesh = BuildInitialMesh(step_problem, user_bc_cfg, species,
-        arch::dispatch::EosId::Ideal, eos, user_req);
+        arch::dispatch::EosId::Ideal, eos, user_req, callbacks);
     require(user_mesh.constructed && user_mesh.complete && user_bc_calls > 0,
         "BuildInitialMesh with user physical boundary and lrefinemax > 0 must bind EOS and complete refinement");
     require(user_mesh.data.dump().find("\"level\":2") != std::string::npos,

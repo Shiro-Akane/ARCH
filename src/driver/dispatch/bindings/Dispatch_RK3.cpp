@@ -29,7 +29,8 @@ void Dispatch_RK3(
     amr::AMRControl &amr_ctrl, const arch::config::RuntimeConfiguration &runtime,
     const RunState &run_state,
     const arch::dispatch::ExecutionPreflight& preflight,
-    arch::dispatch::StartupOrder& startup_order)
+    arch::dispatch::StartupOrder& startup_order,
+    const arch::boundary::UserBoundarySelection& boundary_selection)
 {
     const auto& plan = preflight.plan;
     const auto& requirements = preflight.requirements;
@@ -45,13 +46,14 @@ void Dispatch_RK3(
             config, specs, plan.eos, requirements.burn,
             arch::dispatch::canonical_policy_name<
                 arch::dispatch::NetworkPolicies>(plan.network),
-            requirements.use_nse, loaded_table_sha256);
+            requirements.use_nse, loaded_table_sha256,
+            boundary_selection.callbacks);
         using EosType = std::remove_cvref_t<decltype(eos)>;
         auto burn_handle = BurnDispatcher::make_host_handle<EosType>(
             config, plan, preflight.backend);
 
         auto grav_handle = Physical::Gravity::make_gravity(
-            config, requirements.gravity);
+            config, requirements.gravity, &boundary_selection);
         std::cout << "[Dispatch] Strategy: SSPRK3 + "
                   << config.numerics.solver_name << " + "
                   << config.numerics.reconstruction
@@ -59,6 +61,7 @@ void Dispatch_RK3(
 
         DispatchImpl::launch_resolved_run<SolverRK3>(
             amr_ctrl, eos, grav_handle.get(), burn_handle, runtime,
-            run_state, checkpoint_provenance, preflight, startup_order);
+            run_state, checkpoint_provenance, preflight, startup_order,
+            boundary_selection.callbacks);
     });
 }

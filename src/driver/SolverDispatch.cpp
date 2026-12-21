@@ -40,15 +40,18 @@
 void Dispatch_Euler(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
                     const RunState&,
                     const arch::dispatch::ExecutionPreflight&,
-                    arch::dispatch::StartupOrder&);
+                    arch::dispatch::StartupOrder&,
+                    const arch::boundary::UserBoundarySelection&);
 void Dispatch_RK2(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
                   const RunState&,
                   const arch::dispatch::ExecutionPreflight&,
-                  arch::dispatch::StartupOrder&);
+                  arch::dispatch::StartupOrder&,
+                  const arch::boundary::UserBoundarySelection&);
 void Dispatch_RK3(amr::AMRControl&, const arch::config::RuntimeConfiguration&,
                   const RunState&,
                   const arch::dispatch::ExecutionPreflight&,
-                  arch::dispatch::StartupOrder&);
+                  arch::dispatch::StartupOrder&,
+                  const arch::boundary::UserBoundarySelection&);
 
 namespace
 {
@@ -190,8 +193,9 @@ void DispatchSolver(ProblemGenerator &problem,
     // Own the effective configuration for the complete driver lifetime. Auto
     // selection must reach CPU and device views, initialisation and restart IO.
     SimConfig effective = requested_config;
-    arch::boundary::ScopedUserBoundarySelection boundary_selection(
-        arch::dispatch::ResolveEvolutionBoundaries(problem, effective), effective, specs);
+    const arch::boundary::UserBoundarySelection boundary_selection{
+        arch::dispatch::ResolveEvolutionBoundaries(problem, effective),
+        &effective, &specs};
     std::cout << "[Dispatch] Initializing System..." << std::endl;
 
     using namespace arch::dispatch;
@@ -225,7 +229,7 @@ void DispatchSolver(ProblemGenerator &problem,
         const auto expected_provenance = io::inspect_checkpoint_provenance(
             config, specs, plan.eos, requirements.burn,
             canonical_policy_name<NetworkPolicies>(plan.network),
-            requirements.use_nse);
+            requirements.use_nse, boundary_selection.callbacks);
         // The same resolved identity owns fresh initialization and strict
         // restart; a legacy filename never acquires a new chart by itself.
         const auto expected_geometry = io::checkpoint_geometry_identity(config.grid.dim, config.grid.geometry);
@@ -278,15 +282,15 @@ void DispatchSolver(ProblemGenerator &problem,
 
     if (plan.time_integrator == arch::dispatch::TimeIntegratorId::Rk2)
     {
-        Dispatch_RK2(amr_ctrl, runtime, run_state, preflight, startup_order);
+        Dispatch_RK2(amr_ctrl, runtime, run_state, preflight, startup_order, boundary_selection);
     }
     else if (plan.time_integrator == arch::dispatch::TimeIntegratorId::Rk3)
     {
-        Dispatch_RK3(amr_ctrl, runtime, run_state, preflight, startup_order);
+        Dispatch_RK3(amr_ctrl, runtime, run_state, preflight, startup_order, boundary_selection);
     }
     else if (plan.time_integrator == arch::dispatch::TimeIntegratorId::Euler)
     {
-        Dispatch_Euler(amr_ctrl, runtime, run_state, preflight, startup_order);
+        Dispatch_Euler(amr_ctrl, runtime, run_state, preflight, startup_order, boundary_selection);
     }
     else
     {

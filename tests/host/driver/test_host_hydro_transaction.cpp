@@ -105,18 +105,18 @@ std::vector<FieldWitness> capture_fields(amr::AMRControl& c){
 }
 
 /** Execute production Euler with the actual Runtime-bound scheduler. */
-void selected_euler(amr::AMRControl& c,double dt,BCHandler& bc,
+void selected_euler(amr::AMRControl& c,double dt,BCHandler& bc,const scheduler::StageBinding& binding,
     const Physical::Gravity::IGravityPolicy* gravity,const Numerics::IHydroSolver* hydro,const NumericsConfig& n){
-    SolverEuler::solve(c,dt,bc,gravity,hydro,n);
+    SolverEuler::solve(c,dt,bc,binding,gravity,hydro,n);
 }
 /** Execute production SSPRK2 with the actual Runtime-bound scheduler. */
-void selected_rk2(amr::AMRControl& c,double dt,BCHandler& bc,
+void selected_rk2(amr::AMRControl& c,double dt,BCHandler& bc,const scheduler::StageBinding& binding,
     const Physical::Gravity::IGravityPolicy* gravity,const Numerics::IHydroSolver* hydro,const NumericsConfig& n){
-    SolverRK2::solve(c,dt,bc,gravity,hydro,n);
+    SolverRK2::solve(c,dt,bc,binding,gravity,hydro,n);
 }
-void selected_rk3(amr::AMRControl& c,double dt,BCHandler& bc,
+void selected_rk3(amr::AMRControl& c,double dt,BCHandler& bc,const scheduler::StageBinding& binding,
     const Physical::Gravity::IGravityPolicy* gravity,const Numerics::IHydroSolver* hydro,const NumericsConfig& n){
-    SolverRK3::solve(c,dt,bc,gravity,hydro,n);
+    SolverRK3::solve(c,dt,bc,binding,gravity,hydro,n);
 }
 /** Freeze a method-specific configuration before the Runtime borrows it. */
 SimConfig settings(dispatch::TimeIntegratorId method){
@@ -349,7 +349,6 @@ void ordinary_runtime_wall_routes() {
         dispatch::ResolvedExecutionPlan plan{};plan.time_integrator=method;
         driver::DriverStageWorkspace workspace;bool rejected=false;
         {
-            scheduler::ScopedStageBinding binding(context,runtime.handles());
             try{driver::advance_hydro(runtime,workspace,context,&plan,context.step_dt,
                 integrator,nullptr,&hydro);}
             catch(const std::logic_error& error){
@@ -594,10 +593,9 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
     }
     // Explicit closed diffusive surfaces: the existing reflecting Hydro
     // ghosts alone do not prescribe zero cylindrical tangential traction.
-    std::optional<boundary::ScopedUserBoundarySelection> boundary_selection;
+    boundary::ResolvedUserBoundaries user_callbacks;
     if(diffusion) {
-        boundary::ResolvedUserBoundaries callbacks;
-        callbacks.physical=[](const boundary::PhysicalBoundaryContext& context) {
+        user_callbacks.physical=[](const boundary::PhysicalBoundaryContext& context) {
             boundary::PhysicalBoundaryData data;
             if(context.purpose==boundary::BoundaryPurpose::Diffusion) {
                 data.temperature={boundary::ScalarBoundaryKind::OutwardFlux,0.};
@@ -606,10 +604,10 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
             }
             return data;
         };
-        boundary_selection.emplace(std::move(callbacks),config,species);
     }
+    const boundary::UserBoundarySelection boundary_selection{user_callbacks,&config,&species};
     RunState start;start.repairs.reset(species_count);SimulationController controller(config,start);
-    BCHandler bc(config);bc.bind(eos,species);driver::DriverRuntime runtime(control,bc,config,species,controller);
+    BCHandler bc(config,user_callbacks);bc.bind(eos,species);driver::DriverRuntime runtime(control,bc,config,species,controller,user_callbacks);
     runtime.initialize_topology();
     dispatch::ResolvedExecutionPlan plan{};plan.time_integrator=method;
     plan.flux=dispatch::FluxId::Hllc;
@@ -630,7 +628,7 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
         throw std::runtime_error("Device conservation fixture requires a CUDA build");
 #endif
     }
-    auto policy=Physical::Gravity::make_gravity(config,gravity_id);
+    auto policy=Physical::Gravity::make_gravity(config,gravity_id,&boundary_selection);
     auto gravity_execution=std::make_shared<GravityExecutionWitness>();
     auto* self=dynamic_cast<Physical::Gravity::SelfGravity*>(policy.get());
     if(self)self->set_execution(gravity_execution);
@@ -730,7 +728,6 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
             for(auto* host:slots(control.pool->GetBlock(id)))
                 std::fill(host->rho.begin(),host->rho.end(),std::numeric_limits<double>::quiet_NaN());
         context.step_start_time=time;context.step_dt=dt;context.boundary_start_time=time;context.boundary_step_dt=dt;
-        scheduler::ScopedStageBinding binding(context,runtime.handles());
         try {
             if(diffusion)driver::advance_diffusion(runtime,workspace,context,eos,diffusion_method,step,dt,dt_fe);
             else {
