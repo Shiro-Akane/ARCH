@@ -192,6 +192,7 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
         const double accepted_dt_cap=std::min({candidates.hydro,candidates.diffusion_sts,gravity_stage.timestep()});
         const double dt=execute_driver_macro_attempts(runtime,ctrl,dt_burn_global,accepted_dt_cap,
             [&](double dt,std::uint64_t attempt_index) {
+            (void)attempt_index;
             bc_handler.configure_stage(ctrl.t_current, arch::boundary::BoundaryPurpose::Hydro);
             auto stage_context = runtime.stage_context();
             stage_context.hydro_preparation = gravity_stage.active() ? &gravity_stage : nullptr;
@@ -214,7 +215,7 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
             const StageBinding stage_binding(stage_context, runtime.handles());
             (void)stage_binding;
             bool second_diffusion_half = false;
-            execute_driver_macro_step(runtime,stage_context,hydro,has_burn,
+            return execute_driver_macro_step(runtime,stage_context,hydro,has_burn,
                 [&](BurnHalf half,double half_dt,arch::state::CompletionToken token) {
                     return execute_burn_half(runtime,workspace,eos,burn,half,half_dt,dt_burn_global,token);
                 },
@@ -237,8 +238,11 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                 },
                 [&](CpuStage stage,auto&& execute) {
                     CpuStageTimer timed(cpu_stages,stage,time_cpu_stages);execute();
-                });
-            });
+                },
+                &dt_burn_global);
+            },
+            &workspace,
+            gravity_stage.active() ? static_cast<arch::scheduler::HydroStagePreparation*>(&gravity_stage) : nullptr);
         gravity_stage.invalidate();
         ctrl.advance(dt);
         // Numerical state/time are already accepted. Durable diagnostics are

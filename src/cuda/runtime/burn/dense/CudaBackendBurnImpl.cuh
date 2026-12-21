@@ -20,6 +20,7 @@
 #include "cuda/microphysics/microphysics_api.h"
 #include "cuda/common/DeviceEosStatus.h"
 #include "cuda/common/ExactWarpGroup.cuh"
+#include "cuda/hydro/GridGeometryAdapter.cuh"
 #include "cuda/microphysics/network/device_network_owner.h"
 #include "driver/dispatch/PolicyDescriptor.h"
 #include "numerics/burnsolver/ode/ode_bd.h"
@@ -32,13 +33,52 @@
 namespace arch::cuda::burn_detail {
 
 
+template <class Network, class Eos>
+__global__ void prepare_burn_shock_mask_kernel(
+    DeviceStateView state, DeviceGridView grid,
+    int* statuses, Eos eos, const DeviceBurnBatchBlock* blocks = nullptr)
+{
+    if (blocks) {
+        const auto& block = blocks[blockIdx.y];
+        state = block.state;
+        grid = block.grid;
+        statuses = block.statuses;
+    }
+    const int linear = blockIdx.x * blockDim.x + threadIdx.x;
+    const int count = grid.active_cell_count();
+    if (linear >= count) return;
+    const int nx = grid.ie - grid.is;
+    const int ny = grid.je - grid.js;
+    const int i = grid.is + linear % nx;
+    const int j = grid.js + (linear / nx) % ny;
+    const int k = grid.ks + linear / (nx * ny);
+    const int center_index = grid.index(i, j, k);
+    const auto geometry = make_grid_geometry_view(grid);
+    const double volume = GridMetrics::CellVolume(geometry, i, j, k);
+    const int strides[3]{1, grid.stride_y, grid.stride_z};
+    double species_scratch[Network::NUM_SPECIES > 0 ? Network::NUM_SPECIES : 1]{};
+    const bool suppressed = DriverBurn::evaluate_cell_shock_suppression(
+        grid.dim, Network::NUM_SPECIES, center_index, strides, volume,
+        [&](int idx) { return state.load(idx); },
+        [&](int idx, double* out) {
+            for (int s = 0; s < Network::NUM_SPECIES; ++s)
+                out[s] = state.species(s, idx);
+        },
+        species_scratch, eos,
+        [&](int axis, bool upper) {
+            return GridMetrics::FaceArea(geometry, axis, i, j, k, upper);
+        });
+    statuses[linear] = suppressed ? 1 : 0;
+}
+
 template <class Network, class OdeBinding, class Eos>
 __global__ void burn_cells_kernel(
     DeviceStateView state, DeviceGridView grid,
     BurnOdeMatrixWorkspaceFor<Network::ODE_NEQ>* workspaces,
     reduction::ReductionCandidate* candidates, int* statuses,
     double burn_dt, Eos eos, BurnConfigView config, Network network,
-    const DeviceBurnBatchBlock* blocks = nullptr)
+    const DeviceBurnBatchBlock* blocks = nullptr,
+    bool read_shock_mask = false)
 {
     if (blocks) {
         const auto& block = blocks[blockIdx.y];
@@ -67,6 +107,7 @@ __global__ void burn_cells_kernel(
     using Ode = OdeType<OdeBinding>;
     constexpr bool shared_workspace =
         std::is_same_v<OdeBinding, dispatch::CudaBeNrBinding>;
+    const int shock_suppressed = read_shock_mask ? statuses[linear] : 0;
     // The shared table EOS latches at its original failure boundary. A later
     // finite temperature/floor must not turn that failed query into a commit.
     // This address is global, not a thread-local atomic destination; each cell
@@ -79,11 +120,13 @@ __global__ void burn_cells_kernel(
     group.match(cell.fluid.rho); group.match(cell.fluid.mom_u);
     group.match(cell.fluid.mom_v); group.match(cell.fluid.mom_w);
     group.match(cell.fluid.eng); group.match(cell.burn_dt);
+    group.match(shock_suppressed);
     for (int species = 0; species < Network::NUM_SPECIES; ++species)
         group.match(cell.state[species]);
     if (group.leader()) {
         execute_burn_policy_cell<Network, Ode::template solver>(
-            cell, workspaces[shared_workspace ? 0 : linear], checked_eos, config, network);
+            cell, workspaces[shared_workspace ? 0 : linear], checked_eos, config, network,
+            shock_suppressed != 0);
     }
     // Preserve the original failure latch before each lane publishes its own
     // disposition. Never let a finite fallback erase the leader's EOS failure.
@@ -163,6 +206,8 @@ cudaError_t launch_route(
             || block.grid.active_cell_count() <= 0 || !block.workspace_storage
             || !block.candidates || !block.statuses || !block.summary)
             return cudaErrorInvalidValue;
+    const bool use_shock_mask =
+        config.controls.use_burn && config.controls.use_shock_burn_limiter;
     if (!config.host_blocks.empty()) {
         for (std::size_t first = 0; first < config.host_blocks.size(); first += BURN_BATCH_WAVE_LIMIT) {
             const auto count = std::min(BURN_BATCH_WAVE_LIMIT, config.host_blocks.size() - first);
@@ -171,10 +216,17 @@ cudaError_t launch_route(
                 cells = std::max(cells, block.grid.active_cell_count());
             const auto* bindings = config.device_blocks + first;
             constexpr int threads = 128;
+            if (use_shock_mask) {
+                prepare_burn_shock_mask_kernel<Network>
+                    <<<dim3((cells + threads - 1) / threads, static_cast<unsigned>(count)), threads, 0, stream>>>(
+                        state, grid, statuses, eos, bindings);
+                const auto mask_error = cudaGetLastError();
+                if (mask_error != cudaSuccess) return mask_error;
+            }
             burn_cells_kernel<Network, OdeBinding>
                 <<<dim3((cells + threads - 1) / threads, static_cast<unsigned>(count)), threads, 0, stream>>>(
                     state, grid, workspaces, candidates, statuses, burn_dt, eos,
-                    config.controls, network, bindings);
+                    config.controls, network, bindings, use_shock_mask);
             auto error = cudaGetLastError();
             if (error != cudaSuccess) return error;
             reduce_burn_kernel<Eos><<<dim3(1, static_cast<unsigned>(count)), 1, 0, stream>>>(
@@ -187,10 +239,16 @@ cudaError_t launch_route(
     const int count = grid.active_cell_count();
     constexpr int threads = 128;
     const int blocks = (count + threads - 1) / threads;
+    if (use_shock_mask) {
+        prepare_burn_shock_mask_kernel<Network>
+            <<<blocks, threads, 0, stream>>>(state, grid, statuses, eos);
+        const auto mask_error = cudaGetLastError();
+        if (mask_error != cudaSuccess) return mask_error;
+    }
     burn_cells_kernel<Network, OdeBinding>
         <<<blocks, threads, 0, stream>>>(
             state, grid, workspaces, candidates, statuses, burn_dt, eos,
-            config.controls, network);
+            config.controls, network, nullptr, use_shock_mask);
     cudaError_t error = cudaGetLastError();
     if (error == cudaSuccess) {
         reduce_burn_kernel<Eos><<<1, 1, 0, stream>>>(

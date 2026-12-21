@@ -1629,6 +1629,42 @@
     },
     {
       "applicability": {
+        "conditionId": "consumes:burn_macro_rollback",
+        "missingDependencies": [
+          "use_burn"
+        ],
+        "state": "unknown-dependency"
+      },
+      "caseId": null,
+      "group": "Network",
+      "inputState": "missing",
+      "key": "burn_macro_rollback",
+      "locations": [],
+      "parsedValue": null,
+      "path": null,
+      "rawValue": null,
+      "requirement": {
+        "conditionId": "optional",
+        "missingDependencies": [],
+        "required": false,
+        "state": "not-applicable"
+      },
+      "resolvedValue": false,
+      "sourceEvidence": {
+        "dependencies": [],
+        "owner": "ConfigurationContractPlan:allowed-default:burn_macro_rollback"
+      },
+      "type": "bool",
+      "units": {
+        "status": "not-applicable",
+        "unit": null
+      },
+      "usage": "simulation",
+      "valueSource": "documented-default",
+      "valueStage": "configuration-resolution-before-setup"
+    },
+    {
+      "applicability": {
         "conditionId": "always",
         "missingDependencies": [],
         "state": "satisfied"
@@ -4212,6 +4248,42 @@
       },
       "usage": "simulation",
       "valueSource": null,
+      "valueStage": "configuration-resolution-before-setup"
+    },
+    {
+      "applicability": {
+        "conditionId": "consumes:use_shock_burn_limiter",
+        "missingDependencies": [
+          "use_burn"
+        ],
+        "state": "unknown-dependency"
+      },
+      "caseId": null,
+      "group": "Network",
+      "inputState": "missing",
+      "key": "use_shock_burn_limiter",
+      "locations": [],
+      "parsedValue": null,
+      "path": null,
+      "rawValue": null,
+      "requirement": {
+        "conditionId": "optional",
+        "missingDependencies": [],
+        "required": false,
+        "state": "not-applicable"
+      },
+      "resolvedValue": false,
+      "sourceEvidence": {
+        "dependencies": [],
+        "owner": "ConfigurationContractPlan:allowed-default:use_shock_burn_limiter"
+      },
+      "type": "bool",
+      "units": {
+        "status": "not-applicable",
+        "unit": null
+      },
+      "usage": "simulation",
+      "valueSource": "documented-default",
       "valueStage": "configuration-resolution-before-setup"
     },
     {

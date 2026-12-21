@@ -527,6 +527,8 @@ inline ConditionResult InputApplicability(const ParameterDefinition& definition,
     if (key == "diff_max_stages") return flag(values, "use_diffusion");
     if (key == "EntropyFixCoefficient")
         return combine(choice(values, "solver", {"roe", "sw"}), flag(values, "EntropyFix"), true);
+    if (key == "burn_macro_rollback" || key == "use_shock_burn_limiter")
+        return flag(values, "use_burn");
     if (key == "linear_solver" || key.starts_with("ode_")) {
         auto active = flag(values, "use_burn");
         if (key == "ode_max_newton_iter")

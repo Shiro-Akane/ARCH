@@ -121,6 +121,20 @@ public:
     void promote_diffusion_activity(const DiffusionActivityTotals& value) noexcept {
         diffusion_activity_totals_=value;
     }
+    class MacroStepSavepoint {
+    public:
+        explicit MacroStepSavepoint(DriverRuntime& runtime);
+        ~MacroStepSavepoint();
+        MacroStepSavepoint(const MacroStepSavepoint&) = delete;
+        MacroStepSavepoint& operator=(const MacroStepSavepoint&) = delete;
+        MacroStepSavepoint(MacroStepSavepoint&&) = delete;
+        MacroStepSavepoint& operator=(MacroStepSavepoint&&) = delete;
+        void rollback_for_retry();
+        void commit() noexcept;
+    private:
+        struct Impl;
+        std::unique_ptr<Impl> impl_;
+    };
 private:
     bool diffusion_activity_enabled_=false;
     std::optional<backend::DiffusionActivityReceipt> diffusion_activity_half_;

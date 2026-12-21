@@ -34,7 +34,7 @@
       },
       {
         "available": false,
-        "reason": "requires 3D",
+        "reason": "requires a third physical velocity component",
         "selected": false,
         "value": "VELZ"
       },
@@ -135,9 +135,11 @@
         "upperBoundaryKey": "x3r_boundary_type"
       }
     ],
+    "chart": "existing",
     "dimension": 1,
     "disabledBlockCount": 0,
     "geometry": "cartesian",
+    "geometrySemanticsRevision": 1,
     "thirdAxisRequiresSecond": true,
     "unitSystem": "cgs"
   },
@@ -366,6 +368,40 @@
       },
       "usage": "simulation",
       "valueSource": "input",
+      "valueStage": "configuration-resolution-before-setup"
+    },
+    {
+      "applicability": {
+        "conditionId": "consumes:burn_macro_rollback",
+        "missingDependencies": [],
+        "state": "not-applicable"
+      },
+      "caseId": null,
+      "group": "Network",
+      "inputState": "missing",
+      "key": "burn_macro_rollback",
+      "locations": [],
+      "parsedValue": null,
+      "path": null,
+      "rawValue": null,
+      "requirement": {
+        "conditionId": "optional",
+        "missingDependencies": [],
+        "required": false,
+        "state": "not-applicable"
+      },
+      "resolvedValue": false,
+      "sourceEvidence": {
+        "dependencies": [],
+        "owner": "ConfigurationContractPlan:allowed-default:burn_macro_rollback"
+      },
+      "type": "bool",
+      "units": {
+        "status": "not-applicable",
+        "unit": null
+      },
+      "usage": "simulation",
+      "valueSource": "documented-default",
       "valueStage": "configuration-resolution-before-setup"
     },
     {
@@ -3046,6 +3082,40 @@
       },
       "usage": "simulation",
       "valueSource": null,
+      "valueStage": "configuration-resolution-before-setup"
+    },
+    {
+      "applicability": {
+        "conditionId": "consumes:use_shock_burn_limiter",
+        "missingDependencies": [],
+        "state": "not-applicable"
+      },
+      "caseId": null,
+      "group": "Network",
+      "inputState": "missing",
+      "key": "use_shock_burn_limiter",
+      "locations": [],
+      "parsedValue": null,
+      "path": null,
+      "rawValue": null,
+      "requirement": {
+        "conditionId": "optional",
+        "missingDependencies": [],
+        "required": false,
+        "state": "not-applicable"
+      },
+      "resolvedValue": false,
+      "sourceEvidence": {
+        "dependencies": [],
+        "owner": "ConfigurationContractPlan:allowed-default:use_shock_burn_limiter"
+      },
+      "type": "bool",
+      "units": {
+        "status": "not-applicable",
+        "unit": null
+      },
+      "usage": "simulation",
+      "valueSource": "documented-default",
       "valueStage": "configuration-resolution-before-setup"
     },
     {

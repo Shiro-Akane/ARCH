@@ -74,6 +74,23 @@ void timestep_controls() {
         if(control==2) changed.numerics.hll_roe_wave_speed=false;
         require(identity!=arch::config::StateControlIdentity(changed),"new control missing from restart identity");
     }
+    auto inactive_burn=config;
+    inactive_burn.physics.burn.use_burn=false;
+    inactive_burn.physics.burn.burn_macro_rollback=true;
+    inactive_burn.physics.burn.use_shock_burn_limiter=true;
+    require(identity==arch::config::StateControlIdentity(inactive_burn),
+            "inactive burn controls perturbed non-burning restart identity");
+    auto active_burn=config;
+    active_burn.physics.burn.use_burn=true;
+    const auto active_burn_id=arch::config::StateControlIdentity(active_burn);
+    auto with_rollback=active_burn;
+    with_rollback.physics.burn.burn_macro_rollback=true;
+    require(active_burn_id!=arch::config::StateControlIdentity(with_rollback),
+            "active burn_macro_rollback missing from restart identity");
+    auto with_shock_limiter=active_burn;
+    with_shock_limiter.physics.burn.use_shock_burn_limiter=true;
+    require(active_burn_id!=arch::config::StateControlIdentity(with_shock_limiter),
+            "active use_shock_burn_limiter missing from restart identity");
 }
 /** Endpoint items use the supplied physical V; they never count cumulative flux. */
 void diffusion_activity_scalar_contract() {

@@ -51,6 +51,8 @@ inline detail::Json ParameterPresentation(const config::ParameterDefinition& def
         {"smallt", {"Temperature floor", "Temperature floor used by the reaction solver."}},
         {"smallx", {"Abundance floor", "Small abundance cutoff used by the reaction solver."}},
         {"enucDtFactor", {"Energy time step factor", "Controls the reaction energy based time step restriction."}},
+        {"burn_macro_rollback", {"Macro-step burn rollback", "Rolls back and retries the split macro step with a shrunken dt when accepted burn energy release exceeds enucDtFactor."}},
+        {"use_shock_burn_limiter", {"Shock-interior burn limiter", "Suppresses nuclear reaction evolution inside compressive numerical shock transition zones."}},
         {"use_nse", {"Equilibrium mode", "Enables, disables or automatically selects the nuclear equilibrium shortcut."}},
         {"nseTempThreshold", {"Equilibrium temperature threshold", "Temperature threshold for the equilibrium shortcut."}},
         {"nseDensThreshold", {"Equilibrium density threshold", "Density threshold for the equilibrium shortcut."}},

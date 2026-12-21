@@ -139,7 +139,9 @@ public:
         const int cells = grid.active_cell_count();
         const auto chunks = static_cast<std::uint64_t>(
             cells > 0 ? (cells - 1) / capacity_ + 1 : 0);
-        return {executor_->kernel_count() - before_kernels + 2 * chunks + 1,
+        const std::uint64_t mask_kernels =
+            (config.use_burn && config.use_shock_burn_limiter) ? chunks : 0;
+        return {executor_->kernel_count() - before_kernels + 2 * chunks + mask_kernels + 1,
                 executor_->bytes_d2h() - before_d2h, executor_->bytes_h2d() - before_h2d,
                 executor_->synchronization_count() - before_sync};
     }

@@ -223,6 +223,8 @@ std::string canonical_configuration_record(const SimConfig& config)
     record.add("physics.burn.smallt", config.physics.burn.smallt);
     record.add("physics.burn.smallx", config.physics.burn.smallx);
     record.add("physics.burn.enucDtFactor", config.physics.burn.enucDtFactor);
+    record.add("physics.burn.burn_macro_rollback", config.physics.burn.burn_macro_rollback);
+    record.add("physics.burn.use_shock_burn_limiter", config.physics.burn.use_shock_burn_limiter);
     record.add("physics.burn.use_nse", config.physics.burn.use_nse);
     record.add("physics.burn.nse_auto", config.physics.burn.nse_auto);
     record.add("physics.burn.nseTempThreshold", config.physics.burn.nseTempThreshold);

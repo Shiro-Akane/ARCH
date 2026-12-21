@@ -322,6 +322,9 @@ state::CompletionToken execute_burn_half(DriverRuntime& runtime,
     const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
     const auto& stage_handles = runtime.handles();
     auto* compute_backend = runtime.backend();
+    if (config.physics.burn.use_burn && config.physics.burn.use_shock_burn_limiter) {
+        runtime.ensure_fluid_ghosts(StateSlot::Current);
+    }
     const auto component = half == BurnHalf::First
         ? DriverReduction::BlockReductionComponent::BurnFirstHalf
         : DriverReduction::BlockReductionComponent::BurnSecondHalf;
@@ -401,7 +404,10 @@ inline void advance_hydro(DriverRuntime& runtime, DriverStageWorkspace& workspac
         // Only the explicitly begun transaction composes atomic source receipts.
         // Production retains invalidate-before-collection, including collection failures.
         if(stage_context.hydro_preparation) {
-            stage_context.hydro_preparation->invalidate();
+            if (stage_context.hydro_preparation->macro_step_journal_active())
+                stage_context.hydro_preparation->accept(descriptor);
+            else
+                stage_context.hydro_preparation->invalidate();
         }
         auto stage = collect_stage_repairs(runtime, descriptor.output_slot,
             compute_backend ? &compute_backend->stage_repairs : nullptr);

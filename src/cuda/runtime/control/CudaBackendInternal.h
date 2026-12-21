@@ -151,6 +151,9 @@ struct CudaBlockRuntime {
     backend::StorageGeneration generation;
     std::array<DeviceStateStorage, 3> state_storage;
     std::array<DeviceStateView, 3> slots{};
+    std::unique_ptr<std::array<DeviceStateStorage, 3>> macro_backup;
+    std::array<DeviceStateView, 3> saved_macro_slots{};
+    bool macro_backup_ready = false;
     /**
      * @brief Lazily owned physical-surface observer, shared by all stage slots.
      *

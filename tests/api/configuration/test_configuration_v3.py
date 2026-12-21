@@ -104,10 +104,10 @@ class ConfigurationV3(unittest.TestCase):
     def test_schema(self):
         data = self.call(["--config-schema"])
         p = records(data)
-        self.assertEqual(len(p), 95)
+        self.assertEqual(len(p), 97)
         self.assertIsNone(p["jeans_cells"]["allowedDefault"])
         self.assertEqual(p["jeans_cells"]["requirement"]["condition"]["dependencies"], ["refine_var"])
-        self.assertEqual(sum(v["allowedDefault"] is not None for v in p.values()), 25)
+        self.assertEqual(sum(v["allowedDefault"] is not None for v in p.values()), 27)
         self.assertIsNone(p["cfl"]["allowedDefault"])
         self.assertEqual(p["restart_file"]["requirement"]["condition"]["dependencies"], ["restart"])
         self.assertEqual(p["gravity_max_cycles"]["applicability"]["dependencies"], ["gravity_type"])

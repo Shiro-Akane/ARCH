@@ -38,7 +38,7 @@ struct ParameterDefinition {
     RequirementKind requirement;
     InputCondition condition;
 };
-inline const std::array<ParameterDefinition, 96> standard_parameters{{
+inline const std::array<ParameterDefinition, 98> standard_parameters{{
 #define ARCH_STANDARD_PARAMETER(...) {__VA_ARGS__},
 #include "StandardParameterEntries.inc"
 #undef ARCH_STANDARD_PARAMETER

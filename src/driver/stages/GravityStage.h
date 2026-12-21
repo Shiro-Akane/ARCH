@@ -37,6 +37,7 @@ public:
     bool active() const { return gravity_!=nullptr; }
     /** Journal capability is independent of the physical field qualification gate. */
     bool supports_macro_step_journal(state::ExecutionSide) const noexcept override;
+    bool macro_step_journal_active() const noexcept override { return journal_active_; }
     /** Freeze accepted observer state before any macro-step fluid producer runs. */
     void begin_macro_step() override;
     /** Accept only the exact prepared descriptor and genuinely consumed field. */

@@ -171,6 +171,7 @@ struct BurnConfigView
     double nseTempThreshold;
     double nseDensThreshold;
     OdeConfigView odeconfig;
+    bool use_shock_burn_limiter = false;
 };
 
 enum class BurnOdeStatus : std::uint8_t
@@ -217,6 +218,8 @@ struct BurnConfig
     double smallx = 1e-20;  ///< Minimum mass fraction for species (to avoid negative or zero)
 
     double enucDtFactor = 1e30; ///< Maximum fractional change in internal energy per burn step (1e30 = practically off)
+    bool burn_macro_rollback = false; ///< Roll back and retry the full macro step when accepted burn energy exceeds enucDtFactor
+    bool use_shock_burn_limiter = false; ///< Suppress nuclear burning inside detected compressive shock transition zones
     bool use_nse = true; ///< Effective NSE switch; explicit true requires a capable network.
     bool nse_auto = false; ///< Host-only request: resolve capability before constructing either backend.
     double nseTempThreshold = 4.5e9; ///< Temperature threshold for NSE projection
@@ -249,6 +252,7 @@ inline BurnConfigView make_burn_config_view(const BurnConfig& config)
             config.odeconfig.dt_fac_min,
             config.odeconfig.initial_dt_frac,
         },
+        config.use_shock_burn_limiter,
     };
 }
 

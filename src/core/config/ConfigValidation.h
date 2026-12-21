@@ -125,8 +125,8 @@ inline void ValidateControls(const SimConfig& c, int species_count = 0)
 }
 // Restart identity for state recovery and the physical/temporal limits that
 // determine accepted trajectories. The format revision fixes algorithm policy.
-inline constexpr std::size_t StateControlCount = 20;
-inline constexpr double StateControlRevision = 3.0;
+inline constexpr std::size_t StateControlCount = 22;
+inline constexpr double StateControlRevision = 4.0;
 inline std::vector<double> StateControlIdentity(const SimConfig& c)
 {
     const auto& n=c.numerics; const auto& b=c.physics.burn;
@@ -134,6 +134,8 @@ inline std::vector<double> StateControlIdentity(const SimConfig& c)
         b.smallt,b.smallx,b.nuclearTempMin,b.nuclearDensMin,b.enucDtFactor,
         b.odeconfig.rtol,b.odeconfig.atol,n.dt_max,c.physics.eos_coulomb_mult,
         double(n.hll_roe_wave_speed),double(c.amr.refine_on_jeans),
-        c.amr.refine_on_jeans ? c.amr.jeans_cells : 0.0};
+        c.amr.refine_on_jeans ? c.amr.jeans_cells : 0.0,
+        double(b.use_burn && b.burn_macro_rollback),
+        double(b.use_burn && b.use_shock_burn_limiter)};
 }
 } // namespace arch::config

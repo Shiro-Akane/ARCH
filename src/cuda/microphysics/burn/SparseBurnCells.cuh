@@ -11,6 +11,7 @@
 
 #include "cuda/microphysics/burn/SparseOdeBatch.cuh"
 #include "cuda/common/CudaCommon.cuh"
+#include "cuda/hydro/GridGeometryAdapter.cuh"
 #include "driver/stages/DriverBurnPolicy.h"
 
 namespace arch::cuda {
@@ -23,11 +24,46 @@ struct SparseBurnCellRecord
 
 namespace sparse_burn_detail {
 template <class Network, template <class, class, class> class Solver, class Eos>
+__global__ void prepare_sparse_shock_mask_kernel(
+    SparseOdeBatchView<Network, Solver> batch,
+    DeviceStateView state, DeviceGridView grid, int first, int count,
+    Eos eos, int* statuses)
+{
+    const int lane = blockIdx.x * blockDim.x + threadIdx.x;
+    if (lane >= count) return;
+    const int linear = first + lane;
+    const int nx = grid.ie - grid.is;
+    const int ny = grid.je - grid.js;
+    const int i = grid.is + linear % nx;
+    const int j = grid.js + (linear / nx) % ny;
+    const int k = grid.ks + linear / (nx * ny);
+    const int center_index = grid.index(i, j, k);
+    const auto geometry = make_grid_geometry_view(grid);
+    const double volume = GridMetrics::CellVolume(geometry, i, j, k);
+    const int strides[3]{1, grid.stride_y, grid.stride_z};
+    double* species_scratch = batch.states + static_cast<std::size_t>(lane) * Network::ODE_NEQ;
+    const bool suppressed = DriverBurn::evaluate_cell_shock_suppression(
+        grid.dim, Network::NUM_SPECIES, center_index, strides, volume,
+        [&](int idx) { return state.load(idx); },
+        [&](int idx, double* out) {
+            for (int s = 0; s < Network::NUM_SPECIES; ++s)
+                out[s] = state.species(s, idx);
+        },
+        species_scratch, eos,
+        [&](int axis, bool upper) {
+            return GridMetrics::FaceArea(geometry, axis, i, j, k, upper);
+        });
+    statuses[linear] = suppressed ? 1 : 0;
+}
+
+template <class Network, template <class, class, class> class Solver, class Eos>
 __global__ void prepare_cells(
     SparseOdeBatchView<Network, Solver> batch, SparseBurnCellRecord* records,
     DeviceStateView state, DeviceGridView grid, int first, int count,
-    double burn_dt, Eos eos, BurnConfigView config, arch::state::Bounds bounds)
+    double burn_dt, Eos eos, BurnConfigView config, arch::state::Bounds bounds,
+    const int* shock_mask = nullptr)
 {
+    (void)bounds;
     const int lane = blockIdx.x * blockDim.x + threadIdx.x;
     if (lane >= count) return;
     int* const eos_status = batch.eos_statuses == nullptr ? nullptr : batch.eos_statuses + lane;
@@ -55,8 +91,13 @@ __global__ void prepare_cells(
     record.disposition = record.prepared.disposition;
     if (eos_status != nullptr && *eos_status != 0)
         record.disposition = DriverBurn::BurnCellDisposition::SolverFailed;
-    if (record.disposition == DriverBurn::BurnCellDisposition::Ready)
-        batch.intervals[lane] = burn_dt;
+    if (record.disposition == DriverBurn::BurnCellDisposition::Ready) {
+        if (shock_mask != nullptr && shock_mask[first + lane] != 0) {
+            record.disposition = DriverBurn::BurnCellDisposition::ShockSuppressed;
+        } else {
+            batch.intervals[lane] = burn_dt;
+        }
+    }
 }
 
 template <class Network, template <class, class, class> class Solver, class Eos>
@@ -135,12 +176,25 @@ void execute_sparse_burn_cells(
     }
     const auto stream = executor.stream();
     const int total = grid.active_cell_count();
+    const bool use_shock_mask = config.use_burn && config.use_shock_burn_limiter;
+    if (use_shock_mask) {
+        for (int first = 0; first < total;) {
+            const int count = std::min(batch.capacity, total - first);
+            const int threads = executor.launch_threads();
+            const int blocks = (count + threads - 1) / threads;
+            sparse_burn_detail::prepare_sparse_shock_mask_kernel<Network, Solver>
+                <<<blocks, threads, 0, stream>>>(batch, state, grid, first, count, eos, statuses);
+            sparse_burn_detail::checked(cudaGetLastError(), "Sparse burn shock-mask launch");
+            first += count;
+        }
+    }
     for (int first = 0; first < total;) {
         const int count = std::min(batch.capacity, total - first);
         const int threads = executor.launch_threads();
         const int blocks = (count + threads - 1) / threads;
         sparse_burn_detail::prepare_cells<Network, Solver>
-            <<<blocks, threads, 0, stream>>>(batch, records, state, grid, first, count, burn_dt, eos, config, bounds);
+            <<<blocks, threads, 0, stream>>>(batch, records, state, grid, first, count,
+                burn_dt, eos, config, bounds, use_shock_mask ? statuses : nullptr);
         sparse_burn_detail::checked(cudaGetLastError(), "Sparse burn prepare launch");
         executor.execute(count, eos, config);
         sparse_burn_detail::commit_cells<Network, Solver>

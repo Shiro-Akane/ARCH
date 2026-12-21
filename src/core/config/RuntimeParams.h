@@ -257,6 +257,8 @@ private:
         assign(cfg.physics.burn.smallx, "smallx");
 
         assign(cfg.physics.burn.enucDtFactor, "enucDtFactor");
+        assign(cfg.physics.burn.burn_macro_rollback, "burn_macro_rollback");
+        assign(cfg.physics.burn.use_shock_burn_limiter, "use_shock_burn_limiter");
         std::string nse_request;
         if (assign(nse_request, "use_nse")) {
             nse_request = CanonicalizeEnumToken(nse_request);

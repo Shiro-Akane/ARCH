@@ -424,6 +424,8 @@ Helmholtz 保留来源的 Coulomb 非正状态保护。在低温、强耦合状�
 | `smallt` | double | 条件必填：消费温度下限 | K；燃烧状态 floor |
 | `smallx` | double | 条件必填：消费组分下限 | 组分 floor |
 | `enucDtFactor` | double | 条件必填：燃烧启用 | 能量释放时间步 limiter；显式巨大值实际关闭限制 |
+| `burn_macro_rollback` | bool | 默认：`false` | 当已接受燃烧能量释放超出 `enucDtFactor` 时回滚整个分裂宏步并缩步重试 |
+| `use_shock_burn_limiter` | bool | 默认：`false` | 在压缩型数值激波过渡区内（`div(v) < 0` 且相对压差 `> 1/3`）抑制核反应燃烧 |
 | `use_nse` | bool 或 `auto` | 条件必填：燃烧启用 | `true` 要求网络支持 NSE；`false` 禁用；`auto` 按网络能力决定是否启用 |
 | `nseTempThreshold` | double | 条件必填：NSE true/auto 启用 | 有限正数，K；true 与 auto 均用严格的 `T > threshold` |
 | `nseDensThreshold` | double | 条件必填：NSE true/auto 启用 | 有限非负数，g/cm3；true 与 auto 均用严格的 `rho > threshold` |

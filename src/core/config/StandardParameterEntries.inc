@@ -46,6 +46,8 @@ ARCH_STANDARD_PARAMETER("nuclearDensMin", "float", "Network", std::nullopt, Requ
 ARCH_STANDARD_PARAMETER("smallt", "float", "Network", std::nullopt, RequirementKind::Conditional, InputCondition::TemperatureFloor)
 ARCH_STANDARD_PARAMETER("smallx", "float", "Network", std::nullopt, RequirementKind::Conditional, InputCondition::CompositionFloor)
 ARCH_STANDARD_PARAMETER("enucDtFactor", "float", "Network", std::nullopt, RequirementKind::Conditional, InputCondition::Burn)
+ARCH_STANDARD_PARAMETER("burn_macro_rollback", "bool", "Network", PhysicsConfig{}.burn.burn_macro_rollback, RequirementKind::Optional, InputCondition::Always)
+ARCH_STANDARD_PARAMETER("use_shock_burn_limiter", "bool", "Network", PhysicsConfig{}.burn.use_shock_burn_limiter, RequirementKind::Optional, InputCondition::Always)
 ARCH_STANDARD_PARAMETER("use_nse", "string", "Network", std::nullopt, RequirementKind::Conditional, InputCondition::Burn)
 ARCH_STANDARD_PARAMETER("nseTempThreshold", "float", "Network", std::nullopt, RequirementKind::Conditional, InputCondition::Nse)
 ARCH_STANDARD_PARAMETER("nseDensThreshold", "float", "Network", std::nullopt, RequirementKind::Conditional, InputCondition::Nse)

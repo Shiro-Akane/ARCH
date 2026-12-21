@@ -25,10 +25,16 @@
 #include "amr/AMRControl.h"
 #include "driver/schedule/DriverControl.h"
 #include "driver/schedule/StageScheduler.h"
+#include "driver/stages/DriverMacroStep.h"
 #include "driver/stages/DriverStages.h"
 #if ARCH_CUDA_BUILD_ENABLED
 #include "cuda/runtime/CudaBackend.h"
+#include <cuda_runtime_api.h>
 #endif
+#include "numerics/burnsolver/BurnerHandle.h"
+#include "numerics/burnsolver/ode/ode_be-nr.h"
+#include "numerics/linalg/DenseWrap.h"
+#include "physics/network/iso7/NetIso7.h"
 #include "numerics/flux/FluxHLLC.h"
 #include "numerics/integrator/HostHydroIntegrator.h"
 #include "numerics/integrator/HydroSolverImpl.h"
@@ -806,13 +812,488 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
     }
 }
 
+void run_shock_burn_limiter_route(bool use_limiter, bool device,
+    std::vector<double>& out_eng, std::vector<double>& out_enuc, std::vector<double>& out_he4)
+{
+    SimConfig config;
+    config.grid.dim = 1;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 0;
+    config.grid.nblockx3 = 0;
+    config.grid.amr_max_blocks = 4;
+    config.grid.x1_min = 0.0;
+    config.grid.x1_max = 2.0;
+    config.grid.x1l_boundary_type = "outflow";
+    config.grid.x1r_boundary_type = "outflow";
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 0;
+    config.numerics.sml_rho = 1.0e-12;
+    config.numerics.min_eint = 1.0e-10;
+    config.numerics.max_eint = 1.0e30;
+    config.physics.gamma = 5.0 / 3.0;
+    config.physics.burn.use_burn = true;
+    config.physics.burn.network_name = "iso7";
+    config.physics.burn.use_nse = false;
+    config.physics.burn.nuclearDensMin = 1.0e5;
+    config.physics.burn.nuclearTempMin = 1.5e9;
+    config.physics.burn.smallt = 1.0e6;
+    config.physics.burn.smallx = 1.0e-20;
+    config.physics.burn.enucDtFactor = 1.0e30;
+    config.physics.burn.use_shock_burn_limiter = use_limiter;
+
+    SpeciesManager species;
+    NetIso7::RegisterSpecies(species);
+    for (auto& sp : species.species_list) {
+        sp.gamma_ref = config.physics.gamma;
+        sp.Cv_ref = 1.5 * 8.314462618e7 / sp.A;
+    }
+    IdealGas eos(config.physics.gamma, species);
+    amr::AMRControl control(config.grid.amr_max_blocks, 1);
+    control.tree->InitRootGrid(config, species.count());
+    control.flux_register.EnsureSpecies(species.count());
+
+    const auto& active = control.tree->GetActiveBlocks();
+    require(active.size() == 2, "shock burn fixture expects 2 root blocks");
+    const int nx = amr::BLOCK_NX;
+    // Place a compressive shock right across the inter-block boundary
+    // (global cell nx - 1 in block 0 and global cell nx in block 1),
+    // a uniform hot burning plateau around global cell nx + 4,
+    // and an expanding rarefaction jump around global cell nx + 8.
+    for (std::size_t b_idx = 0; b_idx < active.size(); ++b_idx) {
+        auto& b = control.pool->GetBlock(active[b_idx]);
+        for (int i = 0; i < b.grid.GetTotalX(); ++i) {
+            const int cell = b.grid.GetIndex(i, 0, 0);
+            // Poison ghosts initially so ensure_fluid_ghosts is required across the seam.
+            const bool interior = (i >= b.grid.Is() && i < b.grid.Ie());
+            const int g_idx = static_cast<int>(b_idx) * nx + (i - b.grid.Is());
+            const double rho = 2.0e6;
+            double temp = 2.4e9;
+            double vel = 0.0;
+            if (!interior) {
+                temp = 2.4e9;
+                vel = 0.0;
+            } else if (g_idx < nx) {
+                // Post-shock high-pressure inflow moving +x into the seam.
+                temp = 3.2e9;
+                vel = 2.0e8;
+            } else if (g_idx < nx + 6) {
+                // Pre-shock hot reactive fuel at rest -> seam cells nx-1 and nx see
+                // v_minus = +2e8, v_plus = 0 (div v < 0) and P_minus/P_plus = 3.2/2.2 = 1.4545 > 4/3!
+                temp = 2.2e9;
+                vel = 0.0;
+            } else {
+                // Expanding rarefaction: velocity accelerates to +2e8 (div v > 0) with large P jump!
+                temp = 3.4e9;
+                vel = 2.0e8;
+            }
+            std::vector<double> x(species.count(), 0.0);
+            x[0] = 0.5; // he4
+            x[1] = 0.5; // c12
+            const double eint = eos.get_eint_from_T(rho, temp, x.data());
+            for (auto* slot : slots(b)) {
+                slot->set(cell, {rho, rho * vel, 0.0, 0.0, rho * eint + 0.5 * rho * vel * vel});
+                for (int s = 0; s < species.count(); ++s) slot->X(s, cell) = x[s];
+            }
+        }
+    }
+
+    RunState start;
+    start.repairs.reset(species.count());
+    SimulationController controller(config, start);
+    BCHandler bc(config);
+    bc.bind(eos, species);
+    bc.configure_stage(0.0, boundary::BoundaryPurpose::Hydro);
+    driver::DriverRuntime runtime(control, bc, config, species, controller);
+    runtime.initialize_topology();
+
+    dispatch::ResolvedExecutionPlan plan{};
+    plan.flux = dispatch::FluxId::Hllc;
+    plan.reconstruction = dispatch::ReconstructionId::Pcm;
+    plan.limiter = dispatch::LimiterId::MinMod;
+    plan.time_integrator = dispatch::TimeIntegratorId::Rk2;
+    plan.eos = dispatch::EosId::Ideal;
+    plan.network = dispatch::NetworkId::Iso7;
+    plan.ode_solver = dispatch::OdeSolverId::BeNr;
+    plan.linear_solver = dispatch::LinearSolverId::DenseLu;
+    plan.diffusion_integrator = dispatch::DiffusionIntegratorId::None;
+
+    if (device) {
+#if ARCH_CUDA_BUILD_ENABLED
+        const auto bindings = runtime.prepare_backend_bindings();
+        runtime.install_backend(cuda::make_cuda_backend(
+            bindings, 0, cuda::make_cuda_launch_config(plan, config), species, eos));
+        runtime.upload_initial_state();
+#else
+        throw std::runtime_error("CUDA build disabled");
+#endif
+    }
+
+    // Corrupt interior-adjacent seam ghosts on Host when testing Host to verify
+    // execute_burn_half refreshes ghosts when use_shock_burn_limiter == true.
+    if (!device && use_limiter) {
+        for (int id : active) {
+            auto& b = control.pool->GetBlock(id);
+            for (int i : {b.grid.Is() - 1, b.grid.Ie()}) {
+                const int c = b.grid.GetIndex(i, 0, 0);
+                b.fluid_state.mom_u[c] = 0.0;
+            }
+        }
+        // Force a fresh interior publication so Current ghosts are stale and must be refreshed.
+        auto ctx = runtime.stage_context();
+        (void)scheduler::execute_burn_first_lane(
+            ctx, runtime.handles(), [](state::CompletionToken tok) { return tok; });
+    }
+
+    using HostSolver = Solver_BE_NR<NetIso7, DenseMatrixData<NetIso7::ODE_NEQ>, DenseLUSolver>;
+    const auto burner = BurnerHandle<IdealGas>::bind<HostSolver>();
+    driver::DriverStageWorkspace workspace;
+    double dt_burn = 1.0e99;
+    auto ctx = runtime.stage_context();
+    (void)scheduler::execute_burn_first_lane(
+        ctx, runtime.handles(), [&](state::CompletionToken token) {
+            return driver::execute_burn_half(
+                runtime, workspace, eos, burner, driver::BurnHalf::First, 1.0e-7, dt_burn, token);
+        });
+    if (device) runtime.materialize_current_for_host();
+
+    out_eng.clear();
+    out_enuc.clear();
+    out_he4.clear();
+    for (int id : active) {
+        const auto& b = control.pool->GetBlock(id);
+        for (int i = b.grid.Is(); i < b.grid.Ie(); ++i) {
+            const int c = b.grid.GetIndex(i, 0, 0);
+            out_eng.push_back(b.fluid_state.eng[c]);
+            out_enuc.push_back(b.fluid_state.enuc_rate[c]);
+            out_he4.push_back(b.fluid_state.X(0, c));
+        }
+    }
+}
+
+void burn_shock_limiter_runtime_parity(bool test_cuda)
+{
+    std::vector<double> eng_off, enuc_off, he4_off;
+    std::vector<double> eng_on, enuc_on, he4_on;
+    run_shock_burn_limiter_route(false, false, eng_off, enuc_off, he4_off);
+    run_shock_burn_limiter_route(true, false, eng_on, enuc_on, he4_on);
+
+    const int nx = amr::BLOCK_NX;
+    // Seam shock cells (nx - 1 and nx) must burn when off and be strictly suppressed when on!
+    for (int seam_cell : {nx - 1, nx}) {
+        require(std::abs(enuc_off[seam_cell]) > 0.0, "unshocked burn baseline stayed zero at seam");
+        require(enuc_on[seam_cell] == 0.0 && he4_on[seam_cell] == 0.5,
+                "shock burn limiter failed to suppress cross-block shock cell");
+    }
+    // Plateau cell (nx + 2) and rarefaction-jump cell (nx + 6) must burn identically when on!
+    for (int unshocked_cell : {nx + 2, nx + 6}) {
+        require(std::abs(enuc_on[unshocked_cell]) > 0.0
+                && bits(eng_on[unshocked_cell], eng_off[unshocked_cell])
+                && bits(he4_on[unshocked_cell], he4_off[unshocked_cell]),
+                "shock burn limiter perturbed plateau or expanding rarefaction burning");
+    }
+
+    if (test_cuda) {
+        std::vector<double> cuda_eng_on, cuda_enuc_on, cuda_he4_on;
+        run_shock_burn_limiter_route(true, true, cuda_eng_on, cuda_enuc_on, cuda_he4_on);
+        require(cuda_eng_on.size() == eng_on.size(), "CUDA shock burn cell count mismatch");
+        for (int seam_cell : {nx - 1, nx}) {
+            require(cuda_enuc_on[seam_cell] == 0.0 && cuda_he4_on[seam_cell] == 0.5,
+                    "CUDA shock burn limiter failed to suppress cross-block shock cell");
+        }
+        for (std::size_t idx = 0; idx < eng_on.size(); ++idx) {
+            const double scale = std::max(1.0, std::abs(eng_on[idx]));
+            require(std::abs(cuda_eng_on[idx] - eng_on[idx]) <= 1.0e-12 * scale
+                    && std::abs(cuda_he4_on[idx] - he4_on[idx]) <= 1.0e-12,
+                    "Host/CUDA shock burn limiter parity drifted");
+        }
+    }
+}
+
+struct MacroRollbackOutcome {
+    double accepted_dt = 0.0;
+    std::uint64_t attempts = 0;
+    std::uint64_t hydro_calls = 0;
+    std::uint64_t diff_calls = 0;
+    std::size_t cuda_diff_records = 0;
+    std::vector<double> final_eng;
+    std::vector<double> final_he4;
+    state::RepairBudget repairs;
+};
+
+MacroRollbackOutcome run_macro_rollback_case(
+    bool device, bool enable_rollback, double dt_init, double dt_min,
+    double enuc_factor, bool force_second_half_spike_on_first_attempt)
+{
+    SimConfig config;
+    config.grid.dim = 1;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 0;
+    config.grid.nblockx3 = 0;
+    config.grid.amr_max_blocks = 4;
+    config.grid.x1_min = 0.0;
+    config.grid.x1_max = 2.0e6;
+    config.grid.x1l_boundary_type = "periodic";
+    config.grid.x1r_boundary_type = "periodic";
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 0;
+    config.io.tmax = 1.0;
+    config.numerics.time_integrator = "RK2";
+    config.numerics.solver_name = "HLLC";
+    config.numerics.reconstruction = "pcm";
+    config.numerics.limiter = "minmod";
+    config.numerics.cfl = 0.8;
+    config.numerics.dt_init = dt_init;
+    config.numerics.dt_min = dt_min;
+    config.numerics.sml_rho = 1.0e-12;
+    config.numerics.min_eint = 1.0e-10;
+    config.numerics.max_eint = 1.0e30;
+    config.physics.gamma = 5.0 / 3.0;
+    config.physics.burn.use_burn = true;
+    config.physics.burn.network_name = "iso7";
+    config.physics.burn.use_nse = false;
+    config.physics.burn.nuclearDensMin = 1.0e5;
+    config.physics.burn.nuclearTempMin = 1.5e9;
+    config.physics.burn.smallt = 1.0e6;
+    config.physics.burn.smallx = 1.0e-20;
+    config.physics.burn.enucDtFactor = enuc_factor;
+    config.physics.burn.burn_macro_rollback = enable_rollback;
+    config.physics.diffusion.use_diffusion = true;
+    config.physics.diffusion.integrator = "RKL2";
+    config.physics.diffusion.use_thermal_diffusion = true;
+    config.physics.diffusion.alpha_therm = 1.0e2;
+    config.physics.diffusion.diff_cfl = 0.8;
+    config.physics.diffusion.max_stages = 16;
+
+    SpeciesManager species;
+    NetIso7::RegisterSpecies(species);
+    for (auto& sp : species.species_list) {
+        sp.gamma_ref = config.physics.gamma;
+        sp.Cv_ref = 1.5 * 8.314462618e7 / sp.A;
+    }
+    IdealGas eos(config.physics.gamma, species);
+    amr::AMRControl control(config.grid.amr_max_blocks, 1);
+    control.tree->InitRootGrid(config, species.count());
+    control.flux_register.EnsureSpecies(species.count());
+
+    const auto& active = control.tree->GetActiveBlocks();
+    for (std::size_t b_idx = 0; b_idx < active.size(); ++b_idx) {
+        auto& b = control.pool->GetBlock(active[b_idx]);
+        for (int i = 0; i < b.grid.GetTotalX(); ++i) {
+            const int c = b.grid.GetIndex(i, 0, 0);
+            const double x_coord = b.grid.GetCellCenterX(i) / config.grid.x1_max;
+            const double rho = 2.0e7 * (1.0 + 0.05 * std::sin(2.0 * std::numbers::pi * x_coord));
+            const double temp = 3.0e9;
+            std::vector<double> x(species.count(), 0.0);
+            x[0] = 0.5;
+            x[1] = 0.5;
+            const double eint = eos.get_eint_from_T(rho, temp, x.data());
+            const double vel = 1.0e6 * std::cos(2.0 * std::numbers::pi * x_coord);
+            for (auto* slot : slots(b)) {
+                slot->set(c, {rho, rho * vel, 0.0, 0.0, rho * eint + 0.5 * rho * vel * vel});
+                for (int s = 0; s < species.count(); ++s) slot->X(s, c) = x[s];
+            }
+        }
+    }
+
+    RunState start;
+    start.repairs.reset(species.count());
+    SimulationController controller(config, start);
+    BCHandler bc(config);
+    bc.bind(eos, species);
+    bc.configure_stage(0.0, boundary::BoundaryPurpose::Hydro);
+    driver::DriverRuntime runtime(control, bc, config, species, controller);
+    runtime.initialize_topology();
+
+    dispatch::ResolvedExecutionPlan plan{};
+    plan.flux = dispatch::FluxId::Hllc;
+    plan.reconstruction = dispatch::ReconstructionId::Pcm;
+    plan.limiter = dispatch::LimiterId::MinMod;
+    plan.time_integrator = dispatch::TimeIntegratorId::Rk2;
+    plan.eos = dispatch::EosId::Ideal;
+    plan.network = dispatch::NetworkId::Iso7;
+    plan.ode_solver = dispatch::OdeSolverId::BeNr;
+    plan.linear_solver = dispatch::LinearSolverId::DenseLu;
+    plan.diffusion_integrator = dispatch::DiffusionIntegratorId::Rkl2;
+    const auto diffusion_method = Numerics::Diffusion::resolve_rkl_method(
+        true, plan.diffusion_integrator);
+
+    if (device) {
+#if ARCH_CUDA_BUILD_ENABLED
+        const auto bindings = runtime.prepare_backend_bindings();
+        runtime.install_backend(cuda::make_cuda_backend(
+            bindings, 0, cuda::make_cuda_launch_config(plan, config), species, eos));
+        runtime.upload_initial_state();
+#else
+        throw std::runtime_error("CUDA build disabled");
+#endif
+    }
+
+    using HostBurn = Solver_BE_NR<NetIso7, DenseMatrixData<NetIso7::ODE_NEQ>, DenseLUSolver>;
+    const auto burner = BurnerHandle<IdealGas>::bind<HostBurn>();
+    Numerics::HydroSolverImpl<IdealGas, FluxHLLC<PCMReconstruction>> hydro(eos);
+    driver::DriverStageWorkspace workspace;
+    const auto candidates = driver::calculate_timestep_candidates(
+        runtime, workspace, eos, diffusion_method, controller.t_current);
+    const double accepted_dt_cap = std::min(candidates.hydro, candidates.diffusion_sts);
+    double dt_burn_global = 1.0e99;
+
+    const auto pre_step_witness = device ? std::vector<FieldWitness>{} : capture_fields(control);
+    MacroRollbackOutcome outcome{};
+    outcome.repairs.reset(species.count());
+
+    try {
+        outcome.accepted_dt = driver::execute_driver_macro_attempts(
+            runtime, controller, dt_burn_global, accepted_dt_cap,
+            [&](double dt, std::uint64_t attempt_index) {
+                outcome.attempts = attempt_index;
+                bc.configure_stage(controller.t_current, boundary::BoundaryPurpose::Hydro);
+                auto stage_context = runtime.stage_context();
+                stage_context.step_start_time = controller.t_current;
+                stage_context.step_dt = dt;
+                stage_context.configure_boundary_context = [&](double t, boundary::BoundaryPurpose p) {
+                    bc.configure_stage(t, p);
+                };
+                const scheduler::StageBinding stage_binding(stage_context, runtime.handles());
+                (void)stage_binding;
+                return driver::execute_driver_macro_step(
+                    runtime, stage_context, &hydro, true,
+                    [&](driver::BurnHalf half, double half_dt, state::CompletionToken token) {
+                        const auto done = driver::execute_burn_half(
+                            runtime, workspace, eos, burner, half, half_dt, dt_burn_global, token);
+                        if (force_second_half_spike_on_first_attempt
+                            && attempt_index == 1
+                            && half == driver::BurnHalf::Second) {
+                            dt_burn_global = 0.25 * dt;
+                        }
+                        return done;
+                    },
+                    [&](double half_dt) {
+                        ++outcome.diff_calls;
+                        driver::advance_diffusion(
+                            runtime, workspace, stage_context, eos, diffusion_method,
+                            controller.step_count, half_dt, candidates.diffusion_forward_euler);
+                    },
+                    [&](double hydro_dt) {
+                        ++outcome.hydro_calls;
+                        driver::advance_hydro(
+                            runtime, workspace, stage_context, &plan, hydro_dt,
+                            selected_rk2, nullptr, &hydro);
+                    },
+                    [](driver::CpuStage, auto&& fn) { fn(); },
+                    &dt_burn_global);
+            },
+            &workspace, nullptr);
+    } catch (...) {
+        if (!device) {
+            for (const auto& w : pre_step_witness) w.matches(control, false);
+        }
+        require(workspace.cuda_diffusion_schedule.empty(),
+                "aborted macro-step leaked CUDA diffusion schedule records");
+        throw;
+    }
+
+    if (device) runtime.materialize_current_for_host();
+    outcome.cuda_diff_records = workspace.cuda_diffusion_schedule.size();
+    outcome.repairs = runtime.repair_budget();
+    for (int id : active) {
+        const auto& b = control.pool->GetBlock(id);
+        for (int i = b.grid.Is(); i < b.grid.Ie(); ++i) {
+            const int c = b.grid.GetIndex(i, 0, 0);
+            outcome.final_eng.push_back(b.fluid_state.eng[c]);
+            outcome.final_he4.push_back(b.fluid_state.X(0, c));
+        }
+    }
+    return outcome;
+}
+
+void burn_macro_rollback_transaction_parity(bool test_cuda)
+{
+    for (bool device : {false, true}) {
+        if (device && !test_cuda) continue;
+        // 1. BurnFirst short-circuit rollback + step shrink + clean commit.
+        const auto disabled = run_macro_rollback_case(
+            device, false, 1.0e-5, 1.0e-12, 1.0e-3, false);
+        require(disabled.attempts == 1 && disabled.hydro_calls == 1 && disabled.diff_calls == 2,
+                "burn_macro_rollback=false altered single-attempt execution");
+
+        const auto first_half_rb = run_macro_rollback_case(
+            device, true, 1.0e-5, 1.0e-12, 1.0e-2, false);
+        require(first_half_rb.attempts >= 2
+                && first_half_rb.accepted_dt < disabled.accepted_dt
+                && first_half_rb.hydro_calls < first_half_rb.attempts
+                && first_half_rb.hydro_calls >= 1
+                && first_half_rb.diff_calls == 2 * first_half_rb.hydro_calls,
+                "BurnFirst exceed did not short-circuit before Diffusion/Hydro and retry cleanly");
+        if (device) {
+            require(first_half_rb.cuda_diff_records == 2,
+                    "CUDA diffusion schedule did not retain exactly accepted attempt halves");
+        }
+
+        // 2. BurnSecond full 5-segment rollback (after Diffusion + Hydro slot rotations)
+        //    must match a clean single-attempt run started directly at the shrunken dt bit-for-bit!
+        const auto second_half_rb = run_macro_rollback_case(
+            device, true, 1.0e-8, 1.0e-12, 1.0e10, true);
+        require(second_half_rb.attempts == 2
+                && second_half_rb.hydro_calls == 2
+                && second_half_rb.diff_calls == 4,
+                "BurnSecond exceed did not roll back full 5-segment macro step and retry");
+        if (device) {
+            require(second_half_rb.cuda_diff_records == 2,
+                    "BurnSecond rollback leaked rejected CUDA diffusion schedule entries");
+        }
+        const auto direct_shrunk = run_macro_rollback_case(
+            device, false, second_half_rb.accepted_dt, 1.0e-12, 1.0e10, false);
+        require(bits(second_half_rb.accepted_dt, direct_shrunk.accepted_dt)
+                && bits(second_half_rb.final_eng, direct_shrunk.final_eng)
+                && bits(second_half_rb.final_he4, direct_shrunk.final_he4)
+                && repairs_equal(second_half_rb.repairs, direct_shrunk.repairs),
+                "BurnSecond rollback left residual state/slot/repair mutation vs direct shrunken step");
+
+        // 3. Unrecoverable violation at dt_min fails closed and unwinds pre-step state cleanly.
+        bool aborted = false;
+        try {
+            (void)run_macro_rollback_case(device, true, 1.0e-5, 1.0e-5, 1.0e-4, false);
+        } catch (const std::runtime_error& err) {
+            aborted = std::string(err.what()).find("dt too small") != std::string::npos;
+        }
+        require(aborted, "macro-step rollback at dt_min did not fail closed with dt too small");
+    }
+
+    if (test_cuda) {
+        const auto host_rb = run_macro_rollback_case(
+            false, true, 1.0e-5, 1.0e-12, 1.0e-2, false);
+        const auto cuda_rb = run_macro_rollback_case(
+            true, true, 1.0e-5, 1.0e-12, 1.0e-2, false);
+        require(host_rb.attempts == cuda_rb.attempts,
+                "Host/CUDA burn_macro_rollback attempt count diverged");
+        require(std::abs(cuda_rb.accepted_dt - host_rb.accepted_dt)
+                    <= 1.0e-12 * host_rb.accepted_dt,
+                "Host/CUDA burn_macro_rollback accepted_dt diverged");
+        for (std::size_t idx = 0; idx < host_rb.final_eng.size(); ++idx) {
+            const double scale = std::max(1.0, std::abs(host_rb.final_eng[idx]));
+            require(std::abs(cuda_rb.final_eng[idx] - host_rb.final_eng[idx]) <= 1.0e-11 * scale
+                    && std::abs(cuda_rb.final_he4[idx] - host_rb.final_he4[idx]) <= 1.0e-11,
+                    "Host/CUDA burn_macro_rollback final state diverged");
+        }
+    }
+}
+
 } // namespace
 
 /** Added to the existing gravity_stage_contract executable; no new broad CI campaign. */
 void test_host_hydro_transaction(){
     hydro_input_frame_metadata_roles();ordinary_hydro_domain_root_faces();
     ordinary_runtime_wall_routes();
-
+    bool test_cuda = false;
+#if ARCH_CUDA_BUILD_ENABLED
+    int device_count = 0;
+    if (cudaGetDeviceCount(&device_count) == cudaSuccess && device_count > 0)
+        test_cuda = true;
+#endif
+    burn_shock_limiter_runtime_parity(test_cuda);
+    burn_macro_rollback_transaction_parity(test_cuda);
 }
 
 /** Bounded modes of the existing executable, retaining its ordinary default. */

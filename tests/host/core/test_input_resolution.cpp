@@ -67,7 +67,7 @@ int main(int argc, char** argv) {
             require(!missing.parameters.at(std::string(d.key)).resolved,
                     "required-key deletion acquired fallback");
         }
-        require(required == 19 && defaults == 25, "approved classification changed");
+        require(required == 19 && defaults == 27, "approved classification changed");
         const auto empty = resolve("");
         int missing_count = 0;
         for (const auto& d : empty.diagnostics) missing_count += d.code == "MISSING_PARAMETER";

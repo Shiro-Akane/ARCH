@@ -721,6 +721,160 @@ void check_helper_thresholds(cudaStream_t stream)
         throw std::runtime_error("PI threshold / positive Cv preservation contract drifted");
 }
 
+struct ShockTestEos {
+    ARCH_HOST_DEVICE double get_pressure(const FluidVector& u, const double*) const
+    {
+        const auto kin = arch::state::recover(u);
+        return (5.0 / 3.0 - 1.0) * u.rho * kin.internal;
+    }
+    ARCH_HOST_DEVICE double get_temperature(double, double eint, const double*) const
+    {
+        return eint;
+    }
+    ARCH_HOST_DEVICE double get_eint_from_T(double, double t, const double*) const
+    {
+        return t;
+    }
+    ARCH_HOST_DEVICE double get_cv(double, double, const double*) const { return 1.0; }
+    ARCH_HOST_DEVICE double get_eta(double, double, const double*) const { return 0.0; }
+};
+
+struct ShockTestNet {
+    static constexpr int NUM_SPECIES = 2, ODE_NEQ = 3;
+    static constexpr bool SUPPORTS_NSE = false;
+    static constexpr double ENERGY_CONVERSION = 1.0;
+    ARCH_HOST_DEVICE static double aion(int) { return 1.0; }
+    ARCH_HOST_DEVICE static double energy_weight(int idx) { return idx == 1 ? 10.0 : 0.0; }
+    ARCH_HOST_DEVICE static void eval_rhs(
+        const double* x, double, double, double* rhs, double& enuc)
+    {
+        rhs[0] = -x[0];
+        rhs[1] = x[0];
+        enuc = 10.0 * x[0];
+    }
+    template <class Matrix>
+    ARCH_HOST_DEVICE static void eval_jacobian(
+        const double*, double, double, Matrix& matrix, double* energy)
+    {
+        matrix.set(1, 1, -1.0);
+        matrix.set(2, 1, 1.0);
+        energy[0] = 10.0;
+        energy[1] = 0.0;
+    }
+    ARCH_HOST_DEVICE static void eval_temperature_derivative(
+        const double*, double, double, double* rhs, double& energy)
+    {
+        rhs[0] = rhs[1] = 0.0;
+        energy = 0.0;
+    }
+};
+
+ARCH_HOST_DEVICE bool evaluate_shock_suppression_cases(const BurnConfigView& base_cfg)
+{
+    using DriverBurn::ShockAxisStencilSample;
+    // 1. Compressive shock: div(v) < 0 and |P+ - P-| / min(P+, P-) = 0.5 > 1/3 -> suppressed.
+    ShockAxisStencilSample shock_axis{2.0, 0.5, -1.0, 1.5, 1.0, 1.0, 1.0, true};
+    if (!DriverBurn::is_shock_burning_suppressed(1, 1.0, &shock_axis)) return false;
+
+    // 2. Expanding rarefaction: div(v) > 0 with strong pressure jump -> NOT suppressed.
+    ShockAxisStencilSample rarefaction_axis{-1.0, 0.5, 2.0, 2.0, 1.0, 1.0, 1.0, true};
+    if (DriverBurn::is_shock_burning_suppressed(1, 1.0, &rarefaction_axis)) return false;
+
+    // 3. Smooth compression: div(v) < 0 but |P+ - P-| / min(P+, P-) = 0.25 <= 1/3 -> NOT suppressed.
+    ShockAxisStencilSample smooth_axis{2.0, 0.5, -1.0, 1.25, 1.0, 1.0, 1.0, true};
+    if (DriverBurn::is_shock_burning_suppressed(1, 1.0, &smooth_axis)) return false;
+
+    // 4. Exact 1/3 boundary is strict (> 1/3).
+    ShockAxisStencilSample exact_third{2.0, 0.5, -1.0, 4.0 / 3.0, 1.0, 1.0, 1.0, true};
+    if (DriverBurn::is_shock_burning_suppressed(1, 1.0, &exact_third)) return false;
+    ShockAxisStencilSample above_third{
+        2.0, 0.5, -1.0, std::nextafter(4.0 / 3.0, 2.0), 1.0, 1.0, 1.0, true};
+    if (!DriverBurn::is_shock_burning_suppressed(1, 1.0, &above_third)) return false;
+
+    // 5. Stencil helper with real FluidVector & composition check.
+    const FluidVector stencil_fluid[3]{
+        {1.0, 2.0, 0.0, 0.0, 10.0 + 0.5 * 4.0}, // P = 2/3 * 10 = 6.667
+        {1.0, 0.0, 0.0, 0.0, 5.0},
+        {1.0, -1.0, 0.0, 0.0, 2.0 + 0.5 * 1.0}  // P = 2/3 * 2 = 1.333
+    };
+    const double stencil_x[3][2]{{0.8, 0.2}, {0.8, 0.2}, {0.8, 0.2}};
+    double scratch[2]{};
+    const int strides[3]{1, 0, 0};
+    const bool stencil_suppressed = DriverBurn::evaluate_cell_shock_suppression(
+        1, 2, 1, strides, 1.0,
+        [&](int idx) { return stencil_fluid[idx]; },
+        [&](int idx, double* out) {
+            out[0] = stencil_x[idx][0];
+            out[1] = stencil_x[idx][1];
+        },
+        scratch, ShockTestEos{},
+        [](int, bool) { return 1.0; });
+    if (!stencil_suppressed) return false;
+
+    // 6. execute_burn_policy_cell disposition & non-mutation when shock_suppressed == true,
+    //    while still catching invalid composition before suppression.
+    BurnConfigView cfg = base_cfg;
+    cfg.use_burn = true;
+    cfg.use_nse = false;
+    cfg.nuclearDensMin = 0.5;
+    cfg.nuclearTempMin = 2.0;
+    cfg.smallt = 0.1;
+    cfg.smallx = 1.0e-20;
+    cfg.enucDtFactor = 1.0;
+    arch::cuda::BurnOdeMatrixWorkspaceFor<ShockTestNet::ODE_NEQ> ws{};
+
+    arch::cuda::BurnPolicyCell valid_cell{};
+    valid_cell.fluid = {1.0, 0.0, 0.0, 0.0, 10.0};
+    valid_cell.state[0] = 0.8;
+    valid_cell.state[1] = 0.2;
+    valid_cell.burn_dt = 0.05;
+    arch::cuda::execute_burn_policy_cell<ShockTestNet, Solver_BE_NR>(
+        valid_cell, ws, ShockTestEos{}, cfg, ShockTestNet{}, true);
+    if (valid_cell.disposition != DriverBurn::BurnCellDisposition::ShockSuppressed
+        || valid_cell.interior_effect.interior_written
+        || valid_cell.enuc_rate != 0.0
+        || valid_cell.limiter_candidate != DriverBurn::INACTIVE_LIMITER_CANDIDATE
+        || valid_cell.fluid.eng != 10.0
+        || valid_cell.state[0] != 0.8
+        || valid_cell.state[1] != 0.2) {
+        return false;
+    }
+
+    arch::cuda::BurnPolicyCell bad_comp = valid_cell;
+    bad_comp.state[0] = 0.2;
+    bad_comp.state[1] = 0.2; // sum = 0.4 -> must fail InvalidComposition, not hide as ShockSuppressed!
+    arch::cuda::execute_burn_policy_cell<ShockTestNet, Solver_BE_NR>(
+        bad_comp, ws, ShockTestEos{}, cfg, ShockTestNet{}, true);
+    if (bad_comp.disposition != DriverBurn::BurnCellDisposition::InvalidComposition)
+        return false;
+
+    return true;
+}
+
+__global__ void shock_suppression_kernel(int* ok, BurnConfigView cfg)
+{
+    if (threadIdx.x == 0 && blockIdx.x == 0)
+        *ok = evaluate_shock_suppression_cases(cfg) ? 1 : 0;
+}
+
+void check_shock_suppression_contract(cudaStream_t stream)
+{
+    const auto cfg = make_burn_config_view(make_config());
+    if (!evaluate_shock_suppression_cases(cfg))
+        throw std::runtime_error("Host shock burn limiter contract failed");
+    int* device_ok = nullptr;
+    int host_ok = 0;
+    cuda_check(cudaMalloc(&device_ok, sizeof(int)), "cudaMalloc shock suppression");
+    shock_suppression_kernel<<<1, 1, 0, stream>>>(device_ok, cfg);
+    cuda_check(cudaGetLastError(), "launch shock suppression");
+    cuda_check(cudaMemcpyAsync(&host_ok, device_ok, sizeof(int),
+                               cudaMemcpyDeviceToHost, stream), "download shock suppression");
+    cuda_check(cudaStreamSynchronize(stream), "sync shock suppression");
+    cuda_check(cudaFree(device_ok), "cudaFree shock suppression");
+    if (host_ok != 1)
+        throw std::runtime_error("CUDA shock burn limiter contract failed");
+}
+
 void check_workspace_contract()
 {
     const auto sizes = arch::cuda::burn_workspace_size_table(
@@ -910,6 +1064,7 @@ int main(int argc, char** argv)
                 check_driver_leaves(stream);
                 check_handoff_thresholds(stream);
                 check_helper_thresholds(stream);
+                check_shock_suppression_contract(stream);
             });
         }
         else if (route == "status.be_nr") {

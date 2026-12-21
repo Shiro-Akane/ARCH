@@ -47,8 +47,140 @@ enum class BurnCellDisposition : unsigned char
     BelowDensity,
     BelowTemperature,
     InvalidComposition,
-    SolverFailed
+    SolverFailed,
+    ShockSuppressed
 };
+
+inline constexpr double SHOCK_BURN_PRESSURE_JUMP_THRESHOLD = 1.0 / 3.0;
+
+struct ShockAxisStencilSample
+{
+    double velocity_minus = 0.0;
+    double velocity_center = 0.0;
+    double velocity_plus = 0.0;
+    double pressure_minus = 0.0;
+    double pressure_plus = 0.0;
+    double area_minus = 0.0;
+    double area_plus = 0.0;
+    bool valid = false;
+};
+
+ARCH_HOST_DEVICE ARCH_INLINE double normal_velocity_component(
+    const FluidVector& fluid, int axis)
+{
+    const double moment = axis == 0 ? fluid.mom_u
+        : axis == 1 ? fluid.mom_v : fluid.mom_w;
+    return moment / fluid.rho;
+}
+
+/** Detect a compressive numerical shock transition zone:
+ * 1. Finite-volume velocity compression: sum_d [A_{d,+}*(v_{d,c}+v_{d,+})/2 - A_{d,-}*(v_{d,c}+v_{d,-})/2] < 0
+ * 2. Multidimensional relative pressure jump: max_d |P_{d,+} - P_{d,-}| / min(P_{d,+}, P_{d,-}) > 1/3
+ */
+ARCH_HOST_DEVICE ARCH_INLINE bool is_shock_burning_suppressed(
+    int dim, double cell_volume, const ShockAxisStencilSample* axes)
+{
+    if (dim < 1 || dim > 3 || !arch::math::isfinite(cell_volume)
+        || !(cell_volume > 0.0) || axes == nullptr) {
+        return false;
+    }
+    double volume_divergence = 0.0;
+    double max_pressure_jump = 0.0;
+    for (int axis = 0; axis < dim; ++axis) {
+        const auto& s = axes[axis];
+        if (!s.valid
+            || !arch::math::isfinite(s.velocity_minus)
+            || !arch::math::isfinite(s.velocity_center)
+            || !arch::math::isfinite(s.velocity_plus)
+            || !arch::math::isfinite(s.pressure_minus) || !(s.pressure_minus > 0.0)
+            || !arch::math::isfinite(s.pressure_plus) || !(s.pressure_plus > 0.0)
+            || !arch::math::isfinite(s.area_minus) || !(s.area_minus >= 0.0)
+            || !arch::math::isfinite(s.area_plus) || !(s.area_plus >= 0.0)) {
+            return false;
+        }
+        const double flux_plus = s.area_plus * 0.5 * (s.velocity_center + s.velocity_plus);
+        const double flux_minus = s.area_minus * 0.5 * (s.velocity_center + s.velocity_minus);
+        volume_divergence += (flux_plus - flux_minus);
+        const double p_min = s.pressure_minus < s.pressure_plus
+            ? s.pressure_minus : s.pressure_plus;
+        const double jump = std::abs(s.pressure_plus - s.pressure_minus) / p_min;
+        if (jump > max_pressure_jump) max_pressure_jump = jump;
+    }
+    return arch::math::isfinite(volume_divergence)
+        && arch::math::isfinite(max_pressure_jump)
+        && volume_divergence < 0.0
+        && max_pressure_jump > SHOCK_BURN_PRESSURE_JUMP_THRESHOLD;
+}
+
+template <typename LoadFluid, typename LoadSpecies, typename EosPolicy, typename FaceAreaFn>
+ARCH_HOST_DEVICE ARCH_INLINE bool evaluate_cell_shock_suppression(
+    int dim, int n_spec, int center_index, const int* axis_strides,
+    double cell_volume, LoadFluid&& load_fluid, LoadSpecies&& load_species,
+    double* species_scratch, const EosPolicy& eos, FaceAreaFn&& face_area)
+{
+    const auto& trial_eos = arch::state::candidate_eos(eos);
+    if constexpr (!requires {
+        trial_eos.get_pressure(FluidVector{}, static_cast<const double*>(nullptr));
+    }) {
+        (void)dim;
+        (void)n_spec;
+        (void)center_index;
+        (void)axis_strides;
+        (void)cell_volume;
+        (void)load_fluid;
+        (void)load_species;
+        (void)species_scratch;
+        (void)face_area;
+        return false;
+    } else {
+        const FluidVector center = load_fluid(center_index);
+        if (arch::state::recover(center).status != arch::state::Status::valid)
+            return false;
+        ShockAxisStencilSample axes[3]{};
+        for (int axis = 0; axis < dim; ++axis) {
+            const int stride = axis_strides[axis];
+            const int minus_index = center_index - stride;
+            const int plus_index = center_index + stride;
+            const FluidVector fluid_minus = load_fluid(minus_index);
+            const FluidVector fluid_plus = load_fluid(plus_index);
+            if (arch::state::recover(fluid_minus).status != arch::state::Status::valid
+                || arch::state::recover(fluid_plus).status != arch::state::Status::valid) {
+                return false;
+            }
+            const double* xi_minus = nullptr;
+            if (n_spec > 0) {
+                load_species(minus_index, species_scratch);
+                if (arch::state::validate_composition(species_scratch, n_spec, 1)
+                    != arch::state::Status::valid) {
+                    return false;
+                }
+                xi_minus = species_scratch;
+            }
+            const double p_minus = trial_eos.get_pressure(fluid_minus, xi_minus);
+            const double* xi_plus = nullptr;
+            if (n_spec > 0) {
+                load_species(plus_index, species_scratch);
+                if (arch::state::validate_composition(species_scratch, n_spec, 1)
+                    != arch::state::Status::valid) {
+                    return false;
+                }
+                xi_plus = species_scratch;
+            }
+            const double p_plus = trial_eos.get_pressure(fluid_plus, xi_plus);
+            ShockAxisStencilSample sample{};
+            sample.velocity_minus = normal_velocity_component(fluid_minus, axis);
+            sample.velocity_center = normal_velocity_component(center, axis);
+            sample.velocity_plus = normal_velocity_component(fluid_plus, axis);
+            sample.pressure_minus = p_minus;
+            sample.pressure_plus = p_plus;
+            sample.area_minus = face_area(axis, false);
+            sample.area_plus = face_area(axis, true);
+            sample.valid = true;
+            axes[axis] = sample;
+        }
+        return is_shock_burning_suppressed(dim, cell_volume, axes);
+    }
+}
 
 struct BurnCellPreparation
 {

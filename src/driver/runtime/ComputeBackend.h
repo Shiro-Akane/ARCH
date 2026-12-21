@@ -456,6 +456,14 @@ public:
         for (const auto source : sources)
             copy_state_slot(source, {source.block, source.storage, destination});
     }
+    virtual void save_macro_step_state(std::span<const BackendStateAccess>)
+    {
+        throw std::logic_error("backend macro-step state savepoint is unavailable");
+    }
+    virtual void restore_macro_step_state(std::span<const BackendStateAccess>)
+    {
+        throw std::logic_error("backend macro-step state restore is unavailable");
+    }
     virtual state::CompletionToken execute_diffusion_stage_batch(
         std::span<const BackendStateAccess> currents, const scheduler::RklPlan& plan,
         const scheduler::RklStageDescriptor& descriptor, double dt, double dt_fe,

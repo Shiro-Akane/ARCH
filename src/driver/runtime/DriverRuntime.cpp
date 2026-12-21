@@ -411,4 +411,190 @@ void DriverRuntime::upload_initial_state()
         amr_ctrl.RequireFluxTopologyPlan(specs.count()),
         amr_ctrl.RequireRefluxTopologyPlan(specs.count()));
 }
+
+struct DriverRuntime::MacroStepSavepoint::Impl {
+    struct HostBlockBackup {
+        int pool_index = -1;
+        FluidState current, next, scratch;
+    };
+    struct FluxLease {
+        amr::FluxRegister::HostSnapshot snapshot;
+        explicit FluxLease(const amr::FluxRegister& reg)
+            : snapshot(reg.snapshot_host()) {}
+    };
+    struct MetadataLease {
+        state::StateResidencyLedger::MetadataSnapshot snapshot;
+        MetadataLease(const state::StateResidencyLedger& ledger, state::ExecutionSide side)
+            : snapshot(ledger.snapshot_metadata(side)) {}
+    };
+
+    DriverRuntime& runtime;
+    state::ExecutionSide side;
+    std::vector<backend::BackendStateAccess> device_currents;
+    std::vector<HostBlockBackup> host_blocks;
+    std::unique_ptr<FluxLease> flux_lease;
+    std::unique_ptr<MetadataLease> metadata_lease;
+    BCHandler::StageContextSnapshot bc_context;
+    state::RepairBudget repairs;
+    std::array<DriverRuntime::UserBoundaryStamp, 3> user_stamps;
+    amr::TopologyEpoch boundary_budget_epoch{};
+    std::vector<backend::BoundaryFluxPlanes> boundary_surface_layout;
+    std::vector<double> hydro_boundary_budget, diffusion_boundary_budget;
+    std::vector<double> boundary_rkl_previous, boundary_rkl_older;
+    DiffusionActivityTotals diffusion_activity_totals{};
+    bool committed = false;
+
+    explicit Impl(DriverRuntime& owner)
+        : runtime(owner),
+          side(owner.compute_backend ? ExecutionSide::Device : ExecutionSide::Host),
+          bc_context(owner.bc_handler.snapshot_stage_context()),
+          repairs(owner.ctrl.repairs),
+          user_stamps(owner.user_boundary_stamps_),
+          boundary_budget_epoch(owner.boundary_budget_epoch_),
+          boundary_surface_layout(owner.boundary_surface_layout_),
+          hydro_boundary_budget(owner.hydro_boundary_budget_),
+          diffusion_boundary_budget(owner.diffusion_boundary_budget_),
+          boundary_rkl_previous(owner.boundary_rkl_previous_),
+          boundary_rkl_older(owner.boundary_rkl_older_),
+          diffusion_activity_totals(owner.diffusion_activity_totals_)
+    {
+        if (!runtime.residency_ledger || runtime.stage_handles.empty())
+            throw std::logic_error("Macro-step savepoint requires initialized residency");
+        const auto& active = runtime.amr_ctrl.tree->GetActiveBlocks();
+        if (active.size() != runtime.stage_handles.size())
+            throw std::logic_error("Macro-step savepoint topology/handle mismatch");
+        if (runtime.compute_backend) {
+            device_currents.reserve(runtime.stage_handles.size());
+            for (std::size_t index = 0; index < runtime.stage_handles.size(); ++index)
+                device_currents.push_back(runtime.backend_access(index, StateSlot::Current));
+            runtime.compute_backend->save_macro_step_state(device_currents);
+        } else {
+            host_blocks.reserve(active.size());
+            for (const int id : active) {
+                const auto& block = runtime.amr_ctrl.pool->GetBlock(id);
+                host_blocks.push_back(
+                    {id, block.fluid_state, block.state_next, block.state_scratch});
+            }
+            flux_lease = std::make_unique<FluxLease>(runtime.amr_ctrl.flux_register);
+        }
+        metadata_lease = std::make_unique<MetadataLease>(*runtime.residency_ledger, side);
+        if (flux_lease)
+            runtime.amr_ctrl.flux_register.freeze_host_snapshot(flux_lease->snapshot);
+        try {
+            runtime.residency_ledger->freeze_metadata_snapshot(metadata_lease->snapshot);
+        } catch (...) {
+            if (flux_lease)
+                runtime.amr_ctrl.flux_register.release_host_snapshot(flux_lease->snapshot);
+            throw;
+        }
+    }
+
+    void restore_common_scalars_noexcept() noexcept
+    {
+        runtime.clear_diffusion_activity_half();
+        runtime.bc_handler.restore_stage_context_noexcept(bc_context);
+        runtime.user_boundary_stamps_ = user_stamps;
+        runtime.boundary_budget_epoch_ = boundary_budget_epoch;
+        runtime.diffusion_activity_totals_ = diffusion_activity_totals;
+    }
+
+    void rollback_for_retry()
+    {
+        if (committed)
+            throw std::logic_error("Cannot roll back a committed macro-step savepoint");
+        if (runtime.compute_backend) {
+            runtime.compute_backend->restore_macro_step_state(device_currents);
+        } else {
+            for (const auto& backup : host_blocks) {
+                auto& block = runtime.amr_ctrl.pool->GetBlock(backup.pool_index);
+                block.fluid_state = backup.current;
+                block.state_next = backup.next;
+                block.state_scratch = backup.scratch;
+            }
+            runtime.amr_ctrl.flux_register.restore_host_snapshot_noexcept(flux_lease->snapshot);
+        }
+        runtime.ctrl.repairs = repairs;
+        runtime.boundary_surface_layout_ = boundary_surface_layout;
+        runtime.hydro_boundary_budget_ = hydro_boundary_budget;
+        runtime.diffusion_boundary_budget_ = diffusion_boundary_budget;
+        runtime.boundary_rkl_previous_ = boundary_rkl_previous;
+        runtime.boundary_rkl_older_ = boundary_rkl_older;
+        restore_common_scalars_noexcept();
+        runtime.residency_ledger->restore_metadata_snapshot_noexcept(metadata_lease->snapshot);
+        runtime.residency_ledger->release_metadata_snapshot(metadata_lease->snapshot);
+        metadata_lease = std::make_unique<MetadataLease>(*runtime.residency_ledger, side);
+        runtime.residency_ledger->freeze_metadata_snapshot(metadata_lease->snapshot);
+    }
+
+    void unwind_noexcept() noexcept
+    {
+        if (committed) return;
+        try {
+            if (runtime.compute_backend) {
+                runtime.compute_backend->restore_macro_step_state(device_currents);
+            } else {
+                for (auto& backup : host_blocks) {
+                    auto& block = runtime.amr_ctrl.pool->GetBlock(backup.pool_index);
+                    std::swap(block.fluid_state, backup.current);
+                    std::swap(block.state_next, backup.next);
+                    std::swap(block.state_scratch, backup.scratch);
+                }
+                if (flux_lease) {
+                    runtime.amr_ctrl.flux_register.restore_host_snapshot_noexcept(
+                        flux_lease->snapshot);
+                    runtime.amr_ctrl.flux_register.release_host_snapshot(
+                        flux_lease->snapshot);
+                }
+            }
+            runtime.ctrl.repairs = std::move(repairs);
+            runtime.boundary_surface_layout_ = std::move(boundary_surface_layout);
+            runtime.hydro_boundary_budget_ = std::move(hydro_boundary_budget);
+            runtime.diffusion_boundary_budget_ = std::move(diffusion_boundary_budget);
+            runtime.boundary_rkl_previous_ = std::move(boundary_rkl_previous);
+            runtime.boundary_rkl_older_ = std::move(boundary_rkl_older);
+        } catch (...) {
+            std::terminate();
+        }
+        restore_common_scalars_noexcept();
+        if (metadata_lease) {
+            runtime.residency_ledger->restore_metadata_snapshot_noexcept(
+                metadata_lease->snapshot);
+            runtime.residency_ledger->release_metadata_snapshot(
+                metadata_lease->snapshot);
+        }
+        committed = true;
+    }
+
+    void commit_noexcept() noexcept
+    {
+        if (committed) return;
+        if (metadata_lease) {
+            runtime.residency_ledger->release_metadata_snapshot(
+                metadata_lease->snapshot);
+        }
+        if (flux_lease) {
+            runtime.amr_ctrl.flux_register.release_host_snapshot(
+                flux_lease->snapshot);
+        }
+        committed = true;
+    }
+};
+
+DriverRuntime::MacroStepSavepoint::MacroStepSavepoint(DriverRuntime& runtime)
+    : impl_(std::make_unique<Impl>(runtime)) {}
+
+DriverRuntime::MacroStepSavepoint::~MacroStepSavepoint()
+{
+    if (impl_) impl_->unwind_noexcept();
+}
+
+void DriverRuntime::MacroStepSavepoint::rollback_for_retry()
+{
+    impl_->rollback_for_retry();
+}
+
+void DriverRuntime::MacroStepSavepoint::commit() noexcept
+{
+    impl_->commit_noexcept();
+}
 } // namespace arch::driver

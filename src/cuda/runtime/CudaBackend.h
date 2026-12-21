@@ -184,6 +184,10 @@ public:
         std::span<const backend::BackendStateAccess> currents) override;
     void copy_state_slot_batch(std::span<const backend::BackendStateAccess> sources,
                                state::StateSlot destination) override;
+    void save_macro_step_state(
+        std::span<const backend::BackendStateAccess> currents) override;
+    void restore_macro_step_state(
+        std::span<const backend::BackendStateAccess> currents) override;
     state::CompletionToken execute_diffusion_stage_batch(
         std::span<const backend::BackendStateAccess> currents, const scheduler::RklPlan& plan,
         const scheduler::RklStageDescriptor& descriptor, double dt, double dt_fe,
