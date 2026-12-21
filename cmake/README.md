@@ -15,13 +15,13 @@
 | [CudaTests.cmake](tests/CudaTests.cmake) | Device tests when CUDA and testing are enabled |
 | [Studio.cmake](studio/Studio.cmake) | Optional Linux/Windows Electron assets, runtime, launcher and portable package |
 | [Dependencies.cmake](dependencies/Dependencies.cmake) | OpenMP, HDF5, HighFive and KLU linkage |
-| [Prepare.cmake](dependencies/Prepare.cmake) / [PrepareHdf5.cmake](dependencies/PrepareHdf5.cmake) | Explicit native tool selection and HDF5 C++/HL/zlib validation or ABI-specific preparation |
+| [Prepare.cmake](dependencies/Prepare.cmake) / [PrepareHdf5.cmake](dependencies/PrepareHdf5.cmake) | Explicit native tool selection and HDF5 C/zlib validation or ABI-specific preparation |
 | [WindowsRuntime.cmake](project/WindowsRuntime.cmake) | Shared Core/Studio DLL directories, compiler environment and CLI `arch-env.cmd` |
-| [WindowsTools.cmake](studio/WindowsTools.cmake) | Adds desktop-only tools to the shared Windows runtime data and emits Main's local tool manifest |
+| [LinuxTools.cmake](studio/LinuxTools.cmake) / [WindowsTools.cmake](studio/WindowsTools.cmake) | Emits platform-local tool manifests (`linux-tools.json` / Windows desktop tool paths) for Studio Host and Main |
 
 Host tests are declared before the optional CUDA backend. Dependency discovery then attaches libraries, and `arch_register_io_regression_tests()` registers tests that require HDF5 and KLU. Production presets leave test targets disabled unless requested.
 
-The `<linux|windows>-<core|desktop>[-with-cuda]` profiles write to `build/<profile>/`. Their explicit preparation step publishes `prepared-toolchain.cmake` there; normal configuration and compilation remain CMake operations. Core preparation needs no Node or PE inspector. HDF5 preparation reuses a native C++/HL/zlib installation only after a link/run probe; HighFive and KLU retain their existing dependency owner.
+The `<linux|windows>-<core|desktop>[-with-cuda]` profiles write to `build/<profile>/`. Their explicit preparation step publishes `prepared-toolchain.cmake` there; normal configuration and compilation remain CMake operations. Core preparation needs no Node or PE inspector. HDF5 preparation reuses a native C/zlib installation only after a link/run probe; HighFive and KLU retain their existing dependency owner.
 
 The dependency module reduces repeated SuiteSparse status messages unless an explicit log level or verbose build is requested. It restores the log level before ARCH's summary. See [build output](../docs/guides/Build.md#build-output) for full logs.
 
