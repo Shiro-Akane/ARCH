@@ -65,11 +65,11 @@ struct BasicTabular4DEOSView
         int irho, int itemperature, int ia, int iz) const
     {
         const std::size_t composition_count =
-            static_cast<std::size_t>(n_A) * n_Z;
+            static_cast<std::size_t>(n_A) * static_cast<std::size_t>(n_Z);
         return static_cast<std::size_t>(irho) *
                    static_cast<std::size_t>(n_T) * composition_count +
                static_cast<std::size_t>(itemperature) * composition_count +
-               static_cast<std::size_t>(ia) * n_Z +
+               static_cast<std::size_t>(ia) * static_cast<std::size_t>(n_Z) +
                static_cast<std::size_t>(iz);
     }
 

@@ -13,6 +13,7 @@
 #include "core/MathClassification.h"
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 #include "data/FluidState.h"
@@ -57,14 +58,25 @@ ARCH_INLINE bool valid_bounds(const Bounds& bounds)
         && bounds.internal_max >= bounds.internal_min;
 }
 
+/** Guard species-major cell stride against zero, negative-to-unsigned wrap, and ptrdiff overflow. */
+ARCH_INLINE constexpr bool valid_composition_stride(int count, std::size_t stride)
+{
+    if (count < 0 || stride == 0) return false;
+    const auto max_offset =
+        static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max());
+    if (count <= 1) return stride <= max_offset;
+    return stride <= max_offset / static_cast<std::size_t>(count - 1);
+}
+
 /** Check the shared mass-fraction simplex without energy recovery or repair.
  * X_s >= 0 and |sum X_s - 1| <= 512*N*epsilon. The caller supplies a valid
  * extent; species-major views use their real cell stride. No normalization
  * or abundance floor is applied, including for representable trace species.
  */
-ARCH_INLINE Status validate_composition(const double* fractions,int species,int stride)
+ARCH_INLINE Status validate_composition(
+    const double* fractions, int species, std::size_t stride)
 {
-    if (species < 0 || stride <= 0 || (species > 0 && !fractions))
+    if (!valid_composition_stride(species, stride) || (species > 0 && !fractions))
         return Status::invalid_composition;
     double sum = 0.0;
     for (int s = 0; s < species; ++s) {
@@ -171,7 +183,7 @@ ARCH_INLINE Repair apply_bounds(FluidVector& state, double density_floor,
 // Validation after conservative transfers/reflux never replaces an average.
 // These operations may fail; a hidden projection would break conservation.
 ARCH_INLINE Status validate(const FluidVector& fluid, const double* fractions,
-                            int species, int stride, double density_floor,
+                            int species, std::size_t stride, double density_floor,
                             double energy_floor, double energy_ceiling,
                             Kinematics* accepted_recovery = nullptr)
 {
@@ -230,15 +242,15 @@ ARCH_INLINE bool accepted(Status status)
  * Preflight the entire cell and every receipt before the first state write.
  */
 ARCH_INLINE Status repair_composition_roundoff(
-    const FluidVector& fluid, double* fractions, int count, int stride,
+    const FluidVector& fluid, double* fractions, int count, std::size_t stride,
     double volume, RepairView receipt, int cell)
 {
-    if (count < 0 || stride <= 0 || (count > 0 && !fractions))
+    if (!valid_composition_stride(count, stride) || (count > 0 && !fractions))
         return Status::invalid_composition;
     bool needs_repair = false;
     double nonnegative_sum = 0.0;
     for (int s = 0; s < count; ++s) {
-        const double x = fractions[s * stride];
+        const double x = fractions[static_cast<std::size_t>(s) * stride];
         if (!arch::math::isfinite(x) || x < -composition_roundoff_limit)
             return Status::invalid_composition;
         needs_repair = needs_repair || x < 0.0;
@@ -253,7 +265,7 @@ ARCH_INLINE Status repair_composition_roundoff(
             > 512.0 * count * std::numeric_limits<double>::epsilon())
         return Status::invalid_composition;
     for (int s = 0; s < count; ++s) {
-        const double x = fractions[s * stride];
+        const double x = fractions[static_cast<std::size_t>(s) * stride];
         if (x >= 0.0) continue;
         // Multiply the tiny fraction first; rho*V may otherwise overflow even
         // when the correction is representable. An underflowed receipt cannot
@@ -264,17 +276,17 @@ ARCH_INLINE Status repair_composition_roundoff(
     }
     receipt.event(volume, cell);
     for (int s = 0; s < count; ++s) {
-        const double x = fractions[s * stride];
+        const double x = fractions[static_cast<std::size_t>(s) * stride];
         if (x >= 0.0) continue;
         receipt.species_mass(s, (fluid.rho * -x) * volume);
-        fractions[s * stride] = 0.0;
+        fractions[static_cast<std::size_t>(s) * stride] = 0.0;
     }
     return Status::repaired;
 }
 
 /** Validate physical bounds before any trace repair, then validate composition. */
 ARCH_INLINE Status accept_conservative_state(
-    const FluidVector& fluid, double* fractions, int count, int stride,
+    const FluidVector& fluid, double* fractions, int count, std::size_t stride,
     double density_floor, double energy_floor, double energy_ceiling,
     double volume, RepairView receipt, int cell)
 {
@@ -292,25 +304,28 @@ ARCH_INLINE Status accept_conservative_state(
 // Xi are mass fractions, not molar abundances. Project only onto the requested
 // simplex; zero species are allowed when floor=0. Invalid input never invents
 // a uniform mixture. The residual species absorbs only final rounding error.
-ARCH_INLINE bool normalize_composition(double* fractions, int count, int stride = 1,
-                                       double floor = 0.0)
+ARCH_INLINE bool normalize_composition(
+    double* fractions, int count, std::size_t stride = 1, double floor = 0.0)
 {
+    if (count < 0) return false;
     if (count == 0) return true;
+    if (!fractions || !valid_composition_stride(count, stride)) return false;
     if (!(floor >= 0.0) || !(count * floor < 1.0)) return false;
     double sum = 0.0;
     int largest = 0;
     for (int i = 0; i < count; ++i) {
-        const double x = fractions[i * stride];
+        const double x = fractions[static_cast<std::size_t>(i) * stride];
         if (!arch::math::isfinite(x) || x < -composition_roundoff_limit) return false;
         sum += std::max(x, 0.0);
-        if (x > fractions[largest * stride]) largest = i;
+        if (x > fractions[static_cast<std::size_t>(largest) * stride]) largest = i;
     }
     if (!(sum > 0.0) || !arch::math::isfinite(sum)) return false;
     double deficit = 0.0, surplus = 0.0;
     for (int i = 0; i < count; ++i) {
-        fractions[i * stride] = std::max(fractions[i * stride], 0.0) / sum;
-        deficit += std::max(floor - fractions[i * stride], 0.0);
-        surplus += std::max(fractions[i * stride] - floor, 0.0);
+        const std::size_t idx = static_cast<std::size_t>(i) * stride;
+        fractions[idx] = std::max(fractions[idx], 0.0) / sum;
+        deficit += std::max(floor - fractions[idx], 0.0);
+        surplus += std::max(fractions[idx] - floor, 0.0);
     }
     // Restore the requested floor after normalization by drawing only from
     // abundance above that floor. No extra seed is added to valid trace species.
@@ -318,11 +333,13 @@ ARCH_INLINE bool normalize_composition(double* fractions, int count, int stride 
     const double retained = deficit > 0.0 ? 1.0 - deficit / surplus : 1.0;
     double normalized = 0.0;
     for (int i = 0; i < count; ++i) {
+        const std::size_t idx = static_cast<std::size_t>(i) * stride;
         if (deficit > 0.0)
-            fractions[i * stride] = floor + retained * std::max(fractions[i * stride] - floor, 0.0);
-        normalized += fractions[i * stride];
+            fractions[idx] = floor + retained * std::max(fractions[idx] - floor, 0.0);
+        normalized += fractions[idx];
     }
-    fractions[largest * stride] += 1.0 - normalized;
-    return fractions[largest * stride] >= floor;
+    const std::size_t largest_idx = static_cast<std::size_t>(largest) * stride;
+    fractions[largest_idx] += 1.0 - normalized;
+    return fractions[largest_idx] >= floor;
 }
 } // namespace arch::state

@@ -234,19 +234,15 @@ struct BasicTabular3DEOSView
         if (native_direct && !valid_cell(i, j, k))
             return native_failure(tabular_eos::FreeEnergyStatus::invalid_native_cell);
 
-// Flatten (i,j,k) as i*(n_T*n_X)+j*n_X+k.
-#define IDX(ii, jj, kk) ((ii) * n_T * n_X + (jj) * n_X + (kk))
-
-        // Load the eight cell vertices.
-        double c000 = table[IDX(i, j, k)];
-        double c100 = table[IDX(i + 1, j, k)];
-        double c010 = table[IDX(i, j + 1, k)];
-        double c110 = table[IDX(i + 1, j + 1, k)];
-        double c001 = table[IDX(i, j, k + 1)];
-        double c101 = table[IDX(i + 1, j, k + 1)];
-        double c011 = table[IDX(i, j + 1, k + 1)];
-        double c111 = table[IDX(i + 1, j + 1, k + 1)];
-#undef IDX
+        // Load the eight cell vertices using 64-bit table indexing.
+        double c000 = table[free_energy_index(i, j, k)];
+        double c100 = table[free_energy_index(i + 1, j, k)];
+        double c010 = table[free_energy_index(i, j + 1, k)];
+        double c110 = table[free_energy_index(i + 1, j + 1, k)];
+        double c001 = table[free_energy_index(i, j, k + 1)];
+        double c101 = table[free_energy_index(i + 1, j, k + 1)];
+        double c011 = table[free_energy_index(i, j + 1, k + 1)];
+        double c111 = table[free_energy_index(i + 1, j + 1, k + 1)];
 
         // Interpolate along log-density.
         double c00 = c000 * (1.0 - tx) + c100 * tx;
@@ -290,8 +286,8 @@ struct BasicTabular3DEOSView
         int irho, int itemperature, int icomposition) const
     {
         return static_cast<std::size_t>(irho) *
-                   static_cast<std::size_t>(n_T) * n_X +
-               static_cast<std::size_t>(itemperature) * n_X +
+                   static_cast<std::size_t>(n_T) * static_cast<std::size_t>(n_X) +
+               static_cast<std::size_t>(itemperature) * static_cast<std::size_t>(n_X) +
                static_cast<std::size_t>(icomposition);
     }
 

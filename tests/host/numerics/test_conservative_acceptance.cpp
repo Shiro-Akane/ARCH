@@ -21,7 +21,20 @@
 #include <cstdint>
 #include <iostream>
 #include <limits>
+#include <memory>
 #include <vector>
+#if defined(__linux__)
+#include <sys/mman.h>
+#endif
+
+namespace arch::boundary {
+struct DiffusionBoundaryStorage {
+    int marker = 1;
+};
+struct BoundaryFluxCaptureStorage {
+    int marker = 2;
+};
+} // namespace arch::boundary
 
 namespace {
 
@@ -91,7 +104,7 @@ struct Input {
     double energy_floor = 0.0;
     double energy_ceiling = kEnergyCeiling;
     int count = kSpecies;
-    int stride = 1;
+    std::size_t stride = 1;
     int cell = kCell;
 };
 
@@ -506,10 +519,120 @@ void negative_weight_combine_keeps_absolute_budgets_positive()
     for (int slot : absolute_slots)
         check(merged.values[slot] >= 0.0,
               "absolute budget slot stays non-negative under a negative weight");
-    check(merged.block_uid == 42 && merged.stage == 2 && merged.time == 0.5
+    check(block.block_uid == 42 && merged.block_uid == 42 && merged.stage == 2 && merged.time == 0.5
               && merged.position[0] == 1.0 && merged.position[1] == -2.0
               && merged.position[2] == 3.0,
           "the first triggering location is retained");
+}
+
+// Stride values beyond INT_MAX (and signed-negative conversions to size_t) must
+// never wrap 32-bit int arithmetic in validate/accept/normalize_composition.
+void large_64bit_strides_and_overflow_guards()
+{
+    const std::size_t over_int_max =
+        static_cast<std::size_t>(std::numeric_limits<int>::max()) + 19ULL;
+
+    // 1. Single-species cell with stride > INT_MAX touches only offset 0, which
+    //    previously overflowed signed int to negative and failed stride <= 0.
+    {
+        double single = 1.0;
+        Input in;
+        in.count = 1;
+        in.stride = over_int_max;
+        Ledger ledger(1);
+        check_status(run_cell(in, &single, ledger.view()), Status::valid,
+                     "single-species stride > INT_MAX is accepted");
+        check(arch::state::normalize_composition(&single, 1, over_int_max, 0.0),
+              "normalize_composition accepts single-species stride > INT_MAX");
+    }
+
+    // 2. Signed-negative int converted to size_t (> ptrdiff_t::max()) is rejected.
+    {
+        double fractions[kSpecies] = {0.5, 0.5, 0.0};
+        const auto wrapped_negative = static_cast<std::size_t>(-1);
+        check_status(arch::state::validate_composition(fractions, kSpecies, wrapped_negative),
+                     Status::invalid_composition,
+                     "wrapped negative stride is rejected by validate_composition");
+        Ledger ledger(kSpecies);
+        Input bad = Input{};
+        bad.stride = wrapped_negative;
+        check_status(run_cell(bad, fractions, ledger.view()), Status::invalid_composition,
+                     "wrapped negative stride is rejected by accept_conservative_state");
+        check(!arch::state::normalize_composition(fractions, kSpecies, wrapped_negative, 0.0),
+              "wrapped negative stride is rejected by normalize_composition");
+    }
+
+#if defined(__linux__)
+    // 3. Sparse virtual mapping (3 physical pages touched) verifies 64-bit offsets
+    //    0, stride (> INT_MAX), and 2 * stride (> UINT32_MAX) end-to-end.
+    const std::size_t span_elements = 2ULL * over_int_max + 1ULL;
+    const std::size_t span_bytes = span_elements * sizeof(double);
+    void* raw = ::mmap(nullptr, span_bytes, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (raw != MAP_FAILED) {
+        auto* sparse = static_cast<double*>(raw);
+        sparse[0] = 0.6;
+        sparse[over_int_max] = -1.61e-218;
+        sparse[2ULL * over_int_max] = 0.4;
+
+        Input in;
+        in.count = kSpecies;
+        in.stride = over_int_max;
+        Ledger ledger(kSpecies);
+        check_status(run_cell(in, sparse, ledger.view()), Status::repaired,
+                     "3-species stride > INT_MAX repairs trace species without 32-bit wrap");
+        check(bits(sparse[over_int_max]) == 0,
+              "64-bit strided trace species becomes exact zero");
+        check(same_bits(sparse[0], 0.6) && same_bits(sparse[2ULL * over_int_max], 0.4),
+              "64-bit strided positive species are preserved");
+
+        sparse[0] = 0.3;
+        sparse[over_int_max] = -1.0e-200;
+        sparse[2ULL * over_int_max] = 0.9;
+        check(arch::state::normalize_composition(sparse, kSpecies, over_int_max, 0.0),
+              "normalize_composition succeeds with 3-species stride > INT_MAX");
+        check(same_bits(sparse[0], 0.25) && bits(sparse[over_int_max]) == 0
+                  && same_bits(sparse[2ULL * over_int_max], 0.75),
+              "normalize_composition writes exact 64-bit strided simplex coordinates");
+        ::munmap(raw, span_bytes);
+    }
+#endif
+}
+
+// Recycled FluidState blocks must synchronize mass_fractions across Preallocate /
+// InitSpecies(0) and purge transient boundary/repair attachments on Reset().
+void fluid_state_pool_recycling_contract()
+{
+    FluidState state;
+    state.InitSpecies(3);
+    state.Preallocate(16);
+    check(state.mass_fractions.size() == 48,
+          "Preallocate resizes mass_fractions when species were configured first");
+    state.X(2, 15) = 0.75;
+    state.Preallocate(20);
+    check(state.mass_fractions.size() == 60 && state.X(2, 15) == 0.0,
+          "Preallocate resizes and zeros mass_fractions on block extent change");
+
+    state.diffusion_boundary =
+        std::make_shared<const arch::boundary::DiffusionBoundaryStorage>();
+    state.boundary_flux_capture =
+        std::make_shared<arch::boundary::BoundaryFluxCaptureStorage>();
+    state.stage_repairs.view().event(1.0, 4);
+    state.rho[3] = 2.0;
+    state.X(1, 5) = 0.5;
+
+    state.Reset();
+    check(!state.diffusion_boundary && !state.boundary_flux_capture,
+          "Reset clears transient boundary attachments on block recycling");
+    check(!state.stage_repairs.has_events() && state.stage_repairs.species() == 3,
+          "Reset clears stage_repairs while retaining species layout");
+    check(state.rho[3] == 0.0 && state.X(1, 5) == 0.0,
+          "Reset zeros fluid and species storage");
+
+    state.InitSpecies(0);
+    check(state.GetNumSpecies() == 0 && state.mass_fractions.empty()
+              && state.stage_repairs.species() == 0,
+          "InitSpecies(0) purges stale species storage and repair slots");
 }
 
 } // namespace
@@ -524,6 +647,8 @@ int main()
     mixed_cells_keep_receipt_on_rejection();
     second_acceptance_is_idempotent();
     negative_weight_combine_keeps_absolute_budgets_positive();
+    large_64bit_strides_and_overflow_guards();
+    fluid_state_pool_recycling_contract();
     std::cout << "CONSERVATIVE_ACCEPTANCE_HOST_PASS checks=" << checks << '\n';
     return failures == 0 ? 0 : 1;
 }

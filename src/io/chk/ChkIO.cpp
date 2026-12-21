@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
 
@@ -162,14 +163,30 @@ void read_chk(const std::string &filepath, amr::AMRControl &amr_ctrl,
     // owns actual post-ghost mean/point EOS acceptance before evolution.
     const auto& limits = config.numerics;
     const size_t incoming_cells = checkpoint.rho.size();
+    if (incoming_cells == 0
+        || checkpoint.mom_u.size() != incoming_cells
+        || checkpoint.mom_v.size() != incoming_cells
+        || checkpoint.mom_w.size() != incoming_cells
+        || checkpoint.eng.size() != incoming_cells
+        || checkpoint.enuc_rate.size() != incoming_cells) {
+        throw std::runtime_error("Checkpoint conserved field extents are empty or inconsistent.");
+    }
+    if (expected_species > 0) {
+        const auto species_count = static_cast<size_t>(expected_species);
+        if (incoming_cells > std::numeric_limits<size_t>::max() / species_count
+            || checkpoint.mass_fractions.size() != species_count * incoming_cells) {
+            throw std::runtime_error("Checkpoint species field extent disagrees with incoming cell count.");
+        }
+    }
     if (checkpoint.repairs.species() != expected_species)
         throw std::runtime_error("Checkpoint repair ledger and species count disagree");
     for (size_t cell = 0; cell < incoming_cells; ++cell) {
         const FluidVector fluid{checkpoint.rho[cell], checkpoint.mom_u[cell],
             checkpoint.mom_v[cell], checkpoint.mom_w[cell], checkpoint.eng[cell]};
-        const double* fractions=expected_species ? checkpoint.mass_fractions.data()+cell : nullptr;
-        const auto status = arch::state::validate(fluid,fractions,expected_species,
-            static_cast<int>(incoming_cells),limits.sml_rho,limits.min_eint,limits.max_eint);
+        const double* fractions = expected_species ? checkpoint.mass_fractions.data() + cell : nullptr;
+        const auto status = arch::state::validate(
+            fluid, fractions, expected_species, incoming_cells,
+            limits.sml_rho, limits.min_eint, limits.max_eint);
         if (status != arch::state::Status::valid || !std::isfinite(checkpoint.enuc_rate[cell]))
             throw std::runtime_error("Invalid checkpoint state at cell " + std::to_string(cell));
     }

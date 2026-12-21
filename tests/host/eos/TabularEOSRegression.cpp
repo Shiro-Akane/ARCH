@@ -10,6 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -18,6 +19,7 @@
 #include <highfive/H5File.hpp>
 #include "core/files/FileFingerprint.h"
 #include "core/config/RuntimeParams.h"
+#include "physics/eos/sources/TabularLoaderUtils.h"
 #include "physics/eos/tabular/Tabular3DEOS.h"
 #include "physics/eos/tabular/Tabular4DEOS.h"
 #include "physics/eos/eosdispatch.h"
@@ -409,5 +411,49 @@ int main(int argc,char** argv) {
         for (const auto& err : thread_errors) {
             if (err) std::rethrow_exception(err);
         }
+    }
+
+    // 64-bit table indexing and 4D dimension-product overflow guards (R4-17):
+    {
+        Tabular3DEOSHostView large3{};
+        large3.n_rho = 2048;
+        large3.n_T = 2048;
+        large3.n_X = 1024;
+        const std::size_t idx3 = large3.free_energy_index(1500, 500, 250);
+        const std::size_t expected3 =
+            1500ULL * 2048ULL * 1024ULL + 500ULL * 1024ULL + 250ULL;
+        if (idx3 != expected3 || idx3 <= static_cast<std::size_t>(std::numeric_limits<int>::max()))
+            throw std::runtime_error("Tabular3DEOS free_energy_index overflowed 32-bit arithmetic");
+
+        Tabular4DEOSHostView large4{};
+        large4.n_rho = 512;
+        large4.n_T = 512;
+        large4.n_A = 128;
+        large4.n_Z = 128;
+        const std::size_t idx4 = large4.free_energy_index(300, 200, 100, 50);
+        const std::size_t expected4 =
+            (300ULL * 512ULL + 200ULL) * (128ULL * 128ULL) + 100ULL * 128ULL + 50ULL;
+        if (idx4 != expected4 || idx4 <= static_cast<std::size_t>(std::numeric_limits<int>::max()))
+            throw std::runtime_error("Tabular4DEOS free_energy_index overflowed 32-bit arithmetic");
+
+        bool composition_overflow_rejected = false;
+        try {
+            (void)tabular_eos::loader::checked_composition_product(65536, 65536);
+        } catch (const std::runtime_error&) {
+            composition_overflow_rejected = true;
+        }
+        if (!composition_overflow_rejected)
+            throw std::runtime_error("checked_composition_product accepted int32 overflow");
+
+        bool table_extent_overflow_rejected = false;
+        try {
+            (void)tabular_eos::loader::checked_table_element_count(
+                {static_cast<std::size_t>(1) << 32, static_cast<std::size_t>(1) << 30},
+                "free_energy");
+        } catch (const std::runtime_error&) {
+            table_extent_overflow_rejected = true;
+        }
+        if (!table_extent_overflow_rejected)
+            throw std::runtime_error("checked_table_element_count accepted size_t overflow");
     }
 }
