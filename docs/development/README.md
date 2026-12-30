@@ -14,6 +14,16 @@ Start with the [implementation ownership map](ImplementationOwnership.md). CPU a
 | Studio | [Source boundaries](../../studio/README.md#source-layout), [tests](../../studio/tests/README.md) | Typed contracts, process lifecycle, file operations and desktop behavior |
 | Documentation | [Writing guide](CommentAndDocumentationStyle.md) | Accurate examples, translations, images and links |
 
+## Integration history
+
+### CUDA scheduling and execution preflight
+
+The changes based on [36babe080](https://github.com/Shiro-Akane/ARCH/commit/36babe080) and [c605abae8](https://github.com/Shiro-Akane/ARCH/commit/c605abae8) apply resource-aware Ninja scheduling to the existing CUDA targets. Keep the original archive order and the backend and driver completion barriers. With a later target split, assign each measured target to its pool at its new declaration and register the pools only once.
+
+The selected changes from [55416903c](https://github.com/Shiro-Akane/ARCH/commit/55416903c) provide [build and runtime diagnostics](../../src/api/docs/EXECUTION_PREFLIGHT_API.md) and defer CLI output setup until the boundary and execution checks pass. The entry point runs case setup once. Checkpoint loading and mesh initialization still follow output setup.
+
+This integration leaves the Newtonian model, parameter catalog, effective configuration v1 and checkpoint v7 unchanged. Model selection, target separation, State contracts and Studio volume rendering remain separate work on `physics/srhd`. When integrating that branch, reconcile these shared changes before applying model-specific checks.
+
 ## Verify a change
 
 The [test guide](../../tests/README.md) lists engineering checks. [Validation](../../validation/README.md) provides scientific inputs, references, error budgets and results. Select checks that exercise the changed behavior and its failure paths. Mathematical changes require independent scientific references as well as backend comparisons; preserve the accepted tolerances and physical definitions.
