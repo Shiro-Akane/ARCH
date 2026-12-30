@@ -4,7 +4,7 @@ Start with the [implementation ownership map](ImplementationOwnership.md). CPU a
 
 ## Find the implementation
 
-The [SRHD implementation and acceptance plan](SrhdImplementationPlan.zh-CN.md) describes staged model selection, build isolation, Newtonian regression checks and Studio volume rendering.
+The [SRHD implementation and acceptance plan](SrhdImplementationPlan.zh-CN.md) covers model selection, build isolation, resource-aware CUDA builds in phase 2.5, Newtonian regression checks and Studio volume rendering.
 
 | Area | Entry point | Relevant checks |
 | --- | --- | --- |

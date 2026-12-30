@@ -165,6 +165,17 @@ cmake --build build/linux-core --target ARCH --parallel 1
 
 **为何先按方程裁剪。** 这是用户直接需要的两个选择方向。第一版不增加面向最终用户的 EOS × 网络 × ODE × 重构细粒度裁剪矩阵。已有 KLU、CUDA、用户网络配置继续生效。等实测重型目标占比后再决定是否提供可选的微物理集合。SR-only 可以包含 SR 所需的 EOS、材料库、网络和共用算法，同时禁止任何仅服务牛顿演化的实例进入编译。
 
+### 5.4　阶段 2.5　CUDA 分段并行构建
+
+在改动 State 前，先用第 2 步的完整牛顿组合验证调度。第 0 步的 NVCC 累计用时来自分段续编，不能用作冷编译墙时。以同一源码、相同计算架构和优化选项下的串行冷编译重新建立对照。
+
+1. **冻结输入。** 保存可复核的工作树清单、编译器、生成器、缓存选项、依赖来源、物理资产、预设和目标列表。保留所有已启用的 EOS、通量族、网络、ODE、边界、引力、输运与用户扩展。禁止用删除模板组合、启用快速数学、降低优化级别或关闭 IPO 换取时间。
+2. **估算并行度。** 在配置阶段读取构建进程可用的处理器和内存，考虑 WSL、容器限额和系统余量。按实测单任务峰值区分大型网络、流体与普通对象。对资源信息缺失、内存偏小、单核和未知扩展保守处理。显示探测值、限额、生效任务数和选择理由。自动结果随重新配置更新，显式并行度在原构建目录中保留。
+3. **落实到构建图。** 沿用 Ninja 的任务池和后端归档、Driver、应用间的完成屏障。核查不同池可能同时执行的任务总量，包括预编译头、测试、链接、生成网络和 Host 代码。安排内存占用互补的任务并行，限制大型编译的叠加。保留原来的简单配置与构建命令、手动池大小、全局并行上限和单任务回退。调度信息不得改变数值类型、运行注册表或设备代码生成参数。
+4. **检查真实入口。** 覆盖预设、手工配置、Studio 构建入口、测试开关、原目录重新配置、单一目标、空构建和 CPU-only。测试模拟的可用资源、非法输入、手动覆盖和实际生成的 Ninja 图。其他生成器明确说明调度边界。面向用户的命令和调优建议归入[构建指南](../guides/Build.zh-CN.md)。
+5. **本机实测。** 在独立空目录中串行安排各轮 Release 构建，关闭编译缓存，使用相同依赖和目标。单列配置、完整冷编译、最终链接与空构建墙时。记录进程组采样峰值 RSS、最低系统可用内存、交换增量、CPU 使用率和真实并行度。沿用[资源护栏](../../tools/run_memory_guarded.py)。保留中断记录，只有从空目录连续成功的运行可以计为冷编译。默认推荐应可在预留系统内存且无新增交换的前提下重复工作。
+6. **验收。** 比对可达源与编译选项、归档成员及顺序、运行能力、算例和用户入口。对来自两种构建的程序交替预热与重复测量 Sedov 动态 AMR、独立燃烧、独立扩散和 BurnGradient 耦合。检查实际后端、物理终点、阶段、网格历史、字段、守恒和原有误差预算，报告中位数和离散度。复核持续性退化。构建失败、模块缺失或数值偏离不得作为加速结果。后续新增 SR 对象时重新标定，禁止未经验证直接沿用牛顿峰值。
+
 ## 6　让编译缺项对用户可操作
 
 [现有命令表](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/src/api/ApplicationContract.h#L19-L33) 已有 `--config-schema`、`--inspect-config`、`--list-cases`、`--preview-capabilities` 和 `--check-run`。[check-run](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/src/api/inspection/ExecutionPreflight.cpp#L72-L100) 成功返回后端、线代和回退原因，异常统一为 RUN_PREFLIGHT_FAILED。建议保留统一 diagnostics 数组和严重级别，在新版契约上补结构化错误。构建时从模型描述生成“本产品识别的选项”和“当前实际链接的入口”。后者由二进制自报，[CMake 摘要](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/cmake/project/CapabilitySummary.cmake#L1-L15) 仅作为配置时提示。
@@ -237,6 +248,7 @@ cmake --build build/linux-core --target ARCH --parallel 1
 | 0　冻结牛顿基线 | 同提交、同硬件重建默认 CPU / CUDA。清点公开配置、算例、边界、网络、已有测试和实际编译对象 | 记录合法组合与错误、当前 CLI 和 Studio 读写、二进制身份、编译/执行基线。对照 [运行矩阵](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/validation/backend/verify_runtime_matrix.py)、[Sedov AMR](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/validation/backend/run_sedov_amr_timing.py) 和 [微物理计时](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/validation/backend/run_microphysics_timing.py)。本步未过不改热循环 |
 | 1　加入模型身份与结构化错误 | 第 2、6 节。仅牛顿可执行，主程序、API 和 Studio 的解析共用同一结果 | 缺省与显式 newtonian 等效。未知值、未编入、尚未实现、缺资产、禁配各有独立诊断。正式运行与 [API](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/tests/api/inspection/test_execution_preflight.py) 一致。[计划测试](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/tests/host/driver/test_resolved_execution_plan.cpp) 覆盖显式及 auto，未产生输出 |
 | 2　先隔离牛顿目标 | 第 5 节。保留原实现，移动绑定与依赖。先验证单牛顿和通用层可各自编译，再用测试入口检验裁剪 | 默认 preset 和安装不变，用户算例和网络脚手架照常。公共层无牛顿专属强符号依赖。默认构建无 SR 数学对象。单 SR 未可运行时明确拒绝正式配置 |
+| 2.5　CUDA 分段并行 | 第 5.4 节。自动估算资源并安排并行任务，提供手动覆盖，保留已有物理组合 | 串行与自动两套完整冷编译的墙时和峰值可核查。构建图、用户入口、运行性能与数值对照通过。构建指南说明默认推荐、手动调优和回退 |
 | 3　分开状态解释 | 第 3 节。先接视图、统一初态、边界、派生场和保存前校验，给旧路径增加防误用测试 | 类型错配编译失败，错误运行视图不能创建。牛顿未改路径逐位对照。三槽、物种、ENUC、回滚与设备内存增量符合预算。[驻留测试](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/tests/host/driver/test_state_residency.cpp) 与 [预览会话](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/tests/api/session/test_preview_session.py) 通过 |
 | 4　SR 数学叶子和最小 CPU | 第 3 节。平直 Cartesian、单进程、1D 均匀单块、Ideal、HLLE、PCM，明确边界组合。接入初态、CFL、输出和本模型 fresh restart 后才开放第一档 SRHD / BOTH | 解析静止态、冷流、接近光速、横向速度、近真空、非法态、P2C↔C2P 双向残差及独立 Riemann 参考。平滑收敛、强激波位置、周期守恒和低速极限。单 SR 无牛顿求解器，BOTH 同模型对照通过 |
 | 5　多块、MUSCL 和 AMR | 先无加密多块，再粗细 ghost，再迁移、reflux、动态重网格、失败恢复。每项分别登记可用维度。2D/3D 需额外方向、边角和对称性用例 | 均匀解零漂移、父子积分、跨级接触面及斜向激波、常值和斜率受限退化、非均匀分块守恒。迁移/回流失败注入含无燃烧路径。[已有 AMR / restart 框架](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/tools/validate_cuda_amr_restart.py) 扩展模型字段，保留牛顿原判据 |
@@ -266,4 +278,4 @@ cmake --build build/linux-core --target ARCH --parallel 1
 
 ---
 
-**首批变更边界**　先交付第 0–2 步的基线、模型身份、诊断和构建隔离，另行并行交付 R1。下一批只做状态读写契约与最小 SR 闭环。整套牛顿分类、AMR 事务和用户组合能力持续作为对照。把第 7 步通过作为“只改一行可保留核燃烧和热传导”的发布条件。
+**首批变更边界**　先交付第 0–2 步的基线、模型身份、诊断和构建隔离，另行并行交付 R1。第 2.5 步先完成构建调度和牛顿对照，再进入状态读写契约与最小 SR 闭环。整套牛顿分类、AMR 事务和用户组合能力持续作为对照。把第 7 步通过作为“只改一行可保留核燃烧和热传导”的发布条件。
