@@ -22,7 +22,7 @@
 纯 Core 构建不需要 Node 或 objdump。在同一构建目录启用 Studio 后，需要安装桌面依赖。Desktop profile 默认包含窗口及相关工具；`with-cuda` 为同时保留 CPU 能力的执行物加入 CUDA。[README](../../README.zh-CN.md#构建)给出纯 Core 的命令；已有 Core 构建目录可按[桌面部分](#build-and-launch-the-desktop)直接加入 Studio。
 
 <a id="presets-and-build-options"></a>
-八种 profile 均使用 Release 和 Ninja，默认启用 OpenMP、KLU，关闭测试，并使用一个编译任务。CUDA profile 针对配置时可见的 GPU 生成代码。GNU profile 保留构建输入证据，便于之后在 Studio 中使用。`cmake --list-presets` 列出全部 preset；[高级配置](#advanced-configuration)说明手工准备环境所用的直接配置 preset。
+八种 profile 均使用 Release 和 Ninja，默认启用 OpenMP、KLU，关闭测试。纯 CPU 预设默认一次运行一个任务。CUDA 预设针对配置时可见的 GPU 生成代码，并根据[可用 CPU 和内存安排并行编译](#parallel-compilation-and-memory)。GNU profile 保留构建输入证据，便于之后在 Studio 中使用。`cmake --list-presets` 列出全部 preset。[高级配置](#advanced-configuration)说明手工准备环境所用的直接配置 preset。
 
 <a id="tools-and-dependencies"></a>
 ## 工具与依赖
@@ -419,17 +419,55 @@ CUDA 使用对应构建目录。安装内容包括 ARCH、示例参数、EOS 表
 <a id="parallel-compilation-and-memory"></a>
 ## 并行编译与内存
 
-从 `ARCH_CUDA_HEAVY_COMPILE_JOBS=1` 和 `--parallel 1` 开始。Ninja 同时限制重型 CUDA／dispatch 编译池和总任务数；其他生成器不使用该任务池。CUDA 编译消耗宿主 CPU 和内存，空闲显存不能减少这些需求。更大的生成网络和更多 GPU 架构会增加编译工作。
+**新建 CUDA 构建目录时推荐保留默认的 `AUTO`。** 完成依赖准备后，仍用原来的两条命令。原生 Windows 将预设名换成 `windows-core-with-cuda`。直接配置的 `cuda-release`、`cuda-debug` 和带 CUDA 的桌面预设也使用自动调度。
 
-Linux／WSL2 可使用内存保护器，在持续内存压力下停止本次构建：
+```sh
+cmake --preset linux-core-with-cuda
+cmake --build --preset linux-core-with-cuda
+```
+
+在配置输出中查找 `[BUILD] CUDA scheduling`。`heavy=1, regular=1` 表示大型网络和较小的流体或 Host 编译任务可以各运行一个。生成和自定义的 CUDA 网络、CUDA 测试、预编译头和链接使用重型池。后端归档完成后才编译 Driver，随后链接应用。调度不裁减 EOS、通量族、反应网络或物理模块，也不改变优化和浮点选项。
+
+配置时读取可用逻辑 CPU 和宿主可用内存。Linux／WSL 读取进程亲和性与 `MemAvailable`，并计入可见的 cgroup v2 CPU 配额与剩余内存。自动模式预留 2,048 MiB，按重型任务 2,048 MiB、普通任务 1,536 MiB 成对分配。剩余资源足够时再加一个普通任务。资源未知、可用 CPU 少于两个或可用内存不足 5,632 MiB 时，所有编译和链接共用一个槽位。每次重新配置都会更新估算。构建过程中任务池大小固定，其他程序仍可能占用内存。
+
+**约 8 GiB 的 WSL2 环境。** 在 16 个逻辑 CPU、配置时约 6.5 GiB 可用内存、单个 SM86 目标的机器上，推荐 `AUTO` 的一重一轻组合。需要给其他进程留出更多余量时，用 `--parallel 1`。原来用 `cmake -S . -B build-cuda` 手工配置的目录可执行一次 `cmake -S . -B build-cuda -DARCH_CUDA_HEAVY_COMPILE_JOBS=AUTO`，保留原先的编译器、目标架构和依赖选择。
+
+下表给出各档成对任务的最低预算。内存取配置时的可用量，已经包含 2 GiB 预留。每个槽位允许同时执行一条 Ninja 命令。ARCH 沿用单个 NVCC 的原有选项，编译器或链接器内部的线程数由工具链决定。逻辑 CPU 数决定调度上限，实际速度还受物理核心、内存带宽和最长编译单元影响。
+
+| 可用逻辑 CPU | 可用内存 | 重型槽位 | 普通槽位 |
+| ---: | ---: | ---: | ---: |
+| 2 | 5.5 GiB | 1 | 1 |
+| 4 | 9 GiB | 2 | 2 |
+| 6 | 12.5 GiB | 3 | 3 |
+| 8 | 16 GiB | 4 | 4 |
+| 12 | 23 GiB | 6 | 6 |
+| 16 | 30 GiB | 8 | 8 |
+
+| 要做的调整 | 命令 |
+| --- | --- |
+| 旧构建目录保留了原先的 `1`，或要恢复自动选择 | `cmake --preset linux-core-with-cuda -DARCH_CUDA_HEAVY_COMPILE_JOBS=AUTO` |
+| 本次构建总共最多两个任务 | `cmake --build --preset linux-core-with-cuda --parallel 2` |
+| 本次全部串行，适合内存紧张时续编 | `cmake --build --preset linux-core-with-cuda --parallel 1` |
+| 实测内存充足后，允许两个 CUDA 任务共享同一个池 | `cmake --preset linux-core-with-cuda -DARCH_CUDA_HEAVY_COMPILE_JOBS=2`，再执行构建命令 |
+
+正整数会保存在当前构建目录中。此时所有 CUDA 后端和调度器共用指定深度的池，独立 Host 编译仍可利用剩余预算。手动指定 `2` 可能同时启动两个大型网络。要限制总任务数，使用 `--parallel N` 或 `CMAKE_BUILD_PARALLEL_LEVEL`。总上限无法扩大任务池。Studio 和集群脚本传入的总上限仍然生效。其他生成器请直接指定 `--parallel N`。依赖准备阶段的并行度由 `ARCH_PREPARE_JOBS` 单独控制。
+
+也可以先编完后端，稍后用同一目录续编应用。第一步只生成后端库。第二步会复用仍有效的对象，并将剩余编译与最终链接限制为一次一个任务。
+
+```sh
+cmake --build --preset linux-core-with-cuda --target arch_cuda_backend
+cmake --build --preset linux-core-with-cuda --target ARCH --parallel 1
+```
+
+Linux／WSL2 可以用内存保护器运行自动构建，在持续内存压力下停止本次构建。
 
 ```bash
 /usr/bin/python3 tools/run_memory_guarded.py --min-available-mib 2048 \
   --max-swap-growth-mib 0 --pressure-guard -- \
-  cmake --build build/linux-core-with-cuda --target ARCH --parallel 1
+  cmake --build build/linux-core-with-cuda --target ARCH
 ```
 
-在 WSL 内用 `free -h` 的 available 列确定构建可用的内存。先以单作业测到最终 LTO 链接。只有实测最低可用内存超过护栏下限的部分还能容纳同配置的一个重型作业时，再提高并发数。
+在 WSL 内用 `free -h` 的 available 列检查余量。可用内存包括可回收的文件缓存。大量文件读写后，即使可用内存仍很高，系统也可能出现少量交换，触发零增量护栏。GPU 显存不能替代编译所需的宿主内存。多个目标架构、大型自定义网络和不同编译器都可能改变峰值。遇到护栏中止时，释放其他任务占用的内存并在原目录用 `--parallel 1` 续编。提高并行度前，应测到最终 LTO 链接，确认最低可用内存超过护栏下限的部分还能容纳一个额外重型任务。
 
 护栏检查可用 RAM、swap 增量和 Linux PSI 停顿。上例在可用 RAM 少于 2 GiB、swap 占用高于启动时，或内存／I/O full-stall 分别超过 20%／50% 持续 10 秒时停止。它需要 `/proc`、PSI、Python `os.pidfd_open`／`signal.pidfd_send_signal` 和 Linux child-subreaper。在 `--` 前添加 `--log <新文件>` 保存测量；`Ctrl+C` 会停止本次构建及其子进程。
 
