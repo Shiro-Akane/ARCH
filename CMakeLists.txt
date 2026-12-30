@@ -10,6 +10,10 @@ project(ARCH LANGUAGES C CXX)
 # source properties, output paths and target-explicit numerical contracts.
 # See cmake/README.md for module ownership and extension points.
 include(cmake/project/BuildOptions.cmake)
+include(cmake/project/BuildScheduling.cmake)
+if(ARCH_ENABLE_CUDA)
+    arch_configure_cuda_pools()
+endif()
 include(cmake/project/Application.cmake)
 
 include(CTest)
@@ -18,9 +22,17 @@ if(BUILD_TESTING)
 endif()
 
 if(ARCH_ENABLE_CUDA)
+    # Newly declared CUDA targets, including tests, start in the heavy pool.
+    if(ARCH_CUDA_HEAVY_JOB_POOL)
+        set(arch_host_compile_pool "${CMAKE_JOB_POOL_COMPILE}")
+        set(CMAKE_JOB_POOL_COMPILE "${ARCH_CUDA_HEAVY_JOB_POOL}")
+    endif()
     include(cmake/cuda/CudaBackend.cmake)
     if(BUILD_TESTING)
         include(cmake/tests/CudaTests.cmake)
+    endif()
+    if(ARCH_CUDA_HEAVY_JOB_POOL)
+        set(CMAKE_JOB_POOL_COMPILE "${arch_host_compile_pool}")
     endif()
 endif()
 

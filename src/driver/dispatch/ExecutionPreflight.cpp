@@ -28,6 +28,18 @@ boundary::ResolvedUserBoundaries ResolveEvolutionBoundaries(
     return callbacks;
 }
 
+void ReportNseSelection(const SimConfig& effective, const ResolvedExecutionPlan& plan)
+{
+    const auto& burn = effective.physics.burn;
+    if (!burn.nse_auto || !burn.use_burn) return;
+    std::cout << "[Dispatch] use_nse=auto resolved to "
+              << (burn.use_nse ? "enabled" : "disabled")
+              << " (" << network_nse_reason(plan.network) << ")"
+              << "; thresholds T>" << burn.nseTempThreshold
+              << " K, rho>" << burn.nseDensThreshold
+              << " g/cm^3." << std::endl;
+}
+
 ExecutionPreflight ResolveExecutionPreflight(
     SimConfig& effective, const SpeciesManager& specs, StartupOrder& startup_order)
 {
@@ -74,14 +86,6 @@ ExecutionPreflight ResolveExecutionPreflight(
             + "' EOS.");
     }
     resolve_nse_request(effective.physics.burn, parsed_plan.value.network);
-    if (effective.physics.burn.nse_auto && effective.physics.burn.use_burn) {
-        std::cout << "[Dispatch] use_nse=auto resolved to "
-                  << (effective.physics.burn.use_nse ? "enabled" : "disabled")
-                  << " (" << network_nse_reason(parsed_plan.value.network) << ")"
-                  << "; thresholds T>" << effective.physics.burn.nseTempThreshold
-                  << " K, rho>" << effective.physics.burn.nseDensThreshold
-                  << " g/cm^3." << std::endl;
-    }
     if (effective.physics.burn.use_burn && effective.physics.burn.use_nse
         && !network_supports_nse(parsed_plan.value.network)) {
         throw std::invalid_argument(

@@ -130,22 +130,9 @@ if(CCACHE_PROGRAM)
     message(STATUS "[OPT] CUDA compiler cache enabled: ${CCACHE_PROGRAM}")
 endif()
 
-# Ninja may otherwise start every independent object edge even when its
-# logical target participates in an add_dependencies chain.  Put all CUDA
-# backend frontends (NVCC and the table-heavy Host owners) in one named
-# compile pool. Top-level parallelism may use the remaining jobs for the
-# lightweight graph, while this lane is bounded by the configured slot
-# count (conservative default 1). Slot count is not a RAM guarantee;
-# measure the actual workload with the memory guard before raising it.
-# Non-Ninja generators retain the target ordering
-# below and simply ignore this optional scheduling refinement.
-if(CMAKE_GENERATOR MATCHES "Ninja")
-    set_property(GLOBAL APPEND PROPERTY JOB_POOLS arch_cuda_heavy=${ARCH_CUDA_HEAVY_COMPILE_JOBS})
-    set(ARCH_CUDA_HEAVY_JOB_POOL arch_cuda_heavy)
-    if(TARGET arch_cuda_sparse_provider)
-        set_property(TARGET arch_cuda_sparse_provider PROPERTY
-            JOB_POOL_COMPILE ${ARCH_CUDA_HEAVY_JOB_POOL})
-    endif()
+if(ARCH_CUDA_HEAVY_JOB_POOL AND TARGET arch_cuda_sparse_provider)
+    set_property(TARGET arch_cuda_sparse_provider PROPERTY
+        JOB_POOL_COMPILE ${ARCH_CUDA_HEAVY_JOB_POOL})
 endif()
 
 # add_dependencies() alone only creates an object-order phony edge for
@@ -177,10 +164,8 @@ function(arch_order_cuda_targets)
     endforeach()
 endfunction()
 
-# Put every NVCC frontend in the same bounded lane. Burn/EOS, hydro, and
-# diffusion instantiate large device templates, and even the small
-# exchange wrapper can push an 8 GiB WSL guest over its limit when it
-# overlaps a memory-heavy host-control phase.
+# Generated, custom and new device routes start in the heavy pool.
+# Only measured lower-memory owners opt into the regular pool in AUTO.
 # The only public/linkable backend target remains arch_cuda_backend.
 function(arch_configure_cuda_backend_object target source)
     add_library(${target} OBJECT ${source})
@@ -279,6 +264,33 @@ arch_configure_cuda_backend_object(arch_cuda_backend_amr_migration
     src/cuda/amr/RegridMigration.cu)
 arch_configure_cuda_backend_object(arch_cuda_backend_grid_metrics
     src/cuda/common/GridMetricsCache.cu)
+
+if(ARCH_CUDA_REGULAR_JOB_POOL)
+    set_property(TARGET
+        arch_cuda_gravity_execution
+        arch_cuda_backend_burn_ideal
+        arch_cuda_backend_burn_helm
+        arch_cuda_backend_burn_tabular3d
+        arch_cuda_backend_burn_tabular3d_iso7
+        arch_cuda_backend_burn_tabular4d
+        arch_cuda_backend_burn_tabular4d_iso7
+        arch_cuda_backend_hydro_ideal
+        arch_cuda_backend_hydro_ideal_hll
+        arch_cuda_backend_hydro_helm
+        arch_cuda_backend_hydro_helm_hll
+        arch_cuda_backend_hydro_tabular3
+        arch_cuda_backend_hydro_tabular3_hll
+        arch_cuda_backend_hydro_tabular4
+        arch_cuda_backend_hydro_tabular4_hll
+        arch_cuda_backend_diffusion
+        arch_cuda_backend_exchange
+        arch_cuda_backend_amr_flux
+        arch_cuda_backend_amr_indicators
+        arch_cuda_backend_amr_migration
+        arch_cuda_backend_grid_metrics
+        PROPERTY JOB_POOL_COMPILE ${ARCH_CUDA_REGULAR_JOB_POOL})
+endif()
+
 # Retain the documented device-owner order within the bounded compile pool.
 arch_order_cuda_targets(
     arch_cuda_backend_burn_ideal

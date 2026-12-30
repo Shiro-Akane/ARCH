@@ -32,6 +32,7 @@ class BuildPresetTests(unittest.TestCase):
         data = json.loads((ROOT / "CMakePresets.json").read_text())
         presets = {item["name"]: item for item in data["configurePresets"]}
         public = {name: item for name, item in presets.items() if not item.get("hidden")}
+        builds = {item["name"]: item for item in data["buildPresets"]}
         old = {"cpu-release", "studio-cpu-release", "cuda-release", "cuda-debug"}
         prepared = {f"{host}-{component}{suffix}" for host in ("linux", "windows")
                     for component in ("core", "desktop") for suffix in ("", "-with-cuda")}
@@ -56,7 +57,10 @@ class BuildPresetTests(unittest.TestCase):
                 self.assertEqual(options["ARCH_ENABLE_CUDA"], "ON" if cuda else "OFF")
                 if cuda:
                     self.assertEqual(options["CMAKE_CUDA_ARCHITECTURES"], "native")
-                    self.assertEqual(options["ARCH_CUDA_HEAVY_COMPILE_JOBS"], "1")
+                    self.assertNotIn("ARCH_CUDA_HEAVY_COMPILE_JOBS", options)
+                    self.assertNotIn("jobs", builds[name])
+                else:
+                    self.assertEqual(builds[name]["jobs"], 1)
                 if name in prepared:
                     self.assertEqual(binary, "${sourceDir}/build/" + name)
                     self.assertEqual(options["ARCH_BUILD_STUDIO"], "ON" if "-desktop" in name else "OFF")

@@ -34,7 +34,8 @@ console.log(JSON.stringify({schemaVersion:'1.0',version:'1',kind:'execution-pref
  identity:{caseId:process.argv[3],requestId:process.argv[6],configRevision:crypto.createHash('sha256').update(input).digest('hex')},
  execution:{meshConstruction:'not_executed',timeStepping:'not_executed'},
  data:missing?null:{requestedBackend:fallback?'auto':'cpu',resolvedBackend:'cpu',linearSolver:'denselu',fallbackReason:fallback?'cuDSS unavailable; CPU KLU selected':''},
- diagnostics:missing?[{severity:'error',code:'CUDSS_UNAVAILABLE',message:'Install cuDSS and rebuild with CUDSS_ROOT.'}]:[]}));
+ diagnostics:missing?[{severity:'error',code:'CUDSS_NOT_BUILT',parameterKey:'linear_solver',
+  message:'Install cuDSS and rebuild with CUDSS_ROOT.',remediation:{option:'ARCH_ENABLE_CUDSS',value:'ON'}}]:[]}));
 if(missing||input.includes('contradict-exit'))process.exitCode=3;
 });
 }else if(process.argv[2]==='Sod')setTimeout(()=>process.exit(0),20);else process.exit(99);
@@ -286,7 +287,8 @@ test('Run preparation preserves Core sparse rejection and CPU fallback; confirma
  try{
   await writeFile(f.root+'/saved.par','missing-cudss\n');
   const rejected=await prepare();assert.equal(rejected.canConfirm,false);assert.equal(rejected.backend?.status,'error');
-  assert.match(rejected.issues.join(' '),/Install cuDSS/);
+  assert.deepEqual(rejected.backend?.diagnostics[0].remediation,{option:'ARCH_ENABLE_CUDSS',value:'ON'});
+  assert.match(rejected.issues.join(' '),/linear_solver: Install cuDSS.*-DARCH_ENABLE_CUDSS=ON/);
   await writeFile(f.root+'/saved.par','auto-backend\n');
   const fallback=await prepare();assert.equal(fallback.canConfirm,true);assert.equal(fallback.backend?.data?.resolvedBackend,'cpu');
   assert.match(fallback.backend!.data!.fallbackReason,/cuDSS/);

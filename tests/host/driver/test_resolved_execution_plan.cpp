@@ -18,6 +18,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -628,8 +629,8 @@ void test_factory_routes_preserved()
             selected.plan.linear_solver, [&](auto) { sparse_dispatched = true; });
     }
     catch (const std::runtime_error& error) {
-        threw = std::string(error.what())
-            == "SparseKLU was selected, but this ARCH build has KLU disabled";
+        threw = std::string_view(error.what()) == detail::capability_name(
+            BackendCapabilityCode::SparseKluBuildUnavailable);
     }
 #if ARCH_HAS_KLU
     expect(!threw && sparse_dispatched, "burn factory exposes its enabled SparseKLU provider");

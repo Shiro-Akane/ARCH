@@ -33,7 +33,21 @@ stdin 上限为 1 MiB；单个 JSON 响应上限为 8 MiB。正常完成返回 0
 
 ## 后端选择与运行确认
 
-查询和正式启动共用 Core 的能力检查与后端选择。普通 CUDA 流体计算和 DenseLU 不加载 cuDSS；需要 GPU 稀疏求解时才检查配置时选定的 cuDSS、cuBLAS 和 cuBLASLt 库。显式 CUDA 或显式 cuDSS 的请求不能在缺少能力时静默替换。后端及求解器均为 Auto、且 CPU KLU 路线可用时，可在网格构造前选择 CPU，并返回原因。
+查询和正式启动共用 Core 的能力检查与后端选择。正式启动只执行一次算例准备。算例、边界与执行预检通过后才创建输出和日志目录，此时尚未读取重启状态、初始化网格或推进时间。
+
+当已选程序缺少编译能力时，错误诊断带有 `parameterKey` 和 `remediation`。后者的 `value` 为 `ON`。运行库或设备不可用时，诊断只提供排查建议，不包含编译选项对象。
+
+| 错误代码 | `parameterKey` | `remediation.option` 或排查方向 |
+| --- | --- | --- |
+| `CUDA_NOT_BUILT` | `compute_backend` | `ARCH_ENABLE_CUDA` |
+| `KLU_NOT_BUILT` | `linear_solver` | `ARCH_ENABLE_KLU` |
+| `CUDSS_NOT_BUILT` | `linear_solver` | `ARCH_ENABLE_CUDSS`，另需安装匹配的 cuDSS 并配置 `CUDSS_ROOT` |
+| `CUDA_RUNTIME_UNAVAILABLE` | `cuda_device` | 驱动、可见设备与设备序号 |
+| `CUDSS_RUNTIME_UNAVAILABLE` | `linear_solver` | 已配置的 cuDSS、cuBLAS 和 cuBLASLt 运行库 |
+
+Studio 在 Run／Restart 的问题列表中显示建议。旧版 Core 可以省略两个附加字段。客户端不得执行诊断文本或自动发起构建。
+
+普通 CUDA 流体计算和 DenseLU 不加载 cuDSS。需要 GPU 稀疏求解时才检查配置时选定的 cuDSS、cuBLAS 和 cuBLASLt 库。显式 CUDA 或显式 cuDSS 的请求不能在缺少能力时静默替换。后端及求解器均为 Auto、且 CPU KLU 路线可用时，可在网格构造前选择 CPU，并返回原因。
 
 Windows 直接链接 cuDSS 的构建还依赖进程启动前的 DLL 检查；生成的 CLI 环境脚本和 Studio 启动环境负责这一检查。缺失 DLL 时，Core 本身可能无法进入本接口。
 

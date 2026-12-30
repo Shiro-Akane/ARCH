@@ -47,6 +47,39 @@ PreviewResponse serialize(Json& out, int code)
     if (response.exit_code != 0) response.exit_code = 3;
     return response;
 }
+
+Json backend_diagnostic(const dispatch::BackendSelectionError& error)
+{
+    using Code = dispatch::BackendCapabilityCode;
+    auto result = Json::object({{"severity", "error"}, {"message", error.what()}});
+    const auto build_option = [&](const char* code, const char* key, const char* option) {
+        result["code"] = code;
+        result["parameterKey"] = key;
+        result["remediation"] = Json::object({{"option", option}, {"value", "ON"}});
+    };
+    switch (error.code) {
+    case Code::BuildDisabled:
+        build_option("CUDA_NOT_BUILT", "compute_backend", "ARCH_ENABLE_CUDA");
+        break;
+    case Code::SparseKluBuildUnavailable:
+        build_option("KLU_NOT_BUILT", "linear_solver", "ARCH_ENABLE_KLU");
+        break;
+    case Code::CuDssProviderUnavailable:
+        build_option("CUDSS_NOT_BUILT", "linear_solver", "ARCH_ENABLE_CUDSS");
+        break;
+    case Code::RuntimeUnavailable:
+        result["code"] = "CUDA_RUNTIME_UNAVAILABLE";
+        result["parameterKey"] = "cuda_device";
+        break;
+    case Code::CuDssRuntimeUnavailable:
+        result["code"] = "CUDSS_RUNTIME_UNAVAILABLE";
+        result["parameterKey"] = "linear_solver";
+        break;
+    default:
+        result["code"] = "BACKEND_SELECTION_FAILED";
+    }
+    return result;
+}
 } // namespace
 
 PreviewResponse ExecutionPreflightInputError(
@@ -80,6 +113,7 @@ PreviewResponse CheckExecutionPreflight(const PreviewRequest& request)
         dispatch::StartupOrder order;
         const auto ready = dispatch::ResolveExecutionPreflight(
             effective, prepared.species(), order);
+        dispatch::ReportNseSelection(effective, ready.plan);
         out["data"] = Json::object({
             {"requestedBackend", backend_name(ready.backend.requested_backend)},
             {"resolvedBackend", backend_name(ready.backend.resolved_backend)},
@@ -88,6 +122,8 @@ PreviewResponse CheckExecutionPreflight(const PreviewRequest& request)
             {"fallbackReason", ready.backend.fallback_reason}});
         out["status"] = "ok";
         code = 0;
+    } catch (const dispatch::BackendSelectionError& error) {
+        out["diagnostics"].push(backend_diagnostic(error));
     } catch (const std::exception& error) {
         out["diagnostics"].push(Json::object({{"severity", "error"},
             {"code", "RUN_PREFLIGHT_FAILED"}, {"message", error.what()}}));

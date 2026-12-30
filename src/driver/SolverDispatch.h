@@ -9,10 +9,13 @@
 
 #pragma once
 
-#include <string>
+#include <functional>
 
 class ProblemGenerator;
 namespace arch::config { class PreparedConfiguration; }
 
+// Call the application's output setup synchronously, once policy and backend
+// checks have succeeded and before any mesh is constructed.
 void DispatchSolver(ProblemGenerator &problem,
-                    const arch::config::PreparedConfiguration &prepared);
+                    const arch::config::PreparedConfiguration &prepared,
+                    const std::function<void()>& open_output);

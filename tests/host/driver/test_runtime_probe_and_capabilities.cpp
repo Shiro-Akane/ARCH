@@ -14,6 +14,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 
 #ifndef ARCH_D1_TEST_CUDA_BUILD
 #define ARCH_D1_TEST_CUDA_BUILD 0
@@ -237,6 +238,34 @@ void test_all_requirement_codes()
            && support.cpu_code == BackendCapabilityCode::Supported
            && support.cuda_code == BackendCapabilityCode::Supported,
            "supported CPU/CUDA cell");
+    expect(detail::capability_name(BackendCapabilityCode::BuildDisabled).find("-DARCH_ENABLE_CUDA=ON")
+               != std::string_view::npos
+           && detail::capability_name(BackendCapabilityCode::SparseKluBuildUnavailable).find("-DARCH_ENABLE_KLU=ON")
+               != std::string_view::npos
+           && detail::capability_name(BackendCapabilityCode::CuDssProviderUnavailable).find("-DARCH_ENABLE_CUDSS=ON")
+               != std::string_view::npos
+           && detail::capability_name(BackendCapabilityCode::RuntimeUnavailable).find("-DARCH_ENABLE_CUDA")
+               == std::string_view::npos,
+           "rebuild advice must identify missing compiled capabilities only");
+    // Exercise typed failures even if the test binary has all providers.
+    for (const auto code : {BackendCapabilityCode::BuildDisabled,
+                            BackendCapabilityCode::RuntimeUnavailable,
+                            BackendCapabilityCode::SparseKluBuildUnavailable,
+                            BackendCapabilityCode::CuDssProviderUnavailable,
+                            BackendCapabilityCode::CuDssRuntimeUnavailable}) {
+        const bool cpu = code == BackendCapabilityCode::SparseKluBuildUnavailable;
+        CapabilityResult unavailable{};
+        unavailable.cpu_code = cpu ? code : BackendCapabilityCode::CuDssRequiresCuda;
+        unavailable.cuda_code = code;
+        for (const auto backend : {cpu ? ComputeBackend::Cpu : ComputeBackend::Cuda, ComputeBackend::Auto}) {
+            bool refused = false;
+            try { (void)resolve_backend(backend, unavailable, probe, StartupPhase::BeforeConstruction); }
+            catch (const BackendSelectionError& error) {
+                refused = error.code == code && std::string_view(error.what()) == detail::capability_name(code);
+            }
+            expect(refused, "backend failure must retain its precise capability code and CLI diagnostic");
+        }
+    }
     auto missing_image = available(7, 5);
     missing_image.device.compiled_image_available = false;
     expect_cuda_code(plan, requirements, missing_image,
@@ -519,8 +548,8 @@ void test_all_requirement_codes()
             ComputeBackend::Auto, support, probe,
             StartupPhase::BeforeConstruction);
     } catch (const std::runtime_error& error) {
-        rejected = std::string(error.what())
-            == "SparseKLU was selected, but this ARCH build has KLU disabled";
+        rejected = std::string_view(error.what()) == detail::capability_name(
+            BackendCapabilityCode::SparseKluBuildUnavailable);
     }
     expect(rejected,
            "compute Auto plus explicit SparseKLU fails when KLU is absent");
