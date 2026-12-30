@@ -15,19 +15,22 @@
 
 #pragma once
 
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
-#include "amr/AMRControl.h"
-#include "data/GlobalDefs.h"
-#include "core/config/ConfigValidation.h"
-#include "core/config/PreparedConfiguration.h"
-#include "data/UserTypes.h"
-#include "grid/Grid.h"
-#include "physics/eos/IdealGas.h"
-#include "physics/species/Species.h"
-#include "driver/dispatch/capability/ResolvedExecutionPlan.h"
+#include "../core/config/PreparedConfiguration.h"
+#include "../core/policy/PolicyIds.h"
+#include "../data/GlobalDefs.h"
+#include "../data/PointCoords.h"
+#include "../data/UserTypes.h"
+#include "../physics/species/Species.h"
+
+namespace amr {
+struct AMRControl;
+}
 
 struct ProblemInitializationContext
 {
@@ -67,31 +70,13 @@ public:
 
     // Input completeness and provenance precede model code. A successful
     // preparation owns an immutable copy; no stale mutable storage is certified.
-    arch::config::PreparedConfiguration SetupChecked(SimConfig& config, SpeciesManager& species) {
-        arch::config::ValidateControls(config, species.count());
-        config.RequireLoadedValues();
-        if (!registered_case_id_.empty()
-            && config.LoadedCaseId() != registered_case_id_)
-            throw ConfigValueError("case", "CASE_IDENTITY_MISMATCH",
-                "Loaded configuration belongs to another registered model.");
-        const auto before = config;
-        Setup(config, species);
-        arch::config::ValidateControls(config, species.count());
-        config.RequireSamePreparation(before);
-        species.ValidateRegistrationSources();
-        return arch::config::PreparedConfiguration(config, species, *this);
-    }
+    arch::config::PreparedConfiguration SetupChecked(SimConfig& config, SpeciesManager& species);
 
     // Explicit inspection boundary. Production InitializeData has no observer
     // or extra per-cell branch. Restore the caller's observer even on failure.
     void InspectSetup(SimConfig& config, SpeciesManager& species,
-                      const std::shared_ptr<arch::preview::ParameterReadTrace>& reads) {
-        const auto previous = config.parameter_reads;
-        config.parameter_reads = reads;
-        try { SetupChecked(config, species); }
-        catch (...) { config.parameter_reads = previous; throw; }
-        config.parameter_reads = previous;
-    }
+                      const std::shared_ptr<arch::preview::ParameterReadTrace>& reads);
+
     void InspectInitialPrimitive(const PointCoords& point, PrimitiveData& data,
                                  arch::preview::InitializationObserver& observer) const {
         SampleInitialPrimitive(point, data);

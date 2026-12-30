@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <span>
 #include <sstream>
 #include <stdexcept>
@@ -31,7 +32,8 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-#ifdef _OPENMP
+#include "core/ArchPortability.h"
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 
@@ -70,6 +72,29 @@ namespace TimeIntegration
     /** Fill block ghosts and propagate callback failures after workers join. */
     template<class BCPolicy>
     inline void apply_domain_boundary(amr::AMRControl& control, BCPolicy& boundary,
+                                     FluidState amr::Block::* member,
+                                     double time,
+                                     arch::boundary::BoundaryPurpose purpose)
+    {
+        const auto& active = control.tree->GetActiveBlocks();
+        arch::state::HostFailure failure;
+#pragma omp parallel for schedule(dynamic, 1)
+        for (std::size_t i = 0; i < active.size(); ++i) {
+            try {
+                auto& block = control.pool->GetBlock(active[i]);
+                if constexpr (requires { boundary.apply_pre_exchange(block.*member, block.grid, time, purpose); })
+                    boundary.apply_pre_exchange(block.*member, block.grid, time, purpose);
+                else if constexpr (requires { boundary.apply(block.*member, block.grid, time, purpose); })
+                    boundary.apply(block.*member, block.grid, time, purpose);
+                else
+                    boundary.apply(block.*member, block.grid);
+            } catch (...) { failure.capture_current(); }
+        }
+        failure.rethrow();
+    }
+
+    template<class BCPolicy>
+    inline void apply_domain_boundary(amr::AMRControl& control, BCPolicy& boundary,
                                      FluidState amr::Block::* member)
     {
         const auto& active = control.tree->GetActiveBlocks();
@@ -78,20 +103,56 @@ namespace TimeIntegration
         for (std::size_t i = 0; i < active.size(); ++i) {
             try {
                 auto& block = control.pool->GetBlock(active[i]);
-                boundary.apply(block.*member, block.grid);
+                if constexpr (requires { boundary.apply_pre_exchange(block.*member, block.grid); })
+                    boundary.apply_pre_exchange(block.*member, block.grid);
+                else
+                    boundary.apply(block.*member, block.grid);
             } catch (...) { failure.capture_current(); }
         }
         failure.rethrow();
     }
 
+    template<class BCPolicy>
+    inline void complete_user_boundary_corners(
+        amr::AMRControl& control, BCPolicy& boundary,
+        FluidState amr::Block::* member,
+        std::optional<std::pair<double, arch::boundary::BoundaryPurpose>> explicit_stage)
+    {
+        if constexpr (requires { boundary.has_user(); }) {
+            if (!boundary.has_user()) return;
+            const auto& active = control.tree->GetActiveBlocks();
+            arch::state::HostFailure failure;
+#pragma omp parallel for schedule(dynamic, 1)
+            for (std::size_t i = 0; i < active.size(); ++i) {
+                try {
+                    auto& block = control.pool->GetBlock(active[i]);
+                    if (explicit_stage) {
+                        boundary.apply_post_exchange_corners(
+                            block.*member, block.grid,
+                            explicit_stage->first, explicit_stage->second);
+                    } else {
+                        boundary.apply_post_exchange_corners(
+                            block.*member, block.grid);
+                    }
+                } catch (...) { failure.capture_current(); }
+            }
+            failure.rethrow();
+        }
+    }
+
     /** Synchronize one actual Host domain without owning GhostValid publication. */
     template<class BCPolicy>
     inline void synchronize_domain_boundary(amr::AMRControl& control,BCPolicy& boundary,
-        FluidState amr::Block::* member,std::span<const amr::BlockHandle> handles)
+        FluidState amr::Block::* member,std::span<const amr::BlockHandle> handles,
+        std::optional<std::pair<double, arch::boundary::BoundaryPurpose>> explicit_stage = std::nullopt)
     {
-        apply_domain_boundary(control,boundary,member);
+        if (explicit_stage)
+            apply_domain_boundary(control,boundary,member,explicit_stage->first,explicit_stage->second);
+        else
+            apply_domain_boundary(control,boundary,member);
         control.ghost_exchange.ExecuteExchange(control.pool,control.tree,
             control.tree->GetRootGridDim(),member,handles);
+        complete_user_boundary_corners(control,boundary,member,explicit_stage);
     }
 
     /** Describe a rejected composition without changing its values or tolerance.
@@ -228,9 +289,9 @@ namespace TimeIntegration
             }
             } catch (...) { failure.capture_current(); }
         };
-        bool parallel_rows = nk * nj > 1;
-#ifdef _OPENMP
-        parallel_rows = parallel_rows && !omp_in_parallel();
+        bool parallel_rows = false;
+#if ARCH_USE_OPENMP
+        parallel_rows = (nk * nj > 1) && !omp_in_parallel();
 #endif
         if (parallel_rows) {
 #pragma omp parallel for schedule(static)
@@ -352,9 +413,9 @@ namespace TimeIntegration
                 u_dest.enuc_rate[idx] = u_current.enuc_rate[idx];
             }
         };
-        bool parallel_rows = nk * nj > 1;
-#ifdef _OPENMP
-        parallel_rows = parallel_rows && !omp_in_parallel();
+        bool parallel_rows = false;
+#if ARCH_USE_OPENMP
+        parallel_rows = (nk * nj > 1) && !omp_in_parallel();
 #endif
         if (parallel_rows) {
 #pragma omp parallel reduction(+:invalid_count)

@@ -4,6 +4,7 @@
 
 | Version | Main changes |
 | --- | --- |
+| [v1.4.4](V1.4.4.md) · [中文](V1.4.4.zh-CN.md) | Released 2026-12-30. AMR boundaries, burn controls, reaction networks and Studio dependencies. Older checkpoints cannot be resumed. |
 | [v1.4.3](V1.4.3.md) · [中文](V1.4.3.zh-CN.md) | Released 2026-12-03. Studio packaging dependency security fixes and safer configuration test fixtures. |
 | [v1.4.2](V1.4.2.md) · [中文](V1.4.2.zh-CN.md) | Released 2026-12-03. Studio over SSH on CPU clusters, standalone GUI packaging, build and solver updates. GPU-cluster execution awaits hardware validation. |
 | [v1.4.1](V1.4.1.md) · [中文](V1.4.1.zh-CN.md) | Simpler Linux/Windows builds, illustrated Studio guidance and shared cuDSS Run checks; published 2026-11-02 |

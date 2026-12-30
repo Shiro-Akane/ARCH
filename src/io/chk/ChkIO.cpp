@@ -12,11 +12,14 @@
  *    gate, perform backend transfers, repair energy or advance a trajectory.
  */
 
+#include <cstdio>
 #include <filesystem>
 #include <iomanip>
-#include <iostream>
+#include <limits>
 #include <sstream>
 #include <stdexcept>
+#include <type_traits>
+#include <utility>
 
 #include "amr/AMRControl.h"
 #include "core/config/RuntimeParams.h" // For SimConfig
@@ -162,23 +165,53 @@ void read_chk(const std::string &filepath, amr::AMRControl &amr_ctrl,
     // owns actual post-ghost mean/point EOS acceptance before evolution.
     const auto& limits = config.numerics;
     const size_t incoming_cells = checkpoint.rho.size();
+    if (incoming_cells == 0
+        || checkpoint.mom_u.size() != incoming_cells
+        || checkpoint.mom_v.size() != incoming_cells
+        || checkpoint.mom_w.size() != incoming_cells
+        || checkpoint.eng.size() != incoming_cells
+        || checkpoint.enuc_rate.size() != incoming_cells) {
+        throw std::runtime_error("Checkpoint conserved field extents are empty or inconsistent.");
+    }
+    if (expected_species > 0) {
+        const auto species_count = static_cast<size_t>(expected_species);
+        if (incoming_cells > std::numeric_limits<size_t>::max() / species_count
+            || checkpoint.mass_fractions.size() != species_count * incoming_cells) {
+            throw std::runtime_error("Checkpoint species field extent disagrees with incoming cell count.");
+        }
+    }
     if (checkpoint.repairs.species() != expected_species)
         throw std::runtime_error("Checkpoint repair ledger and species count disagree");
     for (size_t cell = 0; cell < incoming_cells; ++cell) {
         const FluidVector fluid{checkpoint.rho[cell], checkpoint.mom_u[cell],
             checkpoint.mom_v[cell], checkpoint.mom_w[cell], checkpoint.eng[cell]};
-        const double* fractions=expected_species ? checkpoint.mass_fractions.data()+cell : nullptr;
-        const auto status = arch::state::validate(fluid,fractions,expected_species,
-            static_cast<int>(incoming_cells),limits.sml_rho,limits.min_eint,limits.max_eint);
+        const double* fractions = expected_species ? checkpoint.mass_fractions.data() + cell : nullptr;
+        const auto status = arch::state::validate(
+            fluid, fractions, expected_species, incoming_cells,
+            limits.sml_rho, limits.min_eint, limits.max_eint);
         if (status != arch::state::Status::valid || !std::isfinite(checkpoint.enuc_rate[cell]))
             throw std::runtime_error("Invalid checkpoint state at cell " + std::to_string(cell));
     }
 
+    // Complete the potentially allocating controller state before replacing
+    // any leaves. The checked row layout then permits direct scalar stores.
+    static_assert(std::is_nothrow_move_assignable_v<RunState>);
+    RunState restored;
+    restored.repairs = std::move(checkpoint.repairs);
+    restored.time = checkpoint.time;
+    restored.dt_old = checkpoint.dt_old;
+    restored.dt_burn = checkpoint.dt_burn;
+    restored.step = checkpoint.step_count;
+    restored.plt_idx = checkpoint.plt_file_index;
+    restored.chk_idx = checkpoint.chk_file_index;
+    restored.has_timestep_state = checkpoint.has_timestep_state;
+    restored.resume_after_regrid = checkpoint.resume_after_regrid;
+    restored.checkpoint_provenance_verified = verified_identity;
+    restored.verified_eos_table_sha256 = std::move(checkpoint.provenance.eos_table_sha256);
+
     amr_ctrl.tree->LoadLeafGrid(config, expected_species, checkpoint.levels,
                                 checkpoint.logical_x1, checkpoint.logical_x2, checkpoint.logical_x3);
     const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
-    if (active_blocks.size() != checkpoint.levels.size())
-        throw std::runtime_error("Checkpoint AMR leaf reconstruction changed the block count.");
 
     const size_t field_size = active_blocks.size() * cells_per_block;
     for (size_t block_index = 0; block_index < active_blocks.size(); ++block_index) {
@@ -203,17 +236,7 @@ void read_chk(const std::string &filepath, amr::AMRControl &amr_ctrl,
             }
         }
     }
-    run_state.repairs = checkpoint.repairs;
-    run_state.time = checkpoint.time;
-    run_state.dt_old = checkpoint.dt_old;
-    run_state.dt_burn = checkpoint.dt_burn;
-    run_state.step = checkpoint.step_count;
-    run_state.plt_idx = checkpoint.plt_file_index;
-    run_state.chk_idx = checkpoint.chk_file_index;
-    run_state.has_timestep_state = checkpoint.has_timestep_state;
-    run_state.resume_after_regrid = checkpoint.resume_after_regrid;
-    run_state.checkpoint_provenance_verified = verified_identity;
-    run_state.verified_eos_table_sha256 = checkpoint.provenance.eos_table_sha256;
-    std::cout << "[IO] Restored CHK: " << filepath << " at step " << run_state.step
-              << " with " << active_blocks.size() << " AMR leaves." << std::endl;
+    run_state = std::move(restored);
+    std::printf("[IO] Restored CHK: %s at step %d with %zu AMR leaves.\n",
+                filepath.c_str(), run_state.step, active_blocks.size());
 }

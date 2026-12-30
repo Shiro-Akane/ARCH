@@ -13,20 +13,20 @@
 
 #pragma once
 
+#include "cuda/microphysics/eos/device_eos_owner_utils.h"
 #include "physics/eos/IdealGas.h"
 
 #include <cuda_runtime_api.h>
 
 #include <array>
-#include <vector>
 
 namespace arch::cuda
 {
 
-// Lifetime contract for every immutable device owner: upload and every
-// consumer of view() use the constructor stream. Destruction synchronizes
-// that stream before freeing; cross-stream consumers require external
-// synchronization.
+// Lifetime contract for every immutable device owner: construction completes
+// uploads onto DeviceAllocation buffers without retaining host staging copies.
+// Destruction restores the allocating device and synchronizes the stream unless
+// the owning runtime already established stream quiescence.
 class DeviceSpeciesOwner
 {
 public:
@@ -42,14 +42,16 @@ public:
     SpeciesPODView view() const noexcept;
     IdealGasView ideal_gas_view(double global_gamma) const noexcept;
     bool empty() const noexcept;
+    void mark_stream_quiesced() noexcept { stream_quiesced_ = true; }
 
 private:
     void release_after_sync() noexcept;
 
+    int device_ordinal_ = -1;
     cudaStream_t stream_ = nullptr;
     int count_ = 0;
-    std::array<double *, 4> device_{};
-    std::array<std::vector<double>, 4> staging_{};
+    bool stream_quiesced_ = false;
+    std::array<owner_detail::DeviceTableBuffer, 4> device_{};
 };
 
 } // namespace arch::cuda

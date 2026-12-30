@@ -120,10 +120,18 @@ public:
         backend::BackendTopologyStoreTransaction&, backend::BackendStateAccess,
         std::span<const int>, const backend::BoundaryCells&,
         const boundary::DiffusionBoundaryStorage&) override;
+    void write_boundary_ghost_cells(
+        backend::BackendTopologyStoreTransaction&, backend::BackendStateAccess,
+        std::span<const int>, const backend::BoundaryCells&) override;
     std::shared_ptr<Physical::Gravity::GravityExecution> gravity_execution() override;
     const double* gravity_density(backend::BackendStateAccess) override;
     void publish_gravity(backend::BackendStateAccess,Physical::Gravity::GravityPatchView) override;
     void invalidate_gravity() override;
+    void require_device_gravity_stage_consumption(
+        std::span<const backend::BackendStateAccess>,
+        state::StateSlot,
+        int,
+        double) const override;
     double compute_hydro_dt(backend::BackendStateAccess current,
                             double cfl) override;
     std::vector<double> compute_hydro_dt_batch(
@@ -142,10 +150,15 @@ public:
     state::CompletionToken execute_physical_boundary_batch(
         std::span<const backend::BackendStateAccess> accesses,
         state::StateVersion version, state::CompletionToken expected) override;
+    state::CompletionToken execute_post_exchange_physical_boundary_batch(
+        std::span<const backend::BackendStateAccess> accesses,
+        state::StateVersion version, state::CompletionToken expected) override;
     backend::BoundaryCells read_boundary_cells(backend::BackendStateAccess,
         std::span<const int>, state::StateRegion = state::StateRegion::Interior) override;
     void write_boundary_cells(backend::BackendStateAccess, std::span<const int>,
         const backend::BoundaryCells&, const boundary::DiffusionBoundaryStorage&) override;
+    void write_boundary_ghost_cells(backend::BackendStateAccess, std::span<const int>,
+        const backend::BoundaryCells&) override;
     void configure_boundary_flux_capture(std::span<const backend::BoundaryFluxPlanes>,
         double weight, double initial_weight, bool save_initial) override;
     std::vector<backend::BoundaryFluxPlanes> download_boundary_flux_capture() override;
@@ -184,6 +197,10 @@ public:
         std::span<const backend::BackendStateAccess> currents) override;
     void copy_state_slot_batch(std::span<const backend::BackendStateAccess> sources,
                                state::StateSlot destination) override;
+    void save_macro_step_state(
+        std::span<const backend::BackendStateAccess> currents) override;
+    void restore_macro_step_state(
+        std::span<const backend::BackendStateAccess> currents) override;
     state::CompletionToken execute_diffusion_stage_batch(
         std::span<const backend::BackendStateAccess> currents, const scheduler::RklPlan& plan,
         const scheduler::RklStageDescriptor& descriptor, double dt, double dt_fe,
@@ -217,9 +234,13 @@ public:
         backend::BackendTopologyStoreTransaction&,
         std::span<const amr::SameLevelExchangePlan>,
         const amr::CoarseFineTransferPlan&,
+        std::span<const amr::SameLevelExchangePlan> = {},
         std::span<const int> = {},
         std::span<const amr::BlockHandle> = {},
-        const amr::CoordinateSeamPlan* = nullptr) override;
+        const amr::CoordinateSeamPlan* = nullptr,
+        const amr::CoordinateSeamPlan* = nullptr,
+        const std::function<void()>& = {},
+        const std::function<void()>& = {}) override;
     void stage_amr_flux_plan(
         backend::BackendTopologyStoreTransaction& transaction,
         const amr::AmrFluxTopologyPlan& topology,
@@ -262,9 +283,13 @@ public:
     void complete_staged_current_ghosts(
         StoreTransaction&, std::span<const amr::SameLevelExchangePlan>,
         const amr::CoarseFineTransferPlan&,
+        std::span<const amr::SameLevelExchangePlan> = {},
         std::span<const int> = {},
         std::span<const amr::BlockHandle> = {},
-        const amr::CoordinateSeamPlan* = nullptr);
+        const amr::CoordinateSeamPlan* = nullptr,
+        const amr::CoordinateSeamPlan* = nullptr,
+        const std::function<void()>& = {},
+        const std::function<void()>& = {});
     void abort_store_transaction(StoreTransaction&& transaction);
     void publish_store_transaction(
         StoreTransaction&& transaction, DeviceRetirementFence fence);
@@ -284,6 +309,15 @@ private:
         backend::BackendTopologyStoreTransaction&) const;
     bool gravity_ready_=false;
     std::uint64_t gravity_generation_=0;
+    struct DeviceGravityConsumptionReceipt {
+        bool completed = false;
+        std::uint64_t gravity_generation = 0;
+        std::size_t block_count = 0;
+        amr::TopologyEpoch epoch{};
+        state::StateSlot input_slot = state::StateSlot::Current;
+        int stage = 0;
+        double dt = 0.0;
+    } gravity_receipt_{};
     std::shared_ptr<Impl> impl_;
 };
 

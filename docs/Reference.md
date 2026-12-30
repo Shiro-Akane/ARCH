@@ -568,6 +568,8 @@ free-energy table inversion, which explicitly rejects multiple valid roots.
 | `smallt` | double | Required: temperature floor consumed | K; burn state floor |
 | `smallx` | double | Required: composition floor consumed | composition floor |
 | `enucDtFactor` | double | Required: burn enabled | energy-release time-step limiter; an explicitly huge value is effectively off |
+| `burn_macro_rollback` | bool | Default: `false` | rolls back and retries the full split macro step with a shrunken `dt` when accepted burn energy release exceeds `enucDtFactor` |
+| `use_shock_burn_limiter` | bool | Default: `false` | suppresses nuclear burning inside compressive numerical shock transition zones (`div(v) < 0` and relative pressure jump `> 1/3`) |
 | `use_nse` | bool or `auto` | Required: burn enabled | `true` requires NSE support; `false` disables it; `auto` enables it only for a capable network |
 | `nseTempThreshold` | double | Required: NSE true/auto enables it | finite positive K; the same strict `T > threshold` for true and auto |
 | `nseDensThreshold` | double | Required: NSE true/auto enables it | finite nonnegative g/cm3; the same strict `rho > threshold` for true and auto |
@@ -1366,7 +1368,7 @@ directory inventories.
 | Area | Primary files |
 | --- | --- |
 | application entry | `src/main.cpp` |
-| parameter loading | `src/io/ConfigParser.h`, `src/core/config/RuntimeParams.h` |
+| parameter loading | `src/core/config/ConfigParser.h`, `src/core/config/RuntimeParams.h` |
 | case registration/public facade | `src/core/config/UserInterface.h`, `ProblemRegistry.h`, `ProblemHelper.h/.cpp` |
 | case adapter | `src/interface/GenericProblem.h`, `ProblemGenerator.h` |
 | case-facing data | `src/data/UserTypes.h`, `GlobalDefs.h`, `physics/species/Species.h` |

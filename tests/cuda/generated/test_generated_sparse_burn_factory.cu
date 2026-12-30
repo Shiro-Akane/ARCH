@@ -1,4 +1,5 @@
 /** Selected-network instantiation only; numerical bodies stay in production. */
+#include ARCH_TEST_NETWORK_HEADER
 #include "cuda/generated/GeneratedSparseBurnFactory.h"
 #include "cuda/runtime/burn/sparse/CudaBackendBurnSparseImpl.cuh"
 #include "physics/eos/IdealGas.h"

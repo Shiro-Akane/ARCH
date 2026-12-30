@@ -63,7 +63,8 @@ void detail::validate_mesh_geometry(const CartesianMesh& m, bool full_angular_do
                     : "Curvilinear azimuthal span must not exceed a full turn");
         }
         if(m.dimension==3 && m.geometry==Geometry::Spherical &&
-            (m.origin[1]<0. || m.origin[1]+m.cells[1]*m.spacing[1]>std::acos(-1.)))
+            (m.origin[1]<0. || m.endpoint(1,1)>std::acos(-1.) ||
+             (m.polar_upper!=0. && (m.polar_upper-m.origin[1])/m.cells[1]!=m.spacing[1])))
             throw std::invalid_argument("Spherical polar angle must stay in [0, pi]");
     }
 }

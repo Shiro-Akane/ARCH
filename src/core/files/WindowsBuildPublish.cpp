@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 #include "WindowsDirectoryPins.h"
+#include "WindowsHandleGuard.h"
 #include <winternl.h>
 #include <sddl.h>
 #include <aclapi.h>
@@ -43,13 +44,14 @@ static_assert(offsetof(NativeRenameInformation, FileName)==2*sizeof(HANDLE)+size
 static_assert(sizeof(NativeRenameInformation)==sizeof(FILE_RENAME_INFORMATION));
 static_assert(offsetof(NativeRenameInformation, FileName)==offsetof(FILE_RENAME_INFORMATION, FileName));
 #endif
-struct Handle {
-    HANDLE value = INVALID_HANDLE_VALUE;
-    explicit Handle(HANDLE h = INVALID_HANDLE_VALUE) : value(h) {}
-    Handle(const Handle&) = delete;
-    Handle& operator=(const Handle&) = delete;
-    Handle(Handle&& other) noexcept : value(other.value) { other.value = INVALID_HANDLE_VALUE; }
-    ~Handle() { if (value != INVALID_HANDLE_VALUE) CloseHandle(value); }
+struct Win32HandleTraits {
+    static HANDLE invalid_value() noexcept { return INVALID_HANDLE_VALUE; }
+    static bool close_raw(HANDLE h) noexcept { return CloseHandle(h) != FALSE; }
+    static void on_invalid_close() noexcept { SetLastError(ERROR_INVALID_HANDLE); }
+};
+struct Handle : arch::core::windows::BasicOwnedHandle<HANDLE, Win32HandleTraits> {
+    using Base = arch::core::windows::BasicOwnedHandle<HANDLE, Win32HandleTraits>;
+    using Base::Base;
     void close() {
 #ifdef ARCH_BUILD_PUBLISH_TEST
         static unsigned calls=0;
@@ -62,10 +64,13 @@ struct Handle {
             throw std::runtime_error("close");
         }
 #endif
-        if (!CloseHandle(value)) throw std::runtime_error("close");
-        value = INVALID_HANDLE_VALUE;
+        this->close_checked();
     }
 };
+struct Win32LocalAllocTraits {
+    static void free_raw(void* ptr) noexcept { LocalFree(ptr); }
+};
+using LocalAllocation = arch::core::windows::BasicLocalAllocation<Win32LocalAllocTraits>;
 void require(bool ok, const char* operation) {
     if (!ok) throw std::runtime_error(operation);
 }
@@ -109,9 +114,9 @@ std::vector<unsigned char> securityOf(HANDLE file) {
     const auto result=GetSecurityInfo(file,SE_FILE_OBJECT,DACL_SECURITY_INFORMATION|OWNER_SECURITY_INFORMATION,
         nullptr,nullptr,nullptr,nullptr,&descriptor);
     if(result!=ERROR_SUCCESS) {SetLastError(result);throw std::runtime_error("read-file-security");}
+    LocalAllocation guard(descriptor);
     const auto bytes=GetSecurityDescriptorLength(descriptor);
-    std::vector<unsigned char> copy(static_cast<unsigned char*>(descriptor),static_cast<unsigned char*>(descriptor)+bytes);
-    LocalFree(descriptor); return copy;
+    return std::vector<unsigned char>(static_cast<unsigned char*>(descriptor),static_cast<unsigned char*>(descriptor)+bytes);
 }
 // Preserve the actual DACL and its inheritance protection, not a chmod analogy.
 // Files with a different owner are refused rather than changing owner semantics.
@@ -140,10 +145,6 @@ void preserveDacl(HANDLE target, HANDLE temporary) {
         (!before || (before->AclSize==after->AclSize && std::memcmp(before,after,before->AclSize)==0)) &&
         (control&SE_DACL_PROTECTED)==(actualControl&SE_DACL_PROTECTED),"dacl-preservation-mismatch");
 }
-struct LocalAllocation {
-    void* value=nullptr;
-    ~LocalAllocation() { if(value) LocalFree(value); }
-};
 // Match the owner-private Linux temp contract without inheriting a public DACL.
 // This is a new file's DACL, not an attempt to emulate all Windows ACL behavior.
 void privateSecurity(LocalAllocation& descriptor, SECURITY_ATTRIBUTES& attributes) {
@@ -211,7 +212,7 @@ int wmain(int argc, wchar_t** argv) {
         if(hold) {
             Handle source(CreateFileW((directory+L"\\"+target).c_str(),GENERIC_READ,FILE_SHARE_READ,
                 nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-            require(source.value!=INVALID_HANDLE_VALUE,"hold-selected-file");
+            require(source.valid(),"hold-selected-file");
             FILE_ATTRIBUTE_TAG_INFO info{}; LARGE_INTEGER size{};
             require(GetFileInformationByHandleEx(source.value,FileAttributeTagInfo,&info,sizeof(info)) &&
                 !(info.FileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY)) &&
@@ -223,8 +224,8 @@ int wmain(int argc, wchar_t** argv) {
         privateSecurity(descriptor,security);
         writer.value=CreateFileW((directory+L"\\"+temp).c_str(), GENERIC_WRITE | DELETE | (save ? (READ_CONTROL | WRITE_DAC) : 0), 0,
             &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
-        require(writer.value!=INVALID_HANDLE_VALUE, "create-exclusive-temp");
-        require(DuplicateHandle(GetCurrentProcess(),writer.value,GetCurrentProcess(),&identity.value,0,FALSE,DUPLICATE_SAME_ACCESS), "retain-file-identity");
+        require(writer.valid(), "create-exclusive-temp");
+        require(DuplicateHandle(GetCurrentProcess(),writer.value,GetCurrentProcess(),&identity.value,0,FALSE,DUPLICATE_SAME_ACCESS) && identity.valid(), "retain-file-identity");
         checkpoint(L"created");
         if(configuration) stage("created");
         char buffer[65536]; std::size_t total=0;
@@ -255,7 +256,7 @@ int wmain(int argc, wchar_t** argv) {
             if(save) {
                 Handle previous(CreateFileW((directory+L"\\"+target).c_str(),READ_CONTROL|FILE_READ_ATTRIBUTES,
                     FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr));
-                require(previous.value!=INVALID_HANDLE_VALUE,"open-original-configuration");
+                require(previous.valid(),"open-original-configuration");
                 FILE_ATTRIBUTE_TAG_INFO info{};
                 require(GetFileInformationByHandleEx(previous.value,FileAttributeTagInfo,&info,sizeof(info)) &&
                     !(info.FileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_READONLY)),"original-configuration-attributes");
@@ -294,15 +295,15 @@ int wmain(int argc, wchar_t** argv) {
         const DWORD error=GetLastError();
         bool cleanup=true;
         if (!committed) {
-            const HANDLE owned=identity.value!=INVALID_HANDLE_VALUE?identity.value:writer.value;
-            if (owned!=INVALID_HANDLE_VALUE) {
+            const HANDLE owned=arch::core::windows::select_rollback_handle(identity,writer);
+            if (Handle::valid_raw(owned)) {
                 FILE_DISPOSITION_INFO disposition{TRUE};
                 cleanup=SetFileInformationByHandle(owned,FileDispositionInfo,&disposition,sizeof(disposition));
             }
         }
         // Close both aliases before reporting cleanup; no path-based deletion.
         for (Handle* handle : {&writer,&identity}) {
-            if (handle->value!=INVALID_HANDLE_VALUE) {
+            if (handle->valid()) {
                 try { handle->close(); } catch (...) { cleanup=false; }
             }
         }

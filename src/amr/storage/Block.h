@@ -37,15 +37,15 @@ namespace amr {
  * @brief Represents a single AMR block with its local fluid state.
  */
 struct Block {
-    int id;                 ///< Reusable storage index in the memory pool
-    uint64_t morton_code;   ///< 64-bit Morton code
-    int level;              ///< Refinement level (0 is root)
+    int id = -1;            ///< Reusable storage index in the memory pool
+    uint64_t morton_code = 0; ///< 64-bit Morton code
+    int level = 0;          ///< Refinement level (0 is root)
     int active_index = -1;  ///< Index in AmrTree active_blocks array
 
     // Discrete Coordinates at this level
-    uint32_t logical_x1;
-    uint32_t logical_x2;
-    uint32_t logical_x3;
+    uint32_t logical_x1 = 0;
+    uint32_t logical_x2 = 0;
+    uint32_t logical_x3 = 0;
 
     // Grid topology object (used by physics modules)
     Grid grid;
@@ -155,6 +155,13 @@ private:
 
         double x2_min = root_grid.x2_min + logical_x2 * BLOCK_NY * dx2;
         double x2_max = x2_min + BLOCK_NY * dx2;
+        // Reconstructing the last polar edge by addition can move it one
+        // ULP across pi. Preserve the exact root edge for both a true pole
+        // and a nearby physical wall, at every level.
+        if (root_grid.dim == 3 && root_grid.geometry == "spherical"
+            && static_cast<std::uint64_t>(logical_x2) + 1 ==
+                (static_cast<std::uint64_t>(root_grid.nblockx2) << level))
+            x2_max = root_grid.x2_max;
 
         double x3_min = root_grid.x3_min + logical_x3 * BLOCK_NZ * dx3;
         double x3_max = x3_min + BLOCK_NZ * dx3;

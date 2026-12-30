@@ -334,6 +334,16 @@ void test_publication_and_region_versions()
             current, {ExecutionSide::Device, version(1), true, true});
     }, "Host publication leaves Device stale");
 
+    ledger.invalidate_ghost(current, ExecutionSide::Host, version(1));
+    ledger.require_readable(current, {ExecutionSide::Host, version(1), true, false});
+    expect_throws([&] {
+        ledger.require_readable(current, {ExecutionSide::Host, version(1), true, true});
+    }, "a failed refill cannot expose a partially overwritten ghost");
+    expect_throws([&] {
+        ledger.publish_ghost(current, ExecutionSide::Host, version(1), complete(11));
+    }, "discarding a ghost must preserve its completion high-water mark");
+    ledger.publish_ghost(current, ExecutionSide::Host, version(1), complete(12));
+
     ledger.publish_interior(next, ExecutionSide::Host,
                             version(2), complete(20));
     expect(ledger.inspect(next).ghost.residency == StateResidency::Invalid,
@@ -827,6 +837,80 @@ void test_metadata_transfer_and_synchronized_contract()
     }
 }
 
+void test_inplace_retry_restore_tombstones_and_exception_safety()
+{
+    for (auto side : {ExecutionSide::Host, ExecutionSide::Device}) {
+        StateResidencyLedger ledger{{7}};
+        const auto b1 = handle(101, 7);
+        const auto b2 = handle(102, 7);
+        const auto b3 = handle(103, 7);
+        ledger.register_block(b1, version(1), complete(10), side);
+        ledger.register_block(b2, version(1), complete(11), side);
+        ledger.register_block(b3, version(1), complete(12), side);
+        ledger.publish_ghost(key(b1, StateSlot::Current), side, version(1), complete(13));
+        ledger.publish_ghost(key(b2, StateSlot::Current), side, version(1), complete(14));
+        ledger.publish_ghost(key(b3, StateSlot::Current), side, version(1), complete(15));
+        ledger.publish_interior(key(b1, StateSlot::Next), side, version(2), complete(16));
+
+        // Retire b2 before snapshotting so blocks_ retains a retired UID tombstone
+        // alongside active blocks b1 and b3.
+        ledger.retire_block(b2);
+
+        const auto pre_b1_cur = ledger.inspect(key(b1, StateSlot::Current));
+        const auto pre_b1_next = ledger.inspect(key(b1, StateSlot::Next));
+        const auto pre_b3_cur = ledger.inspect(key(b3, StateSlot::Current));
+        auto reference = ledger.snapshot_metadata(side);
+        auto backup = ledger.snapshot_metadata(side);
+        ledger.freeze_metadata_snapshot(backup);
+
+        // Execute 3 consecutive rejected attempts using in-place retry restore:
+        // verify zero lease loss, exact 3-slot + tombstone restoration, and
+        // restored token high-watermarks across repeated retries.
+        for (int attempt = 1; attempt <= 3; ++attempt) {
+            expect_throws([&] { (void)ledger.snapshot_metadata(side); },
+                          "active retry lease must reject overlapping snapshot_metadata");
+            ledger.publish_interior(key(b1, StateSlot::Scratch), side,
+                                    version(10 + attempt), complete(100));
+            ledger.publish_ghost(key(b1, StateSlot::Scratch), side,
+                                 version(10 + attempt), complete(101));
+            ledger.rotate_slots(b1, {StateSlot::Scratch, StateSlot::Current, StateSlot::Next});
+            ledger.publish_interior(key(b3, StateSlot::Current), side,
+                                    version(20 + attempt), complete(102));
+
+            ledger.restore_metadata_snapshot_for_retry_noexcept(backup);
+
+            expect(same_slot(ledger.inspect(key(b1, StateSlot::Current)), pre_b1_cur)
+                   && same_slot(ledger.inspect(key(b1, StateSlot::Next)), pre_b1_next)
+                   && same_slot(ledger.inspect(key(b3, StateSlot::Current)), pre_b3_cur)
+                   && ledger.metadata_records_match(reference),
+                   "in-place retry restore drifted from pre-step active/tombstone records");
+            expect_throws([&] {
+                ledger.require_readable(key(b2, StateSlot::Current),
+                                        {side, version(1), true, false});
+            }, "retired UID tombstone became readable after in-place retry restore");
+        }
+
+        // Simulate an exception thrown during a subsequent retry attempt and unwind
+        // through the final noexcept swap + release path (must not std::terminate!).
+        bool caught_simulated_failure = false;
+        try {
+            ledger.publish_interior(key(b1, StateSlot::Current), side,
+                                    version(99), complete(200));
+            ledger.restore_metadata_snapshot_for_retry_noexcept(backup);
+            ledger.publish_interior(key(b3, StateSlot::Next), side,
+                                    version(99), complete(201));
+            throw std::runtime_error("simulated retry failure");
+        } catch (const std::runtime_error&) {
+            caught_simulated_failure = true;
+            ledger.restore_metadata_snapshot_noexcept(backup);
+            ledger.release_metadata_snapshot(backup);
+        }
+        expect(caught_simulated_failure
+               && ledger.metadata_snapshot_matches(reference),
+               "exception unwind after in-place retry failed to restore/release cleanly");
+    }
+}
+
 } // namespace
 
 int main()
@@ -856,6 +940,8 @@ int main()
     run_case("CPU executor contract witness", test_cpu_executor_contract_witness);
     run_case("side-qualified metadata leases", test_side_qualified_metadata_leases);
     run_case("metadata transfers and synchronized snapshots", test_metadata_transfer_and_synchronized_contract);
+    run_case("in-place retry restore tombstones and exception safety",
+             test_inplace_retry_restore_tombstones_and_exception_safety);
 
     if (failures != 0) {
         std::cerr << failures << " state residency assertion(s) failed\n";

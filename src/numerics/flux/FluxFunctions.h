@@ -349,27 +349,21 @@ ARCH_INLINE FluidVector calc_vinokur_flux(const FluidVector &U, const double *Xi
     double f_ut1 = f_rho * ut1;
     double f_ut2 = f_rho * ut2;
 
-    // Ideal-gas part of the energy equation:
-    // H_ideal=D_split^2*gamma_eff^2/[2(gamma_eff^2-1)].
-    double numerator = ((gamma_eff - 1.0) * un + term_2c);
-    double E_ideal_term = (numerator * numerator) / (2.0 * (gamma_eff * gamma_eff - 1.0));
+    // Cancel the (gamma_eff - 1) pole in E_ideal_term - h_ideal algebraically:
+    //   [(gamma_eff - 1) un ± 2 c]^2 / [2 (gamma_eff^2 - 1)] - c^2 / (gamma_eff - 1)
+    // = [(gamma_eff - 1) un^2 + 2 term_2c un - 2 c^2] / [2 (gamma_eff + 1)].
+    double delta_E_ideal = ((gamma_eff - 1.0) * un * un + 2.0 * term_2c * un - 2.0 * c * c)
+        / (2.0 * (gamma_eff + 1.0));
 
     // The general-EOS correction uses the actual specific enthalpy h=e+p/rho,
     // where e=E/rho-|v|^2/2 and U.eng stores total-energy density.
     double e_internal = (U.eng / rho) - 0.5 * (un * un + ut1 * ut1 + ut2 * ut2);
     double h_real = e_internal + p / rho;
 
-    // Ideal enthalpy expressed through sound speed and gamma_eff.
-    double h_ideal = (c * c) / (gamma_eff - 1.0);
-
-    // Combine ideal energy, the real-EOS enthalpy correction, and tangential
-    // kinetic energy.
-    double f_eng = f_rho * (E_ideal_term + (h_real - h_ideal) + 0.5 * (ut1 * ut1 + ut2 * ut2));
-
-    if (arch::math::isnan(f_eng))
-    {
-        return (sign > 0) ? get_flux(U, p, dir) : FluidVector();
-    }
+    // Combine real-EOS enthalpy, the pole-free ideal acoustic shift, and
+    // tangential kinetic energy; non-finite values propagate to the outer
+    // invariant-domain LLF limiter rather than selecting one side asymmetrically.
+    double f_eng = f_rho * (h_real + delta_E_ideal + 0.5 * (ut1 * ut1 + ut2 * ut2));
 
     return set_flux_vector(f_rho, f_un, f_ut1, f_ut2, f_eng, dir);
 }

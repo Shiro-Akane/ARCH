@@ -30,7 +30,8 @@
 #endif
 #include <windows.h>
 #endif
-#ifdef _OPENMP
+#include "core/ArchPortability.h"
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 
@@ -194,7 +195,7 @@ WindowsResourceSnapshot query_windows_resource_limits(HANDLE job) {
 }
 
 void install_single_thread_openmp() {
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
     omp_set_dynamic(0);
     omp_set_num_threads(1);
 #endif
@@ -288,7 +289,7 @@ SessionProcessLimits::SessionProcessLimits() {
     as.rlim_cur = std::min<rlim_t>(as.rlim_cur, std::uint64_t(contract::worker_address_space_mib)*1024*1024);
     as.rlim_max = std::min(as.rlim_max, as.rlim_cur);
     if (setrlimit(RLIMIT_AS, &as)) throw std::runtime_error("Cannot limit session address space");
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
     omp_set_dynamic(0);
     omp_set_num_threads(1);
 #endif
@@ -356,7 +357,7 @@ void ApplyInspectionProcessLimits(int cpu_seconds) {
     };
     tighten(RLIMIT_AS, std::uint64_t(contract::worker_address_space_mib) * 1024 * 1024);
     tighten(RLIMIT_CPU, cpu_seconds);
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
     omp_set_dynamic(0);
     omp_set_num_threads(1);
 #endif

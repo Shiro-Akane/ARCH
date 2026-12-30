@@ -10,7 +10,7 @@ namespace arch::config {
 inline bool IsStandardInputKey(std::string_view key) {
     static constexpr std::string_view keys[] = {
 #define ARCH_STANDARD_PARAMETER(key, ...) key,
-#include "core/config/StandardParameterEntries.inc"
+#include "StandardParameterEntries.inc"
 #undef ARCH_STANDARD_PARAMETER
     };
     for (const auto item : keys) if (item == key) return true;

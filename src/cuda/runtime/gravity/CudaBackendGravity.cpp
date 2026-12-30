@@ -27,12 +27,42 @@ void CudaBackend::publish_gravity(backend::BackendStateAccess access,Physical::G
     auto& block=impl_->require_block(access);
     if(view.density!=block.require_access(access).rho||!view.faces[0])throw std::logic_error("Gravity publication has stale device density");
     block.self_gravity=view;block.gravity_generation=gravity_generation_;gravity_ready_=true;
+    gravity_receipt_={};
 }
 /** Clear stale device gravity publication before a new solve or regrid. */
 void CudaBackend::invalidate_gravity() {
     // A new solve publishes every active block before any consumer is called.
     // Stamps are cleared through the accessed active store, including regrids.
     gravity_ready_=false;
+    gravity_receipt_={};
     if(++gravity_generation_==0)throw std::overflow_error("CUDA gravity generation exhausted");
+}
+void CudaBackend::require_device_gravity_stage_consumption(
+    std::span<const backend::BackendStateAccess> accesses,
+    state::StateSlot input_slot,
+    int stage,
+    double expected_dt) const {
+    if (!impl_->launch.self_gravity || accesses.empty())
+        throw std::logic_error("CUDA self-gravity consumption receipt requested without active self-gravity");
+    validate_hydro_batch_accesses(accesses, input_slot);
+    if (!gravity_ready_ || !gravity_receipt_.completed
+        || gravity_receipt_.gravity_generation != gravity_generation_
+        || gravity_receipt_.block_count != accesses.size()
+        || gravity_receipt_.epoch != accesses.front().block.epoch
+        || gravity_receipt_.input_slot != input_slot
+        || gravity_receipt_.stage != stage
+        || !std::isfinite(expected_dt) || !(expected_dt > 0.0)
+        || gravity_receipt_.dt != expected_dt) {
+        throw std::logic_error("CUDA self-gravity stage consumption receipt is missing or mismatched");
+    }
+    for (const auto access : accesses) {
+        const auto& block = impl_->require_block(access);
+        const auto view = block.require_access(access);
+        if (block.gravity_generation != gravity_generation_
+            || block.self_gravity.density != view.rho
+            || !block.self_gravity.faces[0]) {
+            throw std::logic_error("CUDA self-gravity consumed block view drifted before stage acceptance");
+        }
+    }
 }
 }

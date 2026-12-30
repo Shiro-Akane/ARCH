@@ -227,6 +227,7 @@ Json standard_condition(const ParameterDefinition& d, bool applicability) {
         else if (d.key == "gravity_max_cycles") deps = {"gravity_type"};
         else if (d.key == "diff_max_stages") deps = {"use_diffusion"};
         else if (d.key == "EntropyFixCoefficient") deps = {"solver", "EntropyFix"};
+        else if (d.key == "burn_macro_rollback" || d.key == "use_shock_burn_limiter") deps = {"use_burn"};
         else if (d.key == "linear_solver" || d.key.starts_with("ode_")) {
             deps = {"use_burn"};
             if (d.key == "ode_max_newton_iter" || d.key == "ode_dt_safe_fac")

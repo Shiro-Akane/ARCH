@@ -16,22 +16,14 @@
 
 #include <cmath>
 #include <limits>
-#include "physics/constant/PhysicalConstants.h"
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#include "amr/topology/AmrDefines.h"
-#include "data/GlobalDefs.h"
-#include "numerics/curvilinear/GridGeometryView.h"
-
-// One physical point expressed in each supported coordinate system.
-struct PointCoords
-{
-    double x, y, z;            // Cartesian
-    double r, theta, phi;      // Spherical
-    double r_cy, phi_cy, z_cy; // Cylindrical
-};
+#include "../amr/topology/AmrDefines.h"
+#include "../data/GlobalDefs.h"
+#include "../data/PointCoords.h"
+#include "../numerics/curvilinear/GridGeometryView.h"
+#include "../physics/constant/PhysicalConstants.h"
 
 // Grid Setup
 struct Grid
@@ -224,6 +216,29 @@ public:
     {
         return PhysicalCoordsFromNative(dim, geometry, GetCellCenterX(i),
                                         GetCellCenterY(j), GetCellCenterZ(k));
+    }
+
+    /**
+     * @brief Unravel a padded linear cell offset (i + j*stride_y + k*stride_z) into (i, j, k).
+     */
+    void UnravelIndex(int linear_cell, int& i, int& j, int& k) const noexcept
+    {
+        k = linear_cell / stride_z;
+        const int remainder = linear_cell - k * stride_z;
+        j = remainder / stride_y;
+        i = remainder - j * stride_y;
+    }
+
+    /**
+     * @brief Return physical coordinates for one padded linear cell offset.
+     */
+    PointCoords GetPhysicalCoordsFromLinearIndex(int linear_cell) const
+    {
+        int i = 0;
+        int j = 0;
+        int k = 0;
+        UnravelIndex(linear_cell, i, j, k);
+        return GetPhysicalCoords(i, j, k);
     }
 
     // Shared coordinate expansion for grid cells and initial-preview samples.

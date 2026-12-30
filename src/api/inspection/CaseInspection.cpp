@@ -107,6 +107,7 @@ PreviewResponse InspectCase(const PreviewRequest& request) {
         if (!registration) throw std::invalid_argument("Case is not registered in this binary");
         out["capability"] = CaseInspectionCapability(request.case_id, *registration);
         if (config.io.restart) throw std::invalid_argument("Initial inspection does not load restart checkpoints");
+        EOSDispatcher::ConditionalCacheScope eos_cache;
         EOSDispatcher::InspectionScope eos_sources;
         auto problem = ProblemRegistry::Get().Create(request.case_id);
         code = 5; error = "SETUP_FAILED"; ReportStage(request, out, "setup");

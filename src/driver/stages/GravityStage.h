@@ -37,6 +37,7 @@ public:
     bool active() const { return gravity_!=nullptr; }
     /** Journal capability is independent of the physical field qualification gate. */
     bool supports_macro_step_journal(state::ExecutionSide) const noexcept override;
+    bool macro_step_journal_active() const noexcept override { return journal_active_; }
     /** Freeze accepted observer state before any macro-step fluid producer runs. */
     void begin_macro_step() override;
     /** Accept only the exact prepared descriptor and genuinely consumed field. */
@@ -44,6 +45,7 @@ public:
     /** Publish/discard preallocated records; neither operation performs file I/O. */
     void commit_macro_step() noexcept override;
     void discard_macro_step() noexcept override;
+    void rollback_macro_step_for_retry() override;
     /** Flush an already accepted macro-step; an I/O failure remains an explicit run failure. */
     void flush_committed_diagnostics();
 private:
@@ -65,6 +67,7 @@ private:
     // At most three supported RK stages; rows are formatted before patch work.
     // Storage/publication leases remain monotonic even after a failed attempt.
     bool journal_active_=false;
+    amr::TopologyEpoch journal_saved_epoch_{};
     std::optional<PreparedFrame> prepared_;
     std::optional<scheduler::HydroMethod> journal_method_;
     double journal_start_=0.,journal_dt_=0.;

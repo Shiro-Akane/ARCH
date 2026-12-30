@@ -51,8 +51,9 @@ inline void append_plot_native_cell(PlotNativeGrid& output, const Grid& grid,
     output.lower[1].push_back(y_lower);
     // Evaluate the shared face at its integer index, just like the next row's
     // lower face; adding dx2 to a rounded lower face can leave a gap/overlap.
-    output.upper[1].push_back(grid.dim >= 2
-        ? grid.GetAxialFacePosR(j) : 0.);
+    const bool polar_end = grid.dim == 3 && grid.geometry == "spherical" && j+1 == grid.Je();
+    output.upper[1].push_back(polar_end ? grid.x2_max
+        : grid.dim >= 2 ? grid.GetAxialFacePosR(j) : 0.);
     output.lower[2].push_back(grid.dim == 3 ? grid.x3_min+(k-grid.ng)*grid.dx3 : 0.);
     output.upper[2].push_back(grid.dim == 3 ? grid.x3_min+(k-grid.ng+1)*grid.dx3 : 0.);
     output.cell_measure.push_back(GridMetrics::CellVolume(

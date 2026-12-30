@@ -14,6 +14,7 @@ import {sameCMakePath} from './cmakeEvidence.ts';
 import type {BuildProfile} from '../src/host/contracts.ts';
 import type {ConfigureProfile} from './configureRunner.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
+import type {NativeLinuxTools} from './linux-tools.mjs';
 
 /** Read a bounded canonical project file; selected-path symlinks stay forbidden. */
 async function boundedText(root:string,relative:string,limit:number){
@@ -44,7 +45,7 @@ function booleanCache(values:Map<string,string>,key:string,required=false){
  * The launcher chooses the directory; browser requests receive an immutable
  * Host profile ID. Configure adds no -D overrides to this existing tree.
  */
-export async function existingBuildProfile(root:string,buildDirRelative:string,binaryRelative?:string,windowsTools?:WindowsHostTools,siteBuildTools?:SiteBuildTools){
+export async function existingBuildProfile(root:string,buildDirRelative:string,binaryRelative?:string,windowsTools?:WindowsHostTools,siteBuildTools?:SiteBuildTools,linuxTools?:NativeLinuxTools){
  const nativeWindows=process.platform==='win32';
  const samePath=(value:unknown,expected:string)=>nativeWindows?sameCMakePath(value,expected):value===expected;
  selectedPath(buildDirRelative);
@@ -81,13 +82,13 @@ export async function existingBuildProfile(root:string,buildDirRelative:string,b
   ...(observedInputScope?{observedInputScope}:{}),
   ...(emitLink?{linkDependencyFile:'ARCH.link.d'}:{}),...(retainLink?{retainGnuLtoInputs:true}:{}),
   trackedInputs:['CMakeLists.txt','CMakePresets.json',cacheRelative]};
- const configure:ConfigureProfile={id,sourceRoot:root,buildDirRelative,generator:'Ninja',definitions:{},...(siteBuildTools?{siteBuildTools}:{}),...(windowsTools?{windowsTools}:{})};
+ const configure:ConfigureProfile={id,sourceRoot:root,buildDirRelative,generator:'Ninja',definitions:{},...(siteBuildTools?{siteBuildTools}:{}),...(windowsTools?{windowsTools}:{}),...(linuxTools?{linuxTools}:{})};
  return {build:profile,configure};
 }
 
 /** Recheck binding before an explicit Build; a changed backend/output is rejected. */
-export async function validateExistingBuildProfile(root:string,profile:BuildProfile,windowsTools?:WindowsHostTools,siteBuildTools?:SiteBuildTools){
- const current=await existingBuildProfile(root,profile.buildDirRelative,profile.outputBinaryRelative,windowsTools,siteBuildTools);
+export async function validateExistingBuildProfile(root:string,profile:BuildProfile,windowsTools?:WindowsHostTools,siteBuildTools?:SiteBuildTools,linuxTools?:NativeLinuxTools){
+ const current=await existingBuildProfile(root,profile.buildDirRelative,profile.outputBinaryRelative,windowsTools,siteBuildTools,linuxTools);
  const expected={...profile};delete expected.sourceRelativePath;
  expected.trackedInputs=expected.trackedInputs.filter(p=>p!==profile.sourceRelativePath);
  if(profileFingerprint(current.build)!==profileFingerprint(expected))throw new Error('Existing build profile binding changed; reopen the selected project explicitly.');

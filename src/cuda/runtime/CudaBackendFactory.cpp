@@ -42,10 +42,11 @@ void CudaBackend::Impl::initialize_eos(
 {
     if (!std::holds_alternative<std::monostate>(eos))
         throw std::logic_error("CUDA EOS owner already exists");
-    species_owner = std::make_unique<DeviceSpeciesOwner>(
+    auto holder = std::make_unique<TypedDeviceEosOwner<DeviceSpeciesOwner>>(
         species, stream.get());
-    species_view = species_owner->view();
-    eos = species_owner->ideal_gas_view(host.global_gamma);
+    species_view = holder->owner.view();
+    eos = holder->owner.ideal_gas_view(host.global_gamma);
+    eos_owner = std::move(holder);
     finish_eos_upload("upload Ideal EOS");
     ++immutable_owner_constructions;
 }
@@ -55,10 +56,12 @@ void CudaBackend::Impl::initialize_eos(
 {
     if (!std::holds_alternative<std::monostate>(eos))
         throw std::logic_error("CUDA EOS owner already exists");
-    helm_owner = std::make_unique<HelmEosDeviceOwner>(host, stream.get());
-    const HelmEosView view = helm_owner->view();
+    auto holder = std::make_unique<TypedDeviceEosOwner<HelmEosDeviceOwner>>(
+        host, stream.get());
+    const HelmEosView view = holder->owner.view();
     species_view = view.specs;
     eos = view;
+    eos_owner = std::move(holder);
     finish_eos_upload("upload Helm EOS");
     ++immutable_owner_constructions;
 }
@@ -68,11 +71,12 @@ void CudaBackend::Impl::initialize_eos(
 {
     if (!std::holds_alternative<std::monostate>(eos))
         throw std::logic_error("CUDA EOS owner already exists");
-    tabular3_owner = std::make_unique<Tabular3DEOSDeviceOwner>(
+    auto holder = std::make_unique<TypedDeviceEosOwner<Tabular3DEOSDeviceOwner>>(
         host, stream.get());
-    const Tabular3DEOSView view = tabular3_owner->view();
+    const Tabular3DEOSView view = holder->owner.view();
     species_view = view.specs;
     eos = view;
+    eos_owner = std::move(holder);
     finish_eos_upload("upload Tabular3 EOS");
     ++immutable_owner_constructions;
 }
@@ -82,11 +86,12 @@ void CudaBackend::Impl::initialize_eos(
 {
     if (!std::holds_alternative<std::monostate>(eos))
         throw std::logic_error("CUDA EOS owner already exists");
-    tabular4_owner = std::make_unique<Tabular4DEOSDeviceOwner>(
+    auto holder = std::make_unique<TypedDeviceEosOwner<Tabular4DEOSDeviceOwner>>(
         host, stream.get());
-    const Tabular4DEOSView view = tabular4_owner->view();
+    const Tabular4DEOSView view = holder->owner.view();
     species_view = view.specs;
     eos = view;
+    eos_owner = std::move(holder);
     finish_eos_upload("upload Tabular4 EOS");
     ++immutable_owner_constructions;
 }

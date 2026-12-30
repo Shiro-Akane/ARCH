@@ -33,9 +33,14 @@ if(NOT studio_node_platform_result EQUAL 0 OR NOT studio_node_platform STREQUAL 
 endif()
 
 set(studio_source "${CMAKE_SOURCE_DIR}/studio")
-# Dependencies and Vite output belong to this checkout, across all generators.
+set(ARCH_STUDIO_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/studio" CACHE PATH
+    "Build-tree directory for Studio compiled assets and tool manifests")
+set(studio_build_dir "${ARCH_STUDIO_OUTPUT_DIRECTORY}")
+set(studio_assets_dir "${studio_build_dir}/dist")
+# Checkout node_modules stays in studio/; compiled Vite output and tool manifests live in the build tree.
 set(studio_prepare_command
-    "${CMAKE_COMMAND}" "-DSTUDIO_ROOT=${studio_source}" "-DSTUDIO_NODE=${ARCH_STUDIO_NODE}"
+    "${CMAKE_COMMAND}" "-DSTUDIO_ROOT=${studio_source}" "-DSTUDIO_BUILD_DIR=${studio_build_dir}"
+    "-DSTUDIO_NODE=${ARCH_STUDIO_NODE}"
     "-DSTUDIO_NPM=${ARCH_STUDIO_NPM}" "-DSTUDIO_NPM_CLI=${ARCH_STUDIO_NPM_CLI}")
 add_custom_target(arch-studio-dependencies
     COMMAND "${CMAKE_COMMAND}" -E env "PATH=${studio_path}"
@@ -49,7 +54,8 @@ add_custom_target(arch-studio-assets
     VERBATIM)
 add_custom_target(arch-studio-runtime
     COMMAND "${CMAKE_COMMAND}" "-DSTUDIO_NODE=${ARCH_STUDIO_NODE}"
-        "-DSTUDIO_ROOT=${studio_source}" -P "${CMAKE_SOURCE_DIR}/cmake/studio/EnsureElectron.cmake"
+        "-DSTUDIO_ROOT=${studio_source}" "-DSTUDIO_BUILD_DIR=${studio_build_dir}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/EnsureElectron.cmake"
     COMMENT "Prepare the locked native Electron desktop runtime"
     VERBATIM)
 add_dependencies(arch-studio-runtime arch-studio-assets)
@@ -61,14 +67,13 @@ if(WIN32)
 endif()
 add_custom_target(arch-studio-package
     COMMAND "${CMAKE_COMMAND}" -E env "PATH=${studio_path}"
+        "ARCH_STUDIO_ASSETS_DIR=${studio_assets_dir}"
+        "ARCH_STUDIO_PACKAGE_OUT_ROOT=${studio_build_dir}"
         "${ARCH_STUDIO_NODE}" "${studio_source}/desktop/package.mjs"
     WORKING_DIRECTORY "${studio_source}"
     COMMENT "Package the native Electron window, Host Node and read-only HDF5 worker"
     VERBATIM)
 add_dependencies(arch-studio-package arch-studio)
-if(NOT WIN32 AND NOT EXISTS "/usr/bin/xterm")
-    message(WARNING "Studio Run/Restart requires /usr/bin/xterm; editing and Preview can run without it.")
-endif()
 
 file(MAKE_DIRECTORY "${ARCH_RUNTIME_OUTPUT_DIRECTORY}")
 if(WIN32)
@@ -76,14 +81,18 @@ if(WIN32)
     # Batch files need literal percent signs doubled; delayed expansion is off.
     string(REPLACE "%" "%%" ARCH_STUDIO_NODE_QUOTED "${ARCH_STUDIO_NODE}")
     string(REPLACE "%" "%%" ARCH_STUDIO_ENTRY_QUOTED "${studio_source}/desktop/arch-studio.cmd")
+    string(REPLACE "%" "%%" ARCH_STUDIO_ASSETS_DIR_QUOTED "${studio_assets_dir}")
     string(REPLACE "%" "%%" ARCH_STUDIO_WINDOWS_TOOLS_FILE_QUOTED "${ARCH_STUDIO_WINDOWS_TOOLS_FILE}")
-    configure_file("${CMAKE_SOURCE_DIR}/cmake/studio/arch-studio.cmd.in"
+    configure_file("${CMAKE_CURRENT_LIST_DIR}/arch-studio.cmd.in"
         "${ARCH_RUNTIME_OUTPUT_DIRECTORY}/arch-studio.cmd" @ONLY NEWLINE_STYLE CRLF)
     message(STATUS "[STUDIO] Windows entry: ${ARCH_RUNTIME_OUTPUT_DIRECTORY}/arch-studio.cmd")
 else()
+    include("${CMAKE_CURRENT_LIST_DIR}/LinuxTools.cmake")
     string(REPLACE "'" "'\"'\"'" ARCH_STUDIO_NODE_QUOTED "${ARCH_STUDIO_NODE}")
     string(REPLACE "'" "'\"'\"'" ARCH_STUDIO_ENTRY_QUOTED "${studio_source}/desktop/arch-studio")
-    configure_file("${CMAKE_SOURCE_DIR}/cmake/studio/arch-studio.in"
+    string(REPLACE "'" "'\"'\"'" ARCH_STUDIO_ASSETS_DIR_QUOTED "${studio_assets_dir}")
+    string(REPLACE "'" "'\"'\"'" ARCH_STUDIO_LINUX_TOOLS_FILE_QUOTED "${ARCH_STUDIO_LINUX_TOOLS_FILE}")
+    configure_file("${CMAKE_CURRENT_LIST_DIR}/arch-studio.in"
         "${ARCH_RUNTIME_OUTPUT_DIRECTORY}/arch-studio" @ONLY)
     file(CHMOD "${ARCH_RUNTIME_OUTPUT_DIRECTORY}/arch-studio"
         PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)

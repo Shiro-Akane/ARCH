@@ -15,7 +15,7 @@
 
 ## 1. 来源与实现边界
 
-本目录中的 `iso7`、`aprox13`、`aprox19` 和 `aprox21` 是根据项目提供的经典 Timmes 小型核反应网络 Fortran 源包逐项转写而成的 C++ 实现。我们严格以对应的 `public_*.f90` 源文件为基准，原样保留了所有的反应率公式、正/逆反应关系、核心核素数据、筛选修正、近似平衡分支、RHS 装配以及能量释放约定。
+本目录中的 `iso7`、`aprox13`、`aprox19` 和 `aprox21` 是根据项目提供的经典 Timmes 小型核反应网络 Fortran 源包逐项转写而成的 C++ 实现。我们以对应的 `public_*.f90` 源文件为基准保留了反应率公式、正/逆反应关系、核心核素数据、筛选修正、近似平衡分支、RHS 装配与能量释放约定，并对 `iso7` 上游的一处明确拷贝笔误做了修正：`public_iso7.f90:2018-2020` 误将已筛选的 `O16+O16` 速率写回 `ir1216`（覆盖了已筛选的 `C12+O16`）并遗漏 `ir1616` 筛选；`NetIso7` 保持 `ir1216` 为筛选后的 `C12+O16`，并将 `O16+O16` 筛选直接作用于 `ir1616`。
 
 来源归属按文件实际内容记录，而不是由目录位置推断。转写公式和生成方程注明 Timmes 上游；`Dual.h`、`RatePair.h`、`TimmesNetworkSupport.h` 等 ARCH 自有适配层则明确标为项目代码。官方[反应网络页面](https://cococubed.com/code_pages/burn.shtml)提出引用要求，但没有列出标准 SPDX 许可证。重新分发范围以及 EOS/NSE 的具体来源见 [`THIRD_PARTY_NOTICES.zh-CN.md`](../../THIRD_PARTY_NOTICES.zh-CN.md)。
 

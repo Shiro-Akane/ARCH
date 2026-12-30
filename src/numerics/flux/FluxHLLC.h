@@ -18,7 +18,7 @@
 #include "core/MathClassification.h"
 #include <algorithm>
 #include <vector>
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 

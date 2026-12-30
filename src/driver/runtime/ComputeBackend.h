@@ -330,6 +330,12 @@ public:
     {
         throw std::logic_error("backend staged boundary slice write is unavailable");
     }
+    virtual void write_boundary_ghost_cells(
+        BackendTopologyStoreTransaction&, BackendStateAccess,
+        std::span<const int>, const BoundaryCells&)
+    {
+        throw std::logic_error("backend staged boundary ghost slice write is unavailable");
+    }
     virtual std::shared_ptr<Physical::Gravity::GravityExecution> gravity_execution() { return {}; }
     virtual const double* gravity_density(BackendStateAccess) {
         throw std::logic_error("backend gravity density unavailable");
@@ -338,6 +344,14 @@ public:
         throw std::logic_error("backend gravity publication unavailable");
     }
     virtual void invalidate_gravity() {}
+    virtual void require_device_gravity_stage_consumption(
+        std::span<const BackendStateAccess>,
+        state::StateSlot,
+        int,
+        double) const
+    {
+        throw std::logic_error("backend device gravity consumption receipt is unavailable");
+    }
 
     virtual double compute_hydro_dt(BackendStateAccess current,
                                     double cfl) = 0;
@@ -373,6 +387,13 @@ public:
             if (execute_hydro_stage(current, descriptor, dt, expected) != expected)
                 throw std::logic_error("Hydro batch returned incomplete work");
         }
+        return expected;
+    }
+    virtual state::CompletionToken execute_post_exchange_physical_boundary_batch(
+        std::span<const BackendStateAccess>,
+        state::StateVersion,
+        state::CompletionToken expected)
+    {
         return expected;
     }
     virtual state::CompletionToken execute_physical_boundary(
@@ -456,6 +477,14 @@ public:
         for (const auto source : sources)
             copy_state_slot(source, {source.block, source.storage, destination});
     }
+    virtual void save_macro_step_state(std::span<const BackendStateAccess>)
+    {
+        throw std::logic_error("backend macro-step state savepoint is unavailable");
+    }
+    virtual void restore_macro_step_state(std::span<const BackendStateAccess>)
+    {
+        throw std::logic_error("backend macro-step state restore is unavailable");
+    }
     virtual state::CompletionToken execute_diffusion_stage_batch(
         std::span<const BackendStateAccess> currents, const scheduler::RklPlan& plan,
         const scheduler::RklStageDescriptor& descriptor, double dt, double dt_fe,
@@ -499,6 +528,11 @@ public:
     virtual void write_boundary_cells(BackendStateAccess, std::span<const int>,
         const BoundaryCells&, const boundary::DiffusionBoundaryStorage&) {
         throw std::logic_error("backend user boundary slice write is unavailable");
+    }
+    /** Publish only validated ghost corner cells while retaining existing diffusion controls. */
+    virtual void write_boundary_ghost_cells(BackendStateAccess, std::span<const int>,
+        const BoundaryCells&) {
+        throw std::logic_error("backend user boundary ghost slice write is unavailable");
     }
     /** Configure the observer weights applied to the next observed stage. */
     virtual void configure_boundary_flux_capture(std::span<const BoundaryFluxPlanes>, double, double, bool) {
@@ -562,9 +596,13 @@ public:
         BackendTopologyStoreTransaction&,
         std::span<const amr::SameLevelExchangePlan>,
         const amr::CoarseFineTransferPlan&,
+        std::span<const amr::SameLevelExchangePlan> = {},
         std::span<const int> = {},
         std::span<const amr::BlockHandle> = {},
-        const amr::CoordinateSeamPlan* = nullptr)
+        const amr::CoordinateSeamPlan* = nullptr,
+        const amr::CoordinateSeamPlan* = nullptr,
+        const std::function<void()>& = {},
+        const std::function<void()>& = {})
     {
         throw std::logic_error("backend staged device ghosts are unavailable");
     }

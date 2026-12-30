@@ -214,6 +214,92 @@ void CudaBackend::copy_state_slot_batch(
     impl_->runtime_counters.kernel_count += result.kernels_launched;
 }
 
+void CudaBackend::save_macro_step_state(
+    std::span<const backend::BackendStateAccess> currents)
+{
+    validate_hydro_batch_accesses(currents);
+    if (currents.empty()) return;
+    impl_->select_device();
+    auto& bindings = impl_->host_state_copy_bindings;
+    bindings.clear();
+    bindings.reserve(3 * currents.size());
+    for (const auto current : currents) {
+        auto& block = impl_->require_block(current);
+        static_cast<void>(block.require_access(current));
+        if (!block.macro_backup) {
+            auto backup = std::make_unique<std::array<DeviceStateStorage, 3>>();
+            for (std::size_t slot_idx = 0; slot_idx < 3; ++slot_idx) {
+                (*backup)[slot_idx].allocate(
+                    block.grid.total_size, block.state_storage[0].species_count);
+            }
+            block.macro_backup = std::move(backup);
+        }
+        block.saved_macro_slots = block.slots;
+        block.macro_backup_ready = false;
+        for (std::size_t slot_idx = 0; slot_idx < 3; ++slot_idx) {
+            bindings.push_back({block.slots[slot_idx], (*block.macro_backup)[slot_idx].view()});
+        }
+    }
+    impl_->state_copy_bindings.reserve(bindings.size());
+    CudaQuiescenceGuard work_guard{*impl_};
+    enqueue_cuda_metadata_upload(impl_->state_copy_bindings.get(), bindings.data(),
+        bindings.size() * sizeof(DeviceStateCopyBlock), impl_->stream.get(),
+        impl_->runtime_counters, "upload macro savepoint bindings");
+    const auto result = copy_cuda_backend_state_slot_batch(
+        bindings, impl_->state_copy_bindings.get(), impl_->stream.get());
+    check_cuda(result.error, "save macro-step state batch");
+    quiesce();
+    work_guard.completed = true;
+    impl_->runtime_counters.kernel_count += result.kernels_launched;
+    for (const auto current : currents) {
+        impl_->require_block(current).macro_backup_ready = true;
+    }
+}
+
+void CudaBackend::restore_macro_step_state(
+    std::span<const backend::BackendStateAccess> currents)
+{
+    invalidate_gravity();
+    validate_hydro_batch_accesses(currents);
+    if (currents.empty()) return;
+    for (const auto current : currents) {
+        const auto& block = impl_->require_block(current);
+        static_cast<void>(block.require_access(current));
+        if (!block.macro_backup || !block.macro_backup_ready)
+            throw std::logic_error("CUDA macro-step backup is unavailable");
+    }
+    impl_->select_device();
+    auto& bindings = impl_->host_state_copy_bindings;
+    bindings.clear();
+    bindings.reserve(3 * currents.size());
+    for (const auto current : currents) {
+        auto& block = impl_->require_block(current);
+        block.slots = block.saved_macro_slots;
+        const auto capture = block.boundary_flux_observer.view();
+        for (std::size_t slot_idx = 0; slot_idx < 3; ++slot_idx) {
+            block.state_storage[slot_idx].capture = capture;
+            block.slots[slot_idx].capture = capture;
+            // Reject stale control pointers. Runtime invalidates their context
+            // stamps and prepares the requested time before the next use.
+            block.slots[slot_idx].diffusion_boundary = {};
+            bindings.push_back({(*block.macro_backup)[slot_idx].view(), block.slots[slot_idx]});
+        }
+    }
+    impl_->state_copy_bindings.reserve(bindings.size());
+    CudaQuiescenceGuard work_guard{*impl_};
+    enqueue_cuda_metadata_upload(impl_->state_copy_bindings.get(), bindings.data(),
+        bindings.size() * sizeof(DeviceStateCopyBlock), impl_->stream.get(),
+        impl_->runtime_counters, "upload macro restore bindings");
+    const auto result = copy_cuda_backend_state_slot_batch(
+        bindings, impl_->state_copy_bindings.get(), impl_->stream.get());
+    check_cuda(result.error, "restore macro-step state batch");
+    quiesce();
+    work_guard.completed = true;
+    impl_->runtime_counters.kernel_count += result.kernels_launched;
+    stage_repairs.reset(impl_->species_view.count);
+    reflux_repairs.reset(impl_->species_view.count);
+}
+
 state::CompletionToken CudaBackend::execute_diffusion_stage(
     backend::BackendStateAccess current, const scheduler::RklPlan& plan,
     const scheduler::RklStageDescriptor& descriptor,
@@ -438,7 +524,10 @@ std::vector<backend::BurnExecutionResult> CudaBackend::execute_burn_batch(
             ++impl_->immutable_owner_constructions;
         }
         check_cuda(launch_error, "launch burn route");
-        batch_kernels += 2 * ((bindings.size() + BURN_BATCH_WAVE_LIMIT - 1) / BURN_BATCH_WAVE_LIMIT);
+        const std::uint64_t kernels_per_wave =
+            (impl_->launch.burn.use_burn && impl_->launch.burn.use_shock_burn_limiter) ? 3 : 2;
+        batch_kernels += kernels_per_wave
+            * ((bindings.size() + BURN_BATCH_WAVE_LIMIT - 1) / BURN_BATCH_WAVE_LIMIT);
     }
     if (impl_->launch.burn.use_burn) {
         check_cuda(cudaMemcpyAsync(

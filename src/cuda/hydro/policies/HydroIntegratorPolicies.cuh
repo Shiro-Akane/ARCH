@@ -50,19 +50,59 @@ template <> struct CudaReconstructionType<dispatch::CudaPpmBinding> {
 template <class Binding> struct CudaFluxType;
 template <> struct CudaFluxType<dispatch::CudaVlBinding> {
     using type = CudaVlFlux;
+    static constexpr int cuda_compile_family = 1;
 };
 template <> struct CudaFluxType<dispatch::CudaSwBinding> {
     using type = CudaSwFlux;
+    static constexpr int cuda_compile_family = 1;
 };
 template <> struct CudaFluxType<dispatch::CudaRoeBinding> {
     using type = CudaRoeFlux;
+    static constexpr int cuda_compile_family = 1;
 };
 template <> struct CudaFluxType<dispatch::CudaHllBinding> {
     using type = CudaHllFlux;
+    static constexpr int cuda_compile_family = 2;
 };
 template <> struct CudaFluxType<dispatch::CudaHllcBinding> {
     using type = CudaHllcFlux;
+    static constexpr int cuda_compile_family = 2;
 };
+
+struct CudaFluxCompileFamilyEntry {
+    dispatch::FluxId id;
+    int family;
+};
+
+template <class Registration>
+consteval CudaFluxCompileFamilyEntry describe_cuda_flux_compile_family()
+{
+    using Data = dispatch::PolicyRegistration<Registration>;
+    if constexpr (std::is_same_v<typename Data::CudaBinding, dispatch::AbsentBinding>) {
+        return {Data::id, 0};
+    } else {
+        constexpr int family = CudaFluxType<typename Data::CudaBinding>::cuda_compile_family;
+        static_assert(family == 1 || family == 2,
+                      "Every CUDA-supported flux binding must declare cuda_compile_family 1 or 2");
+        return {Data::id, family};
+    }
+}
+
+template <class List>
+struct CudaFluxCompileFamilyTable;
+
+template <class Id, dispatch::UnknownPolicyBehavior Behavior, class... Registrations>
+struct CudaFluxCompileFamilyTable<dispatch::TypeList<Id, Behavior, Registrations...>> {
+    static constexpr std::array<CudaFluxCompileFamilyEntry, sizeof...(Registrations)> entries{
+        describe_cuda_flux_compile_family<Registrations>()...};
+};
+
+constexpr int cuda_flux_compile_family(dispatch::FluxId id) noexcept
+{
+    for (const auto& entry : CudaFluxCompileFamilyTable<dispatch::FluxPolicies>::entries)
+        if (entry.id == id) return entry.family;
+    return 0;
+}
 
 namespace detail {
 
@@ -115,14 +155,13 @@ struct HydroFluxVisitor {
     template <class Registration>
     void operator()()
     {
-        constexpr auto id = dispatch::PolicyRegistration<Registration>::id;
+        using FluxTraits = CudaFluxType<
+            typename dispatch::PolicyRegistration<Registration>::CudaBinding>;
+        static_assert(FluxTraits::cuda_compile_family == 1
+                      || FluxTraits::cuda_compile_family == 2);
         if constexpr (FluxFamily == 0
-            || (FluxFamily == 1 && (id == dispatch::FluxId::Vl
-                || id == dispatch::FluxId::Sw || id == dispatch::FluxId::Roe))
-            || (FluxFamily == 2 && (id == dispatch::FluxId::Hll
-                || id == dispatch::FluxId::Hllc))) {
-            using Flux = typename CudaFluxType<
-                typename dispatch::PolicyRegistration<Registration>::CudaBinding>::type;
+            || FluxTraits::cuda_compile_family == FluxFamily) {
+            using Flux = typename FluxTraits::type;
             HydroReconstructionVisitor<Function, Flux> visitor{plan, function, invoked};
             const bool found = dispatch::visit_policy<dispatch::ReconstructionPolicies>(plan.reconstruction, visitor);
             invoked = invoked && found;

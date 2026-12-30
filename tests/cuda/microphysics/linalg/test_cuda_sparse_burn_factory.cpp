@@ -13,6 +13,7 @@
 #include "numerics/burnsolver/ode/ode_be-nr.h"
 #include "numerics/burnsolver/ode/ode_ros4.h"
 #include "numerics/linalg/CsrPattern.h"
+#include "numerics/linalg/DenseWrap.h"
 
 #include <cuda_runtime_api.h>
 

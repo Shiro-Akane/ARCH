@@ -12,7 +12,12 @@
 #include "amr/exchange/GhostExchange.h"
 #include "cuda/runtime/CudaBackend.h"
 #include "cuda/runtime/amr/CudaBackendExchange.h"
+#include "driver/runtime/DriverRuntime.h"
+#include "driver/schedule/DriverControl.h"
+#include "physics/boundary/PhysicalBoundaryHandler.h"
+#include "physics/boundary/UserBoundary.h"
 #include "physics/eos/IdealGas.h"
+#include "../../fixtures/amr/sector_boundary.h"
 #include "physics/species/Species.h"
 
 #include <cuda_runtime_api.h>
@@ -550,6 +555,458 @@ void run_coordinate_seam(int dimension, const std::string& geometry)
               << " ghosts=" << plan.transfers.size() << '\n';
 }
 
+void run_full_pipeline_corner_parity(int dimension)
+{
+    SimConfig config{};
+    config.grid.dim = dimension;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 2;
+    config.grid.nblockx3 = dimension == 3 ? 2 : 0;
+    config.grid.x1l_boundary_type = config.grid.x1r_boundary_type = "periodic";
+    config.grid.x2l_boundary_type = config.grid.x2r_boundary_type = "periodic";
+    config.grid.x3l_boundary_type = config.grid.x3r_boundary_type = "periodic";
+    config.grid.amr_max_blocks = 64;
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 1;
+
+    amr::AMRControl control(64, dimension);
+    const LeafGrid leaves = mixed_corner_grid(dimension);
+    control.tree->LoadLeafGrid(
+        config, 4, leaves.level, leaves.x, leaves.y, leaves.z);
+    const auto& active = control.tree->GetActiveBlocks();
+
+    std::vector<amr::BlockHandle> handles;
+    std::vector<arch::backend::StorageGeneration> storage;
+    arch::backend::StorageGenerationIssuer storage_issuer{3000};
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        handles.push_back({{3000 + index}, {41}});
+        storage.push_back(storage_issuer.issue());
+        auto& block = control.pool->GetBlock(active[index]);
+        fill_block(block);
+        // Poison all ghost halos (including 2D corners, 3D edges, and 3D corners)
+        // with distinct negative sentinels before running the full pipeline.
+        const auto& g = block.grid;
+        for (int k = 0; k < g.GetTotalZ(); ++k) {
+            for (int j = 0; j < g.GetTotalY(); ++j) {
+                for (int i = 0; i < g.GetTotalX(); ++i) {
+                    if (i >= g.Is() && i < g.Ie()
+                        && j >= g.Js() && j < g.Je()
+                        && k >= g.Ks() && k < g.Ke()) {
+                        continue;
+                    }
+                    const int c = g.GetIndex(i, j, k);
+                    block.fluid_state.rho[c] = -77.0 - static_cast<double>(index);
+                    block.fluid_state.mom_u[c] = -88.0 - static_cast<double>(index);
+                    block.fluid_state.mom_v[c] = -99.0 - static_cast<double>(index);
+                    block.fluid_state.mom_w[c] = -111.0 - static_cast<double>(index);
+                    block.fluid_state.eng[c] = -222.0 - static_cast<double>(index);
+                }
+            }
+        }
+    }
+    control.BindActiveHandles(handles);
+
+    const auto boundary = make_boundary_plan(dimension);
+    SpeciesManager species;
+    species.add_species("light", 1.0, 1.0, 1.4, 1.0);
+    species.add_species("heavy", 4.0, 2.0, 1.4, 1.0);
+    species.add_species("trace", 12.0, 6.0, 1.4, 1.0);
+    species.add_species("zero", 16.0, 8.0, 1.4, 1.0);
+    IdealGas eos(1.4, species);
+
+    std::vector<arch::backend::BackendTopologyBinding> bindings;
+    std::vector<arch::backend::BackendStateAccess> accesses;
+    bindings.reserve(active.size());
+    accesses.reserve(active.size());
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        auto& block = control.pool->GetBlock(active[index]);
+        bindings.push_back({
+            &block, handles[index], storage[index], &boundary,
+            arch::boundary::HydroBoundaryView{}});
+        accesses.push_back({
+            handles[index], storage[index], arch::state::StateSlot::Current});
+    }
+    auto backend = arch::cuda::make_cuda_backend(
+        bindings, 0, make_launch_config(), species, eos);
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        auto& state = control.pool->GetBlock(active[index]).fluid_state;
+        backend->enqueue_upload_slot(
+            accesses[index], arch::state::StateRegion::Interior, transfer_view(state));
+        backend->enqueue_upload_slot(
+            accesses[index], arch::state::StateRegion::Ghost, transfer_view(state));
+    }
+
+    const auto& plans = control.ghost_exchange.GetPlans(
+        control.pool, control.tree, dimension, handles);
+    require(plans.same_level_corners.size() == plans.same_level.size(),
+            "2D/3D mixed-level exchange did not populate same_level_corners");
+
+    const arch::state::CompletionToken token{1, arch::state::CompletionState::Complete};
+    for (std::size_t group = 0; group < plans.same_level.size(); ++group) {
+        std::vector<arch::backend::BackendStateAccess> level_accesses;
+        for (const auto idx : plans.level_indices[group])
+            level_accesses.push_back(accesses[idx]);
+        require(backend->execute_same_level_exchange(
+                    level_accesses, plans.same_level[group],
+                    arch::state::StateSlot::Current, {1}, token) == token,
+                "CUDA same_level phase failed");
+    }
+    require(backend->execute_coarse_fine_exchange(
+                accesses, plans.coarse_fine,
+                arch::state::StateSlot::Current, {1}, token) == token,
+            "CUDA coarse_fine phase failed");
+    for (std::size_t group = 0; group < plans.same_level_corners.size(); ++group) {
+        std::vector<arch::backend::BackendStateAccess> level_accesses;
+        for (const auto idx : plans.level_indices[group])
+            level_accesses.push_back(accesses[idx]);
+        require(backend->execute_same_level_exchange(
+                    level_accesses, plans.same_level_corners[group],
+                    arch::state::StateSlot::Current, {1}, token) == token,
+                "CUDA same_level_corners phase failed");
+    }
+
+    std::vector<FluidState> actual(active.size());
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        actual[index] = control.pool->GetBlock(active[index]).fluid_state;
+        backend->enqueue_materialize_host_current(
+            accesses[index], arch::state::StateRegion::Interior, transfer_view(actual[index]));
+        backend->enqueue_materialize_host_current(
+            accesses[index], arch::state::StateRegion::Ghost, transfer_view(actual[index]));
+    }
+    backend->quiesce();
+
+    control.ghost_exchange.ExecuteExchange(
+        control.pool, control.tree, dimension, &amr::Block::fluid_state, handles);
+
+    for (std::size_t index = 0; index < active.size(); ++index) {
+        const auto& block = control.pool->GetBlock(active[index]);
+        const auto& g = block.grid;
+        for (int k = 0; k < g.GetTotalZ(); ++k) {
+            for (int j = 0; j < g.GetTotalY(); ++j) {
+                for (int i = 0; i < g.GetTotalX(); ++i) {
+                    const int c = g.GetIndex(i, j, k);
+                    require(block.fluid_state.rho[c] > 0.0,
+                            "periodic mixed-corner halo retained poisoned sentinel");
+                }
+            }
+        }
+        compare_state(block.fluid_state, actual[index], dimension,
+                      arch::state::StateSlot::Current, index);
+    }
+}
+
+void run_sector_corners(amr::test::Sector sector)
+{
+    const auto config = amr::test::sector_config(sector);
+    const int dim = config.grid.dim;
+    amr::AMRControl control(12, dim);
+    amr::test::seed_sector(control, config);
+    SpeciesManager species;
+    species.add_species("light", 1., 1., 1.4, 1.);
+    species.add_species("heavy", 4., 2., 1.4, 1.);
+    IdealGas eos(1.4,species);
+    RunState start{};
+    start.repairs.reset(2);
+    SimulationController clock(config, start);
+    BCHandler bc(config);
+    bc.bind(eos, species);
+    arch::driver::DriverRuntime runtime(control, bc, config, species, clock);
+    runtime.initialize_topology();
+    const auto bindings = runtime.prepare_backend_bindings();
+    runtime.install_backend(arch::cuda::make_cuda_backend(bindings, 0, make_launch_config(), species, eos));
+    runtime.upload_initial_state();
+    auto context = runtime.stage_context();
+    arch::scheduler::publish_completed_interior(context,runtime.handles(),arch::state::StateSlot::Current);
+    const auto before = runtime.backend()->counters().kernel_count;
+    runtime.materialize_current_for_host();
+    require(runtime.backend()->counters().kernel_count > before, "sector test skipped GPU exchange");
+    amr::test::check_sector_corner(control, sector);
+    std::cout << "CUDA_SECTOR_CORNER_PASS dim=" << dim << " sector=" << static_cast<int>(sector) << '\n';
+}
+
+void run_wall_corner_and_curvilinear_seam_runtime_parity()
+{
+    // 1. 2D & 3D coarse-fine x physical outer wall (Reflecting, Outflow, and User
+    // in both Hydro and Diffusion purposes) Host vs CUDA DriverRuntime parity.
+    for (const int dim : {2, 3}) {
+        for (const std::string wall_type : {"reflecting", "outflow", "user"}) {
+            SimConfig cfg{};
+            cfg.grid.dim = dim;
+            cfg.grid.geometry = "cartesian";
+            cfg.grid.nblockx1 = 2;
+            cfg.grid.nblockx2 = 1;
+            cfg.grid.nblockx3 = dim == 3 ? 1 : 0;
+            cfg.grid.x1_min = 0.0; cfg.grid.x1_max = 2.0;
+            cfg.grid.x2_min = 0.0; cfg.grid.x2_max = 1.0;
+            cfg.grid.x3_min = 0.0; cfg.grid.x3_max = 1.0;
+            cfg.grid.amr_max_blocks = 32;
+            cfg.grid.x1l_boundary_type = cfg.grid.x1r_boundary_type = "outflow";
+            cfg.grid.x2l_boundary_type = "outflow";
+            cfg.grid.x2r_boundary_type = wall_type;
+            cfg.grid.x3l_boundary_type = "outflow";
+            cfg.grid.x3r_boundary_type = dim == 3 ? wall_type : "periodic";
+            cfg.amr.lrefinemin = 0;
+            cfg.amr.lrefinemax = 1;
+            cfg.numerics.sml_rho = 1.0e-24;
+            cfg.numerics.min_eint = 1.0e-14;
+            cfg.numerics.max_eint = 1.0e10;
+            cfg.physics.diffusion.use_diffusion = true;
+            cfg.physics.diffusion.use_viscous_diffusion = true;
+            cfg.physics.diffusion.use_thermal_diffusion = true;
+            cfg.physics.diffusion.nu_visc = 0.05;
+            cfg.physics.diffusion.alpha_therm = 0.02;
+            cfg.physics.diffusion.integrator = "RKL2";
+
+            SpeciesManager species;
+            species.add_species("light", 1.0, 1.0, 1.4, 1.0);
+            species.add_species("heavy", 4.0, 2.0, 1.4, 1.0);
+            IdealGas eos(1.4, species);
+
+            arch::boundary::ResolvedUserBoundaries callbacks;
+            if (wall_type == "user") {
+                callbacks.identity = "cuda-coarse-fine-wall-corner-user-bc";
+                callbacks.physical =
+                    [](const arch::boundary::PhysicalBoundaryContext& ctx) {
+                        arch::boundary::PhysicalBoundaryData out;
+                        if (ctx.purpose == arch::boundary::BoundaryPurpose::Hydro) {
+                            auto wall = ctx.interior;
+                            if (ctx.axis == arch::boundary::BoundaryAxis::X2)
+                                wall.v = -ctx.interior.v;
+                            if (ctx.axis == arch::boundary::BoundaryAxis::X3)
+                                wall.w = -ctx.interior.w;
+                            out.hydro = std::move(wall);
+                        } else if (ctx.purpose == arch::boundary::BoundaryPurpose::Diffusion) {
+                            out.temperature = {arch::boundary::ScalarBoundaryKind::Value, 400.0};
+                            out.velocity[0] = {arch::boundary::ScalarBoundaryKind::NormalGradient, 0.0};
+                            out.velocity[1] = {arch::boundary::ScalarBoundaryKind::Value, 0.0};
+                        }
+                        return out;
+                    };
+            }
+
+            const auto init_control = [&](amr::AMRControl& ctrl) {
+                std::vector<int> lv;
+                std::vector<std::uint32_t> lx, ly, lz;
+                const int cz_max = dim == 3 ? 2 : 1;
+                for (int ck = 0; ck < cz_max; ++ck)
+                    for (int cj = 0; cj < 2; ++cj)
+                        for (int ci = 0; ci < 2; ++ci) {
+                            lv.push_back(1);
+                            lx.push_back(static_cast<std::uint32_t>(ci));
+                            ly.push_back(static_cast<std::uint32_t>(cj));
+                            lz.push_back(static_cast<std::uint32_t>(ck));
+                        }
+                lv.push_back(0);
+                lx.push_back(1); ly.push_back(0); lz.push_back(0);
+                ctrl.tree->LoadLeafGrid(cfg, 2, lv, lx, ly, lz);
+                ctrl.flux_register.EnsureSpecies(2);
+                for (const int id : ctrl.tree->GetActiveBlocks()) {
+                    auto& b = ctrl.pool->GetBlock(id);
+                    const auto& g = b.grid;
+                    const double ux = (b.level == 0) ? 2.0 : 1.0;
+                    const double x0 = (b.level == 0) ? 0.25 : 0.75;
+                    b.fluid_state.stage_repairs.reset(2);
+                    std::fill(b.fluid_state.rho.begin(), b.fluid_state.rho.end(), -333.0);
+                    for (int k = g.Ks(); k < g.Ke(); ++k)
+                        for (int j = g.Js(); j < g.Je(); ++j)
+                            for (int i = g.Is(); i < g.Ie(); ++i) {
+                                const int c = g.GetIndex(i, j, k);
+                                b.fluid_state.set(c, {1.0, ux, 0.0, 0.0, 10.0 + 0.5 * ux * ux});
+                                b.fluid_state.enuc_rate[c] = 0.0;
+                                b.fluid_state.X(0, c) = x0;
+                                b.fluid_state.X(1, c) = 1.0 - x0;
+                            }
+                }
+            };
+
+            amr::AMRControl host_ctrl(32, dim), cuda_ctrl(32, dim);
+            init_control(host_ctrl);
+            init_control(cuda_ctrl);
+
+            RunState hs{}, cs{};
+            hs.repairs.reset(2); cs.repairs.reset(2);
+            hs.time = cs.time = 0.5;
+            SimulationController h_sc(cfg, hs), c_sc(cfg, cs);
+            BCHandler h_bc(cfg, callbacks), c_bc(cfg, callbacks);
+            h_bc.bind(eos, species);
+            c_bc.bind(eos, species);
+
+            arch::driver::DriverRuntime h_rt(host_ctrl, h_bc, cfg, species, h_sc, callbacks);
+            arch::driver::DriverRuntime c_rt(cuda_ctrl, c_bc, cfg, species, c_sc, callbacks);
+            h_rt.initialize_topology();
+            c_rt.initialize_topology();
+
+            auto base_launch = make_launch_config();
+            base_launch.plan.diffusion_integrator = arch::dispatch::DiffusionIntegratorId::Rkl2;
+            const auto launch = arch::cuda::make_cuda_launch_config(base_launch.plan, cfg);
+            const auto bindings = c_rt.prepare_backend_bindings();
+            c_rt.install_backend(
+                arch::cuda::make_cuda_backend(bindings, 0, launch, species, eos));
+            c_rt.upload_initial_state();
+
+            for (const auto purpose : {arch::boundary::BoundaryPurpose::Hydro,
+                                       arch::boundary::BoundaryPurpose::Diffusion}) {
+                // Poison both Host and Device ghosts and publish a new Device interior
+                // version so ensure_fluid_ghosts MUST execute the real GPU pipeline!
+                const auto& c_act = cuda_ctrl.tree->GetActiveBlocks();
+                for (std::size_t idx = 0; idx < c_act.size(); ++idx) {
+                    auto& b = cuda_ctrl.pool->GetBlock(c_act[idx]);
+                    const auto& g = b.grid;
+                    for (int k = 0; k < g.GetTotalZ(); ++k)
+                        for (int j = 0; j < g.GetTotalY(); ++j)
+                            for (int i = 0; i < g.GetTotalX(); ++i) {
+                                if (i >= g.Is() && i < g.Ie()
+                                    && j >= g.Js() && j < g.Je()
+                                    && k >= g.Ks() && k < g.Ke()) continue;
+                                const int c = g.GetIndex(i, j, k);
+                                b.fluid_state.rho[c] = -888.0;
+                                b.fluid_state.mom_u[c] = -888.0;
+                            }
+                    c_rt.backend()->enqueue_upload_slot(
+                        c_rt.backend_access(idx, arch::state::StateSlot::Current),
+                        arch::state::StateRegion::Ghost, transfer_view(b.fluid_state));
+                }
+                c_rt.backend()->quiesce();
+                auto dev_ctx = c_rt.stage_context();
+                const auto witness = dev_ctx.clock.next_publication();
+                for (const auto h : c_rt.handles()) {
+                    dev_ctx.ledger.publish_interior(
+                        {h, arch::state::StateSlot::Current},
+                        arch::state::ExecutionSide::Device,
+                        witness.version, witness.completion);
+                }
+
+                const auto before_kernels = c_rt.backend()->counters().kernel_count;
+                h_rt.ensure_fluid_ghosts(arch::state::StateSlot::Current, 0.5, purpose);
+                c_rt.ensure_fluid_ghosts(arch::state::StateSlot::Current, 0.5, purpose);
+                require(c_rt.backend()->counters().kernel_count > before_kernels,
+                        "CUDA wall-corner test did not launch device boundary/exchange kernels");
+                c_bc.configure_stage(0.5, purpose);
+                c_rt.materialize_current_for_host();
+
+                const auto& h_act = host_ctrl.tree->GetActiveBlocks();
+                for (std::size_t idx = 0; idx < h_act.size(); ++idx) {
+                    compare_state(host_ctrl.pool->GetBlock(h_act[idx]).fluid_state,
+                                  cuda_ctrl.pool->GetBlock(c_act[idx]).fluid_state,
+                                  dim, arch::state::StateSlot::Current, idx);
+                }
+            }
+        }
+    }
+
+    // 2. Cylindrical 2D (r, z) rigid-body rotation u_phi = Omega * r across r = 0
+    // with axial coarse-fine interface: Host vs CUDA DriverRuntime parity.
+    {
+        SimConfig cfg{};
+        cfg.grid.dim = 2;
+        cfg.grid.geometry = "cylindrical";
+        cfg.grid.nblockx1 = 1;
+        cfg.grid.nblockx2 = 2;
+        cfg.grid.nblockx3 = 0;
+        cfg.grid.x1_min = 0.0; cfg.grid.x1_max = 2.0;
+        cfg.grid.x2_min = 0.0; cfg.grid.x2_max = 2.0;
+        cfg.grid.amr_max_blocks = 16;
+        cfg.grid.x1l_boundary_type = "reflecting";
+        cfg.grid.x1r_boundary_type = "outflow";
+        cfg.grid.x2l_boundary_type = "outflow";
+        cfg.grid.x2r_boundary_type = "outflow";
+        cfg.amr.lrefinemin = 0;
+        cfg.amr.lrefinemax = 1;
+        cfg.numerics.sml_rho = 1.0e-24;
+        cfg.numerics.min_eint = 1.0e-14;
+        cfg.numerics.max_eint = 1.0e10;
+
+        SpeciesManager species;
+        species.add_species("light", 1.0, 1.0, 1.4, 1.0);
+        species.add_species("heavy", 4.0, 2.0, 1.4, 1.0);
+        IdealGas eos(1.4, species);
+
+        const auto init_cyl = [&](amr::AMRControl& ctrl) {
+            ctrl.tree->LoadLeafGrid(
+                cfg, 2, {1, 1, 1, 1, 0}, {0, 1, 0, 1, 0},
+                {0, 0, 1, 1, 1}, {0, 0, 0, 0, 0});
+            ctrl.flux_register.EnsureSpecies(2);
+            for (const int id : ctrl.tree->GetActiveBlocks()) {
+                auto& b = ctrl.pool->GetBlock(id);
+                const auto& g = b.grid;
+                b.fluid_state.stage_repairs.reset(2);
+                std::fill(b.fluid_state.rho.begin(), b.fluid_state.rho.end(), -444.0);
+                for (int j = g.Js(); j < g.Je(); ++j)
+                    for (int i = g.Is(); i < g.Ie(); ++i) {
+                        const double r = g.GetCellCenterX(i);
+                        const int c = g.GetIndex(i, j, 0);
+                        b.fluid_state.set(c, {2.0, -0.4 * r, 0.8, 3.0 * r, 30.0});
+                        b.fluid_state.enuc_rate[c] = 0.25;
+                        b.fluid_state.X(0, c) = 0.6;
+                        b.fluid_state.X(1, c) = 0.4;
+                    }
+            }
+        };
+
+        amr::AMRControl host_ctrl(16, 2), cuda_ctrl(16, 2);
+        init_cyl(host_ctrl);
+        init_cyl(cuda_ctrl);
+
+        RunState hs{}, cs{};
+        hs.repairs.reset(2); cs.repairs.reset(2);
+        SimulationController h_sc(cfg, hs), c_sc(cfg, cs);
+        BCHandler h_bc(cfg), c_bc(cfg);
+        h_bc.bind(eos, species);
+        c_bc.bind(eos, species);
+
+        arch::driver::DriverRuntime h_rt(host_ctrl, h_bc, cfg, species, h_sc);
+        arch::driver::DriverRuntime c_rt(cuda_ctrl, c_bc, cfg, species, c_sc);
+        h_rt.initialize_topology();
+        c_rt.initialize_topology();
+        const auto bindings = c_rt.prepare_backend_bindings();
+        c_rt.install_backend(
+            arch::cuda::make_cuda_backend(bindings, 0, make_launch_config(), species, eos));
+        c_rt.upload_initial_state();
+
+        const auto& c_act = cuda_ctrl.tree->GetActiveBlocks();
+        for (std::size_t idx = 0; idx < c_act.size(); ++idx) {
+            auto& b = cuda_ctrl.pool->GetBlock(c_act[idx]);
+            const auto& g = b.grid;
+            for (int j = 0; j < g.GetTotalY(); ++j)
+                for (int i = 0; i < g.GetTotalX(); ++i) {
+                    if (i >= g.Is() && i < g.Ie() && j >= g.Js() && j < g.Je()) continue;
+                    const int c = g.GetIndex(i, j, 0);
+                    b.fluid_state.rho[c] = -999.0;
+                    b.fluid_state.mom_w[c] = -999.0;
+                }
+            c_rt.backend()->enqueue_upload_slot(
+                c_rt.backend_access(idx, arch::state::StateSlot::Current),
+                arch::state::StateRegion::Ghost, transfer_view(b.fluid_state));
+        }
+        c_rt.backend()->quiesce();
+        auto dev_ctx = c_rt.stage_context();
+        const auto witness = dev_ctx.clock.next_publication();
+        for (const auto h : c_rt.handles()) {
+            dev_ctx.ledger.publish_interior(
+                {h, arch::state::StateSlot::Current},
+                arch::state::ExecutionSide::Device,
+                witness.version, witness.completion);
+        }
+
+        const auto before_kernels = c_rt.backend()->counters().kernel_count;
+        h_rt.ensure_fluid_ghosts(arch::state::StateSlot::Current, 0.0,
+                                 arch::boundary::BoundaryPurpose::Hydro);
+        c_rt.ensure_fluid_ghosts(arch::state::StateSlot::Current, 0.0,
+                                 arch::boundary::BoundaryPurpose::Hydro);
+        require(c_rt.backend()->counters().kernel_count > before_kernels,
+                "CUDA cylindrical seam test did not launch device kernels");
+        c_rt.materialize_current_for_host();
+
+        const auto& h_act = host_ctrl.tree->GetActiveBlocks();
+        for (std::size_t idx = 0; idx < h_act.size(); ++idx) {
+            compare_state(host_ctrl.pool->GetBlock(h_act[idx]).fluid_state,
+                          cuda_ctrl.pool->GetBlock(c_act[idx]).fluid_state,
+                          2, arch::state::StateSlot::Current, idx);
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -571,6 +1028,10 @@ int main()
         // The matrix above checks retired cylindrical two-dimensional topology rejection.
         run_coordinate_seam(3, "cylindrical");
         run_coordinate_seam(3, "spherical");
+        run_full_pipeline_corner_parity(2);
+        run_full_pipeline_corner_parity(3);
+        run_wall_corner_and_curvilinear_seam_runtime_parity();
+        for (const auto sector : amr::test::sectors) run_sector_corners(sector);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

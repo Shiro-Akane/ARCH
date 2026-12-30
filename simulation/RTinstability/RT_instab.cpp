@@ -39,6 +39,11 @@ class RTInstability
     int g_sp_heavy, g_sp_light;
 
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        return {{arch::preview::plane | arch::preview::volume}};
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution&)
     {

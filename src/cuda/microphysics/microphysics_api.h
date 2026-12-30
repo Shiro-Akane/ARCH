@@ -34,7 +34,8 @@ template <typename NetType, template <typename, typename, typename> class Solver
 ARCH_INLINE void execute_burn_policy_cell(
     BurnPolicyCell& cell,
     BurnOdeMatrixWorkspaceFor<MatrixExtent>& workspace,
-    const EosPolicy& eos, const BurnConfigView& burn_cfg, const NetType& network = {})
+    const EosPolicy& eos, const BurnConfigView& burn_cfg, const NetType& network = {},
+    bool shock_suppressed = false)
 {
     static_assert(MatrixExtent >= NetType::ODE_NEQ);
     cell.enuc_rate = 0.0;
@@ -55,6 +56,11 @@ ARCH_INLINE void execute_burn_policy_cell(
     cell.disposition = prepared.disposition;
     if (prepared.disposition != DriverBurn::BurnCellDisposition::Ready)
         return;
+    if (shock_suppressed)
+    {
+        cell.disposition = DriverBurn::BurnCellDisposition::ShockSuppressed;
+        return;
+    }
 
     const double burn_dt = cell.burn_dt;
     cell.dt_recommended = burn_dt;

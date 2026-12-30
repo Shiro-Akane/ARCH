@@ -135,9 +135,73 @@ ARCH_FOR_EACH_CUDA_CUSTOM_NETWORK(ARCH_DECLARE_CUDA_CUSTOM_NETWORK)
 #undef ARCH_DECLARE_CUDA_CUSTOM_NETWORK
 
 template <class PolicyTag>
+struct FluxPolicyMetadata
+{
+    static constexpr bool requires_composition_gamma = false;
+};
+
+template <>
+struct FluxPolicyMetadata<SwPolicy>
+{
+    static constexpr bool requires_composition_gamma = true;
+};
+
+template <class PolicyTag>
+struct EosPolicyMetadata
+{
+    static constexpr bool requires_external_table = false;
+    static constexpr bool requires_species = false;
+    static constexpr bool requires_stage_thermo_cache = false;
+    static constexpr bool uses_tabular_source_fingerprint = false;
+    static constexpr bool provides_composition_gamma = false;
+    static constexpr bool provides_electron_chemical_potential = false;
+};
+
+template <>
+struct EosPolicyMetadata<IdealPolicy>
+{
+    static constexpr bool requires_external_table = false;
+    static constexpr bool requires_species = false;
+    static constexpr bool requires_stage_thermo_cache = false;
+    static constexpr bool uses_tabular_source_fingerprint = false;
+    static constexpr bool provides_composition_gamma = true;
+    static constexpr bool provides_electron_chemical_potential = false;
+};
+
+template <>
+struct EosPolicyMetadata<HelmholtzPolicy>
+{
+    static constexpr bool requires_external_table = true;
+    static constexpr bool requires_species = true;
+    static constexpr bool requires_stage_thermo_cache = true;
+    static constexpr bool uses_tabular_source_fingerprint = false;
+    static constexpr bool provides_composition_gamma = false;
+    static constexpr bool provides_electron_chemical_potential = true;
+};
+
+template <>
+struct EosPolicyMetadata<Tabular3DPolicy>
+{
+    static constexpr bool requires_external_table = true;
+    static constexpr bool requires_species = true;
+    static constexpr bool requires_stage_thermo_cache = true;
+    static constexpr bool uses_tabular_source_fingerprint = true;
+    static constexpr bool provides_composition_gamma = false;
+    static constexpr bool provides_electron_chemical_potential = false;
+};
+
+template <>
+struct EosPolicyMetadata<Tabular4DPolicy> : EosPolicyMetadata<Tabular3DPolicy>
+{
+};
+
+template <class PolicyTag>
 struct NetworkPolicyMetadata
 {
     static constexpr bool supports_nse = false;
+    // Retained conservatively on weak-capable Timmes networks until a full
+    // tabular weak-process closure audit replaces the fixed Scheme-A zeroing.
+    static constexpr bool requires_electron_chemical_potential = false;
     static constexpr std::string_view nse_reason = "missing_nse_metadata";
 };
 
@@ -145,24 +209,27 @@ template <>
 struct NetworkPolicyMetadata<NoNetworkPolicy>
 {
     static constexpr bool supports_nse = false;
+    static constexpr bool requires_electron_chemical_potential = false;
     static constexpr std::string_view nse_reason = "burn_disabled";
 };
 
-#define ARCH_DECLARE_NSE_NETWORK_METADATA(TAG) \
+#define ARCH_DECLARE_NSE_NETWORK_METADATA(TAG, REQUIRES_ETA) \
     template <> struct NetworkPolicyMetadata<TAG> { \
         static constexpr bool supports_nse = true; \
+        static constexpr bool requires_electron_chemical_potential = REQUIRES_ETA; \
         static constexpr std::string_view nse_reason = "builtin_timmes"; \
     }
-ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox13Policy);
-ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox19Policy);
-ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox21Policy);
-ARCH_DECLARE_NSE_NETWORK_METADATA(Iso7Policy);
+ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox13Policy, false);
+ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox19Policy, true);
+ARCH_DECLARE_NSE_NETWORK_METADATA(Aprox21Policy, true);
+ARCH_DECLARE_NSE_NETWORK_METADATA(Iso7Policy, false);
 #undef ARCH_DECLARE_NSE_NETWORK_METADATA
 
 #ifdef ARCH_FOR_EACH_CUSTOM_NETWORK_NSE
 #define ARCH_DECLARE_CUSTOM_NETWORK_METADATA(TAG, SUPPORTED, REASON) \
     template <> struct NetworkPolicyMetadata<TAG##Policy> { \
         static constexpr bool supports_nse = SUPPORTED; \
+        static constexpr bool requires_electron_chemical_potential = false; \
         static constexpr std::string_view nse_reason = REASON; \
     };
 ARCH_FOR_EACH_CUSTOM_NETWORK_NSE(ARCH_DECLARE_CUSTOM_NETWORK_METADATA)
@@ -191,117 +258,100 @@ struct StaticRequirements
 template <class PolicyTag>
 struct PolicyRegistration;
 
-#define ARCH_REGISTER_POLICY(TAG, ID_TYPE, ID_VALUE, DEFAULT_VALUE, CPU_BINDING, CUDA_BINDING, GHOST, LAYOUT, ...) \
+// Lexical canonical names and accepted configuration aliases are owned solely
+// by src/core/policy/PolicyIds.h; PolicyRegistration binds execution types and
+// static resource requirements without duplicating policy string tables.
+#define ARCH_REGISTER_POLICY(TAG, ID_TYPE, ID_VALUE, DEFAULT_VALUE, CPU_BINDING, CUDA_BINDING, GHOST, LAYOUT) \
     template <> struct PolicyRegistration<TAG> { \
         using IdType = ID_TYPE; \
         static constexpr ID_TYPE id = ID_VALUE; \
-        inline static constexpr std::string_view names[] = {__VA_ARGS__}; \
-        inline static constexpr std::string_view parse_names[] = {__VA_ARGS__}; \
+        static constexpr std::span<const std::string_view> names = policy_canonical_names(ID_VALUE); \
+        static constexpr std::span<const std::string_view> parse_names = policy_parse_names(ID_VALUE); \
         static constexpr bool is_default = DEFAULT_VALUE; \
         using CpuBinding = CPU_BINDING; \
         using CudaBinding = CUDA_BINDING; \
         static constexpr StaticRequirements requirements{GHOST, LAYOUT, 0, 0}; \
+        static_assert(!names.empty(), "registered policy requires a canonical name in PolicyIds.h"); \
     }
 
 ARCH_REGISTER_POLICY(VlPolicy, FluxId, FluxId::Vl, false, CpuVlBinding, CudaVlBinding,
-                     0, StateLayoutRequirement::HydroConserved, "vl", "vanleer");
+                     0, StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(SwPolicy, FluxId, FluxId::Sw, false, CpuSwBinding, CudaSwBinding,
-                     0, StateLayoutRequirement::HydroConserved, "sw", "stegerwarming");
+                     0, StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(RoePolicy, FluxId, FluxId::Roe, false, CpuRoeBinding, CudaRoeBinding,
-                     0, StateLayoutRequirement::HydroConserved, "roe");
+                     0, StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(HllPolicy, FluxId, FluxId::Hll, false, CpuHllBinding, CudaHllBinding,
-                     0, StateLayoutRequirement::HydroConserved, "hll");
+                     0, StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(HllcPolicy, FluxId, FluxId::Hllc, true, CpuHllcBinding, CudaHllcBinding,
-                     0, StateLayoutRequirement::HydroConserved, "hllc");
+                     0, StateLayoutRequirement::HydroConserved);
 
 ARCH_REGISTER_POLICY(PcmPolicy, ReconstructionId, ReconstructionId::Pcm, true,
                      CpuPcmBinding, CudaPcmBinding, 1,
-                     StateLayoutRequirement::HydroConserved, "pcm", "donor_cell");
+                     StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(MusclPolicy, ReconstructionId, ReconstructionId::Muscl, false,
                      CpuMusclBinding, CudaMusclBinding, 2,
-                     StateLayoutRequirement::HydroConserved, "plm", "muscl");
+                     StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(PpmPolicy, ReconstructionId, ReconstructionId::Ppm, false,
                      CpuPpmBinding, CudaPpmBinding, 3,
-                     StateLayoutRequirement::HydroConserved, "ppm");
+                     StateLayoutRequirement::HydroConserved);
 
 ARCH_REGISTER_POLICY(MinModPolicy, LimiterId, LimiterId::MinMod, true,
                      CpuMinModBinding, CudaMinModBinding, 0,
-                     StateLayoutRequirement::HydroConserved, "minmod");
+                     StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(McPolicy, LimiterId, LimiterId::Mc, false,
                      CpuMcBinding, CudaMcBinding, 0,
-                     StateLayoutRequirement::HydroConserved, "mc");
+                     StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(SuperBeePolicy, LimiterId, LimiterId::SuperBee, false,
                      CpuSuperBeeBinding, CudaSuperBeeBinding, 0,
-                     StateLayoutRequirement::HydroConserved, "superbee");
+                     StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(VanLeerLimiterPolicy, LimiterId, LimiterId::VanLeer, false,
                      CpuVanLeerLimiterBinding, CudaVanLeerLimiterBinding, 0,
-                     StateLayoutRequirement::HydroConserved, "vanleer");
+                     StateLayoutRequirement::HydroConserved);
 
 ARCH_REGISTER_POLICY(EulerPolicy, TimeIntegratorId, TimeIntegratorId::Euler, false,
                      CpuEulerBinding, CudaEulerBinding, 0,
-                     StateLayoutRequirement::HydroConserved, "euler", "rk1");
+                     StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(Rk2Policy, TimeIntegratorId, TimeIntegratorId::Rk2, true,
                      CpuRk2Binding, CudaRk2Binding, 0,
-                     StateLayoutRequirement::HydroConserved, "rk2", "ssprk2");
+                     StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(Rk3Policy, TimeIntegratorId, TimeIntegratorId::Rk3, false,
                      CpuRk3Binding, CudaRk3Binding, 0,
-                     StateLayoutRequirement::HydroConserved, "rk3", "ssprk3");
+                     StateLayoutRequirement::HydroConserved);
 
 ARCH_REGISTER_POLICY(IdealPolicy, EosId, EosId::Ideal, true,
                      CpuIdealBinding, CudaIdealBinding, 0,
-                     StateLayoutRequirement::HydroConserved, "ideal");
+                     StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(HelmholtzPolicy, EosId, EosId::Helmholtz, false,
                      CpuHelmholtzBinding, CudaHelmholtzBinding, 0,
-                     StateLayoutRequirement::HydroConserved, "helmholtz");
-template <> struct PolicyRegistration<Tabular3DPolicy> {
-    using IdType = EosId;
-    static constexpr EosId id = EosId::Tabular3D;
-    inline static constexpr std::string_view names[]{"tabular3d"};
-    inline static constexpr std::string_view parse_names[]{"tabular"};
-    static constexpr bool is_default = false;
-    using CpuBinding = CpuTabular3DBinding;
-    using CudaBinding = CudaTabular3DBinding;
-    static constexpr StaticRequirements requirements{
-        0, StateLayoutRequirement::HydroConserved, 0, 0};
-};
-template <> struct PolicyRegistration<Tabular4DPolicy> {
-    using IdType = EosId;
-    static constexpr EosId id = EosId::Tabular4D;
-    inline static constexpr std::string_view names[]{"tabular4d"};
-    inline static constexpr std::array<std::string_view, 0> parse_names{};
-    static constexpr bool is_default = false;
-    using CpuBinding = CpuTabular4DBinding;
-    using CudaBinding = CudaTabular4DBinding;
-    static constexpr StaticRequirements requirements{
-        0, StateLayoutRequirement::HydroConserved, 0, 0};
-};
+                     StateLayoutRequirement::HydroConserved);
+ARCH_REGISTER_POLICY(Tabular3DPolicy, EosId, EosId::Tabular3D, false,
+                     CpuTabular3DBinding, CudaTabular3DBinding, 0,
+                     StateLayoutRequirement::HydroConserved);
+ARCH_REGISTER_POLICY(Tabular4DPolicy, EosId, EosId::Tabular4D, false,
+                     CpuTabular4DBinding, CudaTabular4DBinding, 0,
+                     StateLayoutRequirement::HydroConserved);
 
 ARCH_REGISTER_POLICY(NoNetworkPolicy, NetworkId, NetworkId::None, true,
                      CpuNoNetworkBinding, CudaNoNetworkBinding, 0,
-                     StateLayoutRequirement::None, "none");
+                     StateLayoutRequirement::None);
 ARCH_REGISTER_POLICY(Aprox13Policy, NetworkId, NetworkId::Aprox13, false,
                      CpuAprox13Binding, CudaAprox13Binding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions | StateLayoutRequirement::EnucDiagnostic,
-                     "aprox13");
+                     StateLayoutRequirement::SpeciesMassFractions | StateLayoutRequirement::EnucDiagnostic);
 ARCH_REGISTER_POLICY(Aprox19Policy, NetworkId, NetworkId::Aprox19, false,
                      CpuAprox19Binding, CudaAprox19Binding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions | StateLayoutRequirement::EnucDiagnostic,
-                     "aprox19");
+                     StateLayoutRequirement::SpeciesMassFractions | StateLayoutRequirement::EnucDiagnostic);
 ARCH_REGISTER_POLICY(Aprox21Policy, NetworkId, NetworkId::Aprox21, false,
                      CpuAprox21Binding, CudaAprox21Binding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions | StateLayoutRequirement::EnucDiagnostic,
-                     "aprox21");
+                     StateLayoutRequirement::SpeciesMassFractions | StateLayoutRequirement::EnucDiagnostic);
 ARCH_REGISTER_POLICY(Iso7Policy, NetworkId, NetworkId::Iso7, false,
                      CpuIso7Binding, CudaIso7Binding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions | StateLayoutRequirement::EnucDiagnostic,
-                     "iso7");
+                     StateLayoutRequirement::SpeciesMassFractions | StateLayoutRequirement::EnucDiagnostic);
 
 #define ARCH_REGISTER_CPU_ONLY_CUSTOM_NETWORK(TAG, VALUE, NAME, TYPE) \
     ARCH_REGISTER_POLICY(TAG##Policy, NetworkId, NetworkId::TAG, false, \
                          Cpu##TAG##Binding, AbsentBinding, 0, \
                          StateLayoutRequirement::SpeciesMassFractions | \
-                             StateLayoutRequirement::EnucDiagnostic, \
-                         NAME);
+                             StateLayoutRequirement::EnucDiagnostic);
 ARCH_FOR_EACH_CPU_ONLY_CUSTOM_NETWORK(
     ARCH_REGISTER_CPU_ONLY_CUSTOM_NETWORK)
 #undef ARCH_REGISTER_CPU_ONLY_CUSTOM_NETWORK
@@ -310,30 +360,29 @@ ARCH_FOR_EACH_CPU_ONLY_CUSTOM_NETWORK(
     ARCH_REGISTER_POLICY(TAG##Policy, NetworkId, NetworkId::TAG, false, \
                          Cpu##TAG##Binding, Cuda##TAG##Binding, 0, \
                          StateLayoutRequirement::SpeciesMassFractions | \
-                             StateLayoutRequirement::EnucDiagnostic, \
-                         NAME);
+                             StateLayoutRequirement::EnucDiagnostic);
 ARCH_FOR_EACH_CUDA_CUSTOM_NETWORK(ARCH_REGISTER_CUDA_CUSTOM_NETWORK)
 #undef ARCH_REGISTER_CUDA_CUSTOM_NETWORK
 
 ARCH_REGISTER_POLICY(NoOdePolicy, OdeSolverId, OdeSolverId::None, true,
                      CpuNoOdeBinding, CudaNoOdeBinding, 0,
-                     StateLayoutRequirement::None, "none");
+                     StateLayoutRequirement::None);
 ARCH_REGISTER_POLICY(BeNrPolicy, OdeSolverId, OdeSolverId::BeNr, false,
                      CpuBeNrBinding, CudaBeNrBinding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions, "be_nr", "be-nr");
+                     StateLayoutRequirement::SpeciesMassFractions);
 ARCH_REGISTER_POLICY(BdPolicy, OdeSolverId, OdeSolverId::Bd, false,
                      CpuBdBinding, CudaBdBinding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions, "bd");
+                     StateLayoutRequirement::SpeciesMassFractions);
 ARCH_REGISTER_POLICY(Ros4Policy, OdeSolverId, OdeSolverId::Ros4, false,
                      CpuRos4Binding, CudaRos4Binding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions, "ros4");
+                     StateLayoutRequirement::SpeciesMassFractions);
 
 ARCH_REGISTER_POLICY(NoLinearPolicy, LinearSolverId, LinearSolverId::None, true,
                      CpuNoLinearBinding, CudaNoLinearBinding, 0,
-                     StateLayoutRequirement::None, "none");
+                     StateLayoutRequirement::None);
 ARCH_REGISTER_POLICY(DenseLuPolicy, LinearSolverId, LinearSolverId::DenseLu, false,
                      CpuDenseLuBinding, CudaDenseLuBinding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions, "denselu", "dense_lu");
+                     StateLayoutRequirement::SpeciesMassFractions);
 #ifndef ARCH_HAS_KLU
 #define ARCH_HAS_KLU 0
 #endif
@@ -341,7 +390,7 @@ using CpuSparseKluBuildBinding = std::conditional_t<
     (ARCH_HAS_KLU != 0), CpuSparseKluBinding, AbsentBinding>;
 ARCH_REGISTER_POLICY(SparseKluPolicy, LinearSolverId, LinearSolverId::SparseKlu, false,
                      CpuSparseKluBuildBinding, AbsentBinding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions, "sparseklu", "sparse_klu");
+                     StateLayoutRequirement::SpeciesMassFractions);
 #ifndef ARCH_HAS_CUDSS_PROVIDER
 #define ARCH_HAS_CUDSS_PROVIDER 0
 #endif
@@ -349,17 +398,17 @@ using CudaCuDssProviderBinding = std::conditional_t<
     (ARCH_HAS_CUDSS_PROVIDER != 0), CudaCuDssBinding, AbsentBinding>;
 ARCH_REGISTER_POLICY(CuDssPolicy, LinearSolverId, LinearSolverId::CuDss, false,
                      AbsentBinding, CudaCuDssProviderBinding, 0,
-                     StateLayoutRequirement::SpeciesMassFractions, "cudss", "cu_dss");
+                     StateLayoutRequirement::SpeciesMassFractions);
 
 ARCH_REGISTER_POLICY(NoDiffusionPolicy, DiffusionIntegratorId, DiffusionIntegratorId::None, true,
                      CpuNoDiffusionBinding, CudaNoDiffusionBinding, 0,
-                     StateLayoutRequirement::None, "none");
+                     StateLayoutRequirement::None);
 ARCH_REGISTER_POLICY(Rkl1Policy, DiffusionIntegratorId, DiffusionIntegratorId::Rkl1, false,
                      CpuRkl1Binding, CudaRkl1Binding, 0,
-                     StateLayoutRequirement::HydroConserved, "rkl1");
+                     StateLayoutRequirement::HydroConserved);
 ARCH_REGISTER_POLICY(Rkl2Policy, DiffusionIntegratorId, DiffusionIntegratorId::Rkl2, false,
                      CpuRkl2Binding, CudaRkl2Binding, 0,
-                     StateLayoutRequirement::HydroConserved, "rkl2");
+                     StateLayoutRequirement::HydroConserved);
 
 #undef ARCH_REGISTER_POLICY
 
@@ -387,6 +436,18 @@ using LinearSolverPolicies = TypeList<LinearSolverId, UnknownPolicyBehavior::Err
 using DiffusionIntegratorPolicies = TypeList<DiffusionIntegratorId, UnknownPolicyBehavior::Error,
     NoDiffusionPolicy, Rkl1Policy, Rkl2Policy>;
 
+struct PolicyCapabilities
+{
+    bool requires_composition_gamma = false;
+    bool requires_external_table = false;
+    bool requires_species = false;
+    bool requires_stage_thermo_cache = false;
+    bool uses_tabular_source_fingerprint = false;
+    bool provides_composition_gamma = false;
+    bool provides_electron_chemical_potential = false;
+    bool requires_electron_chemical_potential = false;
+};
+
 template <class Id>
 struct PolicyDescriptor
 {
@@ -399,6 +460,7 @@ struct PolicyDescriptor
     std::size_t auxiliary_equations;
     StaticRequirements requirements;
     std::string_view nse_reason;
+    PolicyCapabilities capabilities{};
 };
 
 template <class Registration>
@@ -412,7 +474,16 @@ consteval auto describe_policy()
         NetworkPolicyMetadata<Registration>::supports_nse,
         NetworkAuxiliaryState<Registration>::value,
         Data::requirements,
-        NetworkPolicyMetadata<Registration>::nse_reason};
+        NetworkPolicyMetadata<Registration>::nse_reason,
+        PolicyCapabilities{
+            FluxPolicyMetadata<Registration>::requires_composition_gamma,
+            EosPolicyMetadata<Registration>::requires_external_table,
+            EosPolicyMetadata<Registration>::requires_species,
+            EosPolicyMetadata<Registration>::requires_stage_thermo_cache,
+            EosPolicyMetadata<Registration>::uses_tabular_source_fingerprint,
+            EosPolicyMetadata<Registration>::provides_composition_gamma,
+            EosPolicyMetadata<Registration>::provides_electron_chemical_potential,
+            NetworkPolicyMetadata<Registration>::requires_electron_chemical_potential}};
 }
 
 template <class List>
@@ -442,27 +513,6 @@ constexpr std::string_view canonical_policy_name(
     for (const auto& descriptor : descriptors)
         if (descriptor.id == id) return descriptor.canonical_name;
     return {};
-}
-
-template <class T>
-struct ParseResult
-{
-    T value{};
-    bool ok = false;
-    std::string_view error{};
-};
-
-constexpr char ascii_lower(char value) noexcept
-{
-    return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
-}
-
-constexpr bool ascii_iequals(std::string_view left, std::string_view right) noexcept
-{
-    if (left.size() != right.size()) return false;
-    for (std::size_t i = 0; i < left.size(); ++i)
-        if (ascii_lower(left[i]) != ascii_lower(right[i])) return false;
-    return true;
 }
 
 template <class Registration>
@@ -540,11 +590,84 @@ constexpr bool policy_cuda_supported(typename List::id_type id) noexcept
     return false;
 }
 
-constexpr bool network_supports_nse(NetworkId id) noexcept
+constexpr bool flux_requires_composition_gamma(FluxId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<FluxPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_composition_gamma;
+    return false;
+}
+
+constexpr bool eos_requires_external_table(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_external_table;
+    return false;
+}
+
+constexpr bool eos_requires_species(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_species;
+    return false;
+}
+
+constexpr bool eos_requires_stage_thermo_cache(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_stage_thermo_cache;
+    return false;
+}
+
+constexpr bool eos_uses_tabular_source_fingerprint(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.uses_tabular_source_fingerprint;
+    return false;
+}
+
+constexpr bool eos_provides_composition_gamma(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.provides_composition_gamma;
+    return false;
+}
+
+constexpr bool eos_provides_electron_chemical_potential(EosId id) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (descriptor.id == id)
+            return descriptor.capabilities.provides_electron_chemical_potential;
+    return false;
+}
+
+constexpr bool eos_name_requires_external_table(std::string_view canonical_name) noexcept
+{
+    constexpr auto descriptors = make_policy_descriptors<EosPolicies>();
+    for (const auto& descriptor : descriptors)
+        if (ascii_iequals(descriptor.canonical_name, canonical_name))
+            return descriptor.capabilities.requires_external_table;
+    return true;
+}
+
+constexpr bool network_requires_electron_chemical_potential(NetworkId id) noexcept
 {
     constexpr auto descriptors = make_policy_descriptors<NetworkPolicies>();
     for (const auto& descriptor : descriptors)
-        if (descriptor.id == id) return descriptor.supports_nse;
+        if (descriptor.id == id)
+            return descriptor.capabilities.requires_electron_chemical_potential;
     return false;
 }
 
@@ -584,62 +707,6 @@ constexpr StaticRequirements static_requirements_for(typename List::id_type id) 
     for (const auto& descriptor : descriptors)
         if (descriptor.id == id) return descriptor.requirements;
     return {};
-}
-
-inline ParseResult<ComputeBackend> parse_compute_backend(std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "cpu")) return {ComputeBackend::Cpu, true, {}};
-    if (ascii_iequals(value, "cuda")) return {ComputeBackend::Cuda, true, {}};
-    if (ascii_iequals(value, "auto")) return {ComputeBackend::Auto, true, {}};
-    return {{}, false, "unknown compute backend"};
-}
-
-inline ParseResult<LinearSolverRequest> parse_linear_solver_request(
-    std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "auto"))
-        return {LinearSolverRequest::Auto, true, {}};
-    const auto parsed = parse_registered_policy<LinearSolverPolicies>(value);
-    if (!parsed.ok)
-        return {{}, false, "unknown linear solver"};
-    switch (parsed.value) {
-    case LinearSolverId::None:
-        return {LinearSolverRequest::None, true, {}};
-    case LinearSolverId::DenseLu:
-        return {LinearSolverRequest::DenseLu, true, {}};
-    case LinearSolverId::SparseKlu:
-        return {LinearSolverRequest::SparseKlu, true, {}};
-    case LinearSolverId::CuDss:
-        return {LinearSolverRequest::CuDss, true, {}};
-    }
-    return {{}, false, "unknown linear solver"};
-}
-
-inline ParseResult<GeometryId> parse_geometry(std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "cartesian")) return {GeometryId::Cartesian, true, {}};
-    if (ascii_iequals(value, "cylindrical")) return {GeometryId::Cylindrical, true, {}};
-    if (ascii_iequals(value, "spherical")) return {GeometryId::Spherical, true, {}};
-    return {{}, false, "unknown geometry"};
-}
-
-inline ParseResult<GravityId> parse_gravity(std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "none")) return {GravityId::None, true, {}};
-    if (ascii_iequals(value, "external")) return {GravityId::External, true, {}};
-    if (ascii_iequals(value, "self")) return {GravityId::Self, true, {}};
-    return {{}, false, "unknown gravity"};
-}
-
-inline ParseResult<BoundaryFeature> parse_boundary(std::string_view value) noexcept
-{
-    if (ascii_iequals(value, "periodic")) return {BoundaryFeature::Periodic, true, {}};
-    if (ascii_iequals(value, "outflow") || ascii_iequals(value, "neumann")) return {BoundaryFeature::Outflow, true, {}};
-    if (ascii_iequals(value, "reflect") || ascii_iequals(value, "reflecting"))
-        return {BoundaryFeature::Reflecting, true, {}};
-    if (ascii_iequals(value, "user") || ascii_iequals(value, "inflow") || ascii_iequals(value, "dirichlet"))
-        return {BoundaryFeature::User, true, {}};
-    return {BoundaryFeature::Unknown, false, "unknown boundary"};
 }
 
 // The public "tabular" registration selects its concrete EOS from the source.

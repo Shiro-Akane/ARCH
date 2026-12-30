@@ -41,12 +41,20 @@ struct CoordinateSeamPlan {
     std::vector<CoordinateSeamTransfer> transfers;
 };
 
+struct SplitCoordinateSeamPlan {
+    CoordinateSeamPlan pre_exchange_faces;
+    CoordinateSeamPlan post_exchange_corners;
+    CoordinateSeamPlan combined;
+    std::array<bool, 6> mapped_faces{};
+};
+
 namespace seam_detail {
 
 /** Bring a ghost center into the regular chart and record native basis flips. */
 inline std::array<double, 3> regular_position(
     std::array<double, 3> point, int dimension, GridMetrics::Geometry geometry,
-    double phi_lower, double phi_width, std::array<std::int8_t, 3>& signs)
+    double phi_lower, double phi_width, const std::array<bool, 6>& mapped_faces,
+    std::array<std::int8_t, 3>& signs)
 {
     const double pi = arch::constants::math::pi;
     const auto layout=GridMetrics::resolve_coordinate_layout(geometry,dimension);
@@ -55,7 +63,7 @@ inline std::array<double, 3> regular_position(
     const bool resolved_azimuth=layout.resolved_derivatives[azimuth];
     // Across r=0: (r,phi) -> (-r,phi+pi); for a sphere also
     // (theta,phi) -> (pi-theta,phi+pi). Basis signs follow those maps.
-    if (point[0] < 0.) {
+    if (mapped_faces[0] && point[0] < 0.) {
         point[0] = -point[0];
         // Axisymmetric basis continuation reverses ur/uphi at the radial
         // mirror, but z is unchanged. There is no resolved phi coordinate to
@@ -65,7 +73,8 @@ inline std::array<double, 3> regular_position(
         signs[azimuth] = -signs[azimuth];
         if (spherical && dimension == 3) point[1] = pi - point[1];
     }
-    if (spherical && dimension == 3) {
+    if (mapped_faces[2] || mapped_faces[3]) {
+        // Crossing r=0 may already have exchanged the two poles.
         // Across either pole: theta -> -theta or 2*pi-theta,
         // phi -> phi+pi; e_theta and e_phi reverse orientation.
         if (point[1] < 0.) {
@@ -150,23 +159,10 @@ inline void donor_stencil(const Grid& grid,
 
 } // namespace seam_detail
 
-/** Build immutable singular-face operations from the current active hierarchy.
- * Resolved angular charts keep their ordinary full-turn joins. Axisymmetric
- * cylindrical storage uses the same donor machinery for a radial parity
- * mirror, with no extra coordinate, state or reconstruction hierarchy.
- */
-inline CoordinateSeamPlan make_coordinate_seam_plan(
-    const std::shared_ptr<MemoryPool>& pool,
-    std::span<const int> active_blocks, int dimension)
-{
-    CoordinateSeamPlan plan;
-    if (active_blocks.empty() || dimension < 2 || dimension > 3) return plan;
-    const Grid& first = pool->GetBlock(active_blocks.front()).grid;
-    const bool spherical = first.geometry == "spherical";
-    if (!spherical && first.geometry != "cylindrical") return plan;
-    const auto geometry=GridMetrics::geometry_from_name(first.geometry);
-    const auto layout=GridMetrics::resolve_coordinate_layout(geometry,dimension);
-    const double pi = arch::constants::math::pi;
+// Zero area controls fluxes. A singular face owns a mapped ghost only
+// when its chart has a donor. Measure the whole hierarchy, since a leaf
+// of a full turn can itself span an arbitrarily narrow sector.
+struct CoordinateSeamDomain {
     std::array<double, 3> lower{
         std::numeric_limits<double>::infinity(),
         std::numeric_limits<double>::infinity(),
@@ -175,6 +171,65 @@ inline CoordinateSeamPlan make_coordinate_seam_plan(
         -std::numeric_limits<double>::infinity(),
         -std::numeric_limits<double>::infinity(),
         -std::numeric_limits<double>::infinity()};
+
+    void include(const Grid& grid)
+    {
+        lower[0] = std::min(lower[0], grid.x1_min);
+        upper[0] = std::max(upper[0], grid.x1_max);
+        lower[1] = std::min(lower[1], grid.x2_min);
+        upper[1] = std::max(upper[1], grid.x2_max);
+        lower[2] = std::min(lower[2], grid.x3_min);
+        upper[2] = std::max(upper[2], grid.x3_max);
+    }
+
+    std::array<bool, 6> mapped_faces(const Grid& grid) const
+    {
+        std::array<bool, 6> faces{};
+        if (grid.dim < 2 || (grid.geometry != "spherical" && grid.geometry != "cylindrical"))
+            return faces;
+        const auto geometry = GridMetrics::geometry_from_name(grid.geometry);
+        const auto layout = GridMetrics::resolve_coordinate_layout(geometry, grid.dim);
+        const int phi = layout.azimuth;
+        constexpr double pi = arch::constants::math::pi;
+        constexpr double tolerance = 64. * std::numeric_limits<double>::epsilon();
+        if (layout.resolved_derivatives[phi]
+            && std::abs((upper[phi] - lower[phi]) - 2. * pi) > tolerance * 2. * pi)
+            return faces;
+
+        // Crossing a spherical origin needs the entire reflected theta
+        // interval. A pole only needs the azimuthal shift. In a hemisphere
+        // the pole maps first, then the radial wall reflects its ghost strip.
+        const bool spherical3d = geometry == GridMetrics::Geometry::Spherical && grid.dim == 3;
+        const bool antipodal = !spherical3d
+            || std::abs((lower[1] + upper[1]) - pi) <= tolerance * pi;
+        faces[0] = antipodal && GridMetrics::IsCoordinateJoin(geometry, grid.dim, 0, lower[0]);
+        faces[2] = GridMetrics::IsCoordinateJoin(geometry, grid.dim, 1, lower[1]);
+        faces[3] = GridMetrics::IsCoordinateJoin(geometry, grid.dim, 1, upper[1]);
+        return faces;
+    }
+};
+
+/** Build immutable singular-face and transverse-corner operations from the
+ * current active hierarchy. Active-face seam cells run before same-level and
+ * coarse-fine exchange so coarse prolongation slopes near r=0 or spherical
+ * poles read basis-flipped seam ghosts; transverse seam corners intersecting
+ * interior or periodic neighbors run after corner exchange.
+ */
+inline SplitCoordinateSeamPlan make_split_coordinate_seam_plan(
+    const std::shared_ptr<MemoryPool>& pool,
+    std::span<const int> active_blocks, int dimension,
+    std::array<bool, 3> periodic_axes = {false, false, false})
+{
+    SplitCoordinateSeamPlan split;
+    if (active_blocks.empty() || dimension < 2 || dimension > 3) return split;
+    const Grid& first = pool->GetBlock(active_blocks.front()).grid;
+    const bool spherical = first.geometry == "spherical";
+    if (!spherical && first.geometry != "cylindrical") return split;
+    const auto geometry=GridMetrics::geometry_from_name(first.geometry);
+    const auto layout=GridMetrics::resolve_coordinate_layout(geometry,dimension);
+    CoordinateSeamDomain domain;
+    const auto& lower = domain.lower;
+    const auto& upper = domain.upper;
     std::array<int, 3> root_blocks{first.nblockx1, first.nblockx2,
                                     first.nblockx3};
     int max_level = 0;
@@ -183,27 +238,17 @@ inline CoordinateSeamPlan make_coordinate_seam_plan(
         const Grid& grid = block.grid;
         if (grid.geometry != first.geometry || grid.dim != dimension)
             throw std::invalid_argument("Coordinate seam blocks disagree on geometry");
-        lower[0] = std::min(lower[0], grid.x1_min);
-        upper[0] = std::max(upper[0], grid.x1_max);
-        lower[1] = std::min(lower[1], grid.x2_min);
-        upper[1] = std::max(upper[1], grid.x2_max);
-        lower[2] = std::min(lower[2], grid.x3_min);
-        upper[2] = std::max(upper[2], grid.x3_max);
+        domain.include(grid);
         max_level = std::max(max_level, block.level);
     }
-    const bool origin = lower[0] == 0.;
-    const bool north = spherical && dimension == 3 && lower[1] == 0.;
-    const bool south = spherical && dimension == 3
-        && GridMetrics::IsCoordinateJoin(GridMetrics::Geometry::Spherical,dimension,1,upper[1]);
-    if (!origin && !north && !south) return plan;
+    split.mapped_faces = domain.mapped_faces(first);
+    const bool origin = split.mapped_faces[0];
+    const bool north = split.mapped_faces[2];
+    const bool south = split.mapped_faces[3];
+    if (!origin && !north && !south) return split;
     const int azimuth=layout.azimuth;
     const bool resolved_azimuth=layout.resolved_derivatives[azimuth];
     const double phi_width=resolved_azimuth?upper[azimuth]-lower[azimuth]:0.;
-    // A partial wedge is still a valid pre-existing Hydro boundary problem.
-    // Only full turns have a physical phi+pi donor. Explicit potential
-    // boundaries may use sectors, whose regularity does not imply this join.
-    if (resolved_azimuth &&
-        std::abs(phi_width - 2. * pi) > 64.*std::numeric_limits<double>::epsilon()*2.*pi) return plan;
 
     // Leaf lookup is needed for a singular full-turn chart. Ordinary curved
     // domains retain their previous construction cost.
@@ -217,7 +262,19 @@ inline CoordinateSeamPlan make_coordinate_seam_plan(
             throw std::invalid_argument("Coordinate seam has duplicate active leaf");
     }
 
-    const auto append = [&](int destination_id, int i, int j, int k) {
+    const auto wrap_periodic_axis = [&](int axis, double value) -> double {
+        const double width = upper[axis] - lower[axis];
+        if (!(width > 0.)) return value;
+        double wrapped = lower[axis]
+            + std::fmod(std::fmod(value - lower[axis], width) + width, width);
+        if (wrapped >= upper[axis])
+            wrapped = std::nextafter(upper[axis], lower[axis]);
+        if (wrapped < lower[axis])
+            wrapped = lower[axis];
+        return wrapped;
+    };
+
+    const auto make_transfer = [&](int destination_id, int i, int j, int k) {
         const Grid& grid = pool->GetBlock(destination_id).grid;
         CoordinateSeamTransfer transfer;
         transfer.destination_id = destination_id;
@@ -225,36 +282,128 @@ inline CoordinateSeamPlan make_coordinate_seam_plan(
         const std::array<double, 3> ghost{
             grid.GetCellCenterX(i), grid.GetCellCenterY(j),
             grid.GetCellCenterZ(k)};
-        const auto mapped = seam_detail::regular_position(ghost, dimension,
-            geometry, resolved_azimuth?lower[azimuth]:0., phi_width, transfer.momentum_sign);
+        auto mapped = seam_detail::regular_position(ghost, dimension,
+            geometry, resolved_azimuth ? lower[azimuth] : 0., phi_width,
+            split.mapped_faces, transfer.momentum_sign);
+        for (int axis = 0; axis < dimension; ++axis) {
+            if (periodic_axes[axis] && !(resolved_azimuth && axis == azimuth))
+                mapped[axis] = wrap_periodic_axis(axis, mapped[axis]);
+        }
         transfer.source_id = seam_detail::locate_donor(leaves, mapped,
             lower, upper, root_blocks, dimension, max_level);
         seam_detail::donor_stencil(
             pool->GetBlock(transfer.source_id).grid, mapped, transfer);
-        plan.transfers.push_back(transfer);
+        return transfer;
     };
+
     for (int id : active_blocks) {
-        const Grid& grid = pool->GetBlock(id).grid;
-        if (origin && grid.x1_min == 0.) {
+        const Block& block = pool->GetBlock(id);
+        const Grid& grid = block.grid;
+        const bool block_origin = origin && grid.x1_min == 0.;
+        const bool block_north = north && grid.x2_min == lower[1];
+        const bool block_south = south && grid.x2_max == upper[1];
+        if (!block_origin && !block_north && !block_south) continue;
+
+        const std::array<int, 3> active_lo{grid.Is(), grid.Js(), grid.Ks()};
+        const std::array<int, 3> active_hi{grid.Ie(), grid.Je(), grid.Ke()};
+        const std::array<int, 3> total_hi{
+            grid.Is() + BLOCK_NX + grid.ng,
+            dimension >= 2 ? grid.Js() + BLOCK_NY + grid.ng : 1,
+            dimension == 3 ? grid.Ks() + BLOCK_NZ + grid.ng : 1};
+        const std::array<int, 3> root_ext{
+            std::max(1, root_blocks[0]) << block.level,
+            std::max(1, root_blocks[1]) << block.level,
+            std::max(1, root_blocks[2]) << block.level};
+        const std::array<std::uint32_t, 3> logical{
+            block.logical_x1, block.logical_x2, block.logical_x3};
+
+        // First emit pure active-face seam transfers in the exact original
+        // traversal order so existing single-face ordering stays unchanged.
+        if (block_origin) {
             for (int k = grid.Ks(); k < grid.Ke(); ++k)
                 for (int j = grid.Js(); j < grid.Je(); ++j)
                     for (int depth = 1; depth <= grid.ng; ++depth)
-                        append(id, grid.Is() - depth, j, k);
+                        split.pre_exchange_faces.transfers.push_back(
+                            make_transfer(id, grid.Is() - depth, j, k));
         }
-        if (north && grid.x2_min == lower[1]) {
+        if (block_north) {
             for (int k = grid.Ks(); k < grid.Ke(); ++k)
                 for (int i = grid.Is(); i < grid.Ie(); ++i)
                     for (int depth = 1; depth <= grid.ng; ++depth)
-                        append(id, i, grid.Js() - depth, k);
+                        split.pre_exchange_faces.transfers.push_back(
+                            make_transfer(id, i, grid.Js() - depth, k));
         }
-        if (south && grid.x2_max == upper[1]) {
+        if (block_south) {
             for (int k = grid.Ks(); k < grid.Ke(); ++k)
                 for (int i = grid.Is(); i < grid.Ie(); ++i)
                     for (int depth = 1; depth <= grid.ng; ++depth)
-                        append(id, i, grid.Je() - 1 + depth, k);
+                        split.pre_exchange_faces.transfers.push_back(
+                            make_transfer(id, i, grid.Je() - 1 + depth, k));
+        }
+
+        // Next emit multi-axis seam edges/corners where every non-singular
+        // out-of-range axis crosses an interior neighbor or periodic boundary.
+        const int k_begin = dimension == 3 ? 0 : grid.Ks();
+        const int k_end = dimension == 3 ? total_hi[2] : grid.Ke();
+        for (int k = k_begin; k < k_end; ++k) {
+            for (int j = 0; j < total_hi[1]; ++j) {
+                for (int i = 0; i < total_hi[0]; ++i) {
+                    const bool s_origin = block_origin && i < active_lo[0];
+                    const bool s_north = block_north && j < active_lo[1];
+                    const bool s_south = block_south && j >= active_hi[1];
+                    if (!s_origin && !s_north && !s_south) continue;
+
+                    const std::array<int, 3> idx{i, j, k};
+                    int out_axes = 0;
+                    bool crosses_outer_wall = false;
+                    for (int axis = 0; axis < dimension; ++axis) {
+                        if (idx[axis] >= active_lo[axis] && idx[axis] < active_hi[axis])
+                            continue;
+                        ++out_axes;
+                        const bool lower_side = idx[axis] < active_lo[axis];
+                        const bool is_singular_side =
+                            (axis == 0 && lower_side && s_origin)
+                            || (axis == 1 && lower_side && s_north)
+                            || (axis == 1 && !lower_side && s_south);
+                        if (is_singular_side) continue;
+                        const bool at_root_outer = lower_side
+                            ? (logical[axis] == 0U)
+                            : (static_cast<int>(logical[axis]) + 1 == root_ext[axis]);
+                        const bool is_periodic = periodic_axes[axis]
+                            || (resolved_azimuth && axis == azimuth);
+                        if (at_root_outer && !is_periodic) {
+                            crosses_outer_wall = true;
+                            break;
+                        }
+                    }
+                    if (out_axes < 2 || crosses_outer_wall) continue;
+                    split.post_exchange_corners.transfers.push_back(
+                        make_transfer(id, i, j, k));
+                }
+            }
         }
     }
-    return plan;
+    split.combined.transfers.reserve(
+        split.pre_exchange_faces.transfers.size()
+        + split.post_exchange_corners.transfers.size());
+    split.combined.transfers.insert(
+        split.combined.transfers.end(),
+        split.pre_exchange_faces.transfers.begin(),
+        split.pre_exchange_faces.transfers.end());
+    split.combined.transfers.insert(
+        split.combined.transfers.end(),
+        split.post_exchange_corners.transfers.begin(),
+        split.post_exchange_corners.transfers.end());
+    return split;
+}
+
+inline CoordinateSeamPlan make_coordinate_seam_plan(
+    const std::shared_ptr<MemoryPool>& pool,
+    std::span<const int> active_blocks, int dimension,
+    std::array<bool, 3> periodic_axes = {false, false, false})
+{
+    return make_split_coordinate_seam_plan(
+        pool, active_blocks, dimension, periodic_axes).pre_exchange_faces;
 }
 
 /** Apply cached donor stencils to one Host state slot after ordinary exchange. */

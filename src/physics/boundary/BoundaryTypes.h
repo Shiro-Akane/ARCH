@@ -21,12 +21,12 @@
 #include <utility>
 #include <vector>
 
-#include "amr/exchange/BoundaryPlan.h"
-#include "data/UserTypes.h"
-#include "grid/Grid.h"
-#include "numerics/curvilinear/GridMetrics.h"
-#include "physics/boundary/BoundaryFlux.h"
-#include "physics/species/Species.h"
+#include "../../amr/exchange/BoundaryPlan.h"
+#include "../../data/UserTypes.h"
+#include "../../grid/Grid.h"
+#include "../../numerics/curvilinear/GridMetrics.h"
+#include "BoundaryFlux.h"
+#include "../species/Species.h"
 
 namespace arch::boundary {
 /** A physical face/ghost request, independent of backend storage and AMR ids. */

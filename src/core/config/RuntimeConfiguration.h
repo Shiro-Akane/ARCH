@@ -1,6 +1,8 @@
 #pragma once
-#include "core/config/PreparedConfiguration.h"
-#include "driver/SolverDispatch.h"
+#include "PreparedConfiguration.h"
+
+class ProblemGenerator;
+void DispatchSolver(ProblemGenerator&, const arch::config::PreparedConfiguration&);
 
 namespace arch::config {
 /** Frozen effective configuration after checked preparation and policy resolution.

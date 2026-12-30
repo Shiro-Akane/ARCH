@@ -32,7 +32,8 @@ namespace Physical
          * @return std::unique_ptr<IGravityPolicy>
          */
         inline std::unique_ptr<IGravityPolicy> make_gravity(
-            const SimConfig& config, arch::dispatch::GravityId gravity)
+            const SimConfig& config, arch::dispatch::GravityId gravity,
+            const arch::boundary::UserBoundarySelection* user_boundaries = nullptr)
         {
             using arch::dispatch::GravityId;
             switch (gravity) {
@@ -44,7 +45,8 @@ namespace Physical
                     config.physics.gravity.g_y,
                     config.physics.gravity.g_z);
             case GravityId::Self:
-                return std::make_unique<SelfGravity>(config.physics.gravity);
+                return std::make_unique<SelfGravity>(
+                    config.physics.gravity, user_boundaries);
             }
             throw std::logic_error("resolved gravity has no CPU binding");
         }

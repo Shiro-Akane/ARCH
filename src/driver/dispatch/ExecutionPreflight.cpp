@@ -44,11 +44,35 @@ ExecutionPreflight ResolveExecutionPreflight(
         }, specs.count());
     if (!parsed_plan.ok)
         throw std::runtime_error(std::string(parsed_plan.error));
-    if (tabular_source)
+    const bool needs_composition_gamma =
+        flux_requires_composition_gamma(parsed_plan.value.flux);
+    const bool provides_composition_gamma =
+        eos_provides_composition_gamma(parsed_plan.value.eos);
+    const bool needs_electron_chemical_potential =
+        effective.physics.burn.use_burn
+        && network_requires_electron_chemical_potential(parsed_plan.value.network);
+    const bool provides_electron_chemical_potential =
+        eos_provides_electron_chemical_potential(parsed_plan.value.eos);
+    if (tabular_source) {
         EOSDispatcher::validate_coupling(
-            effective, *tabular_source, parsed_plan.value.flux == FluxId::Sw);
-    if (parsed_plan.value.eos == EosId::Helmholtz && parsed_plan.value.flux == FluxId::Sw)
-        throw std::invalid_argument("Steger-Warming requires a composition-only gamma; select HLL, HLLC, Roe or VL for Helmholtz EOS.");
+            effective, *tabular_source,
+            needs_composition_gamma && !provides_composition_gamma,
+            needs_electron_chemical_potential && !provides_electron_chemical_potential);
+    }
+    if (needs_composition_gamma && !provides_composition_gamma) {
+        throw std::invalid_argument(
+            "Steger-Warming requires a composition-only gamma; select HLL, HLLC, Roe or VL for "
+            + std::string(canonical_policy_name<EosPolicies>(parsed_plan.value.eos))
+            + " EOS.");
+    }
+    if (needs_electron_chemical_potential && !provides_electron_chemical_potential) {
+        throw std::invalid_argument(
+            "Reaction network '"
+            + std::string(canonical_policy_name<NetworkPolicies>(parsed_plan.value.network))
+            + "' requires a physical electron chemical-potential diagnostic eta not provided by '"
+            + std::string(canonical_policy_name<EosPolicies>(parsed_plan.value.eos))
+            + "' EOS.");
+    }
     resolve_nse_request(effective.physics.burn, parsed_plan.value.network);
     if (effective.physics.burn.nse_auto && effective.physics.burn.use_burn) {
         std::cout << "[Dispatch] use_nse=auto resolved to "

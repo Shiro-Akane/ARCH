@@ -1,14 +1,14 @@
 # Case-facing headers
 
-User cases include the two stable public entry points:
+User cases include the stable public entry points (plus optional `<CaseConfiguration.h>` when declaring custom case parameters):
 
 ```cpp
 #include <UserInterface.h>
 #include <GlobalDefs.h>
 ```
 
-CMake's `arch_build_contract` supplies this directory and the internal `src/`
-search root. Build cases through the ARCH project; moving a checkout requires
+Case translation units under `simulation/` compile with `include/` alone and have
+no direct `src/` search root. Build cases through the ARCH project; moving a checkout requires
 fresh CMake configuration, not edits to case includes. These headers forward to
 the single internal owners and contain no duplicated declarations or physics.
 They are not a standalone installed SDK. `<GlobalDefs.h>` also exports the

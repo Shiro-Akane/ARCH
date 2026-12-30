@@ -163,16 +163,6 @@ ARCH_INLINE bool partials(const StateReader& read,int cell,
     output=candidate;return true;
 }
 
-/** Actual face coordinates; normal angular faces use their own angle. */
-ARCH_INLINE void face_point(const GridMetrics::GeometryView& grid,
-    int direction,int i,int j,double& radius,double& theta)
-{
-    radius=direction==0?grid.GetFacePosL(i):grid.GetCellCenterX(i);
-    theta=grid.SourceTheta(j);
-    if(direction==1&&grid.geometry==GridMetrics::Geometry::Spherical&&grid.dim==3)
-        theta=grid.x2_min+(j-grid.ng)*grid.dx2;
-}
-
 /** Work-conjugate angular face kinematics for an unresolved azimuth.
  * PWC momentum has lever ell=W/V, so its angular speed is u_phi/ell.
  * The face lever is L=T/A: r_face radially and (integral r^2 dr)/Q
@@ -224,13 +214,10 @@ ARCH_INLINE bool face_traction(const StateReader& read,int right_cell,
     if(!velocity(read,right_cell-stride,grid,left)||!velocity(read,right_cell,grid,right))return false;
     const Vector mean{.5*(left[0]+right[0]),.5*(left[1]+right[1]),.5*(left[2]+right[2])};
     for(double value:mean)if(!arch::math::isfinite(value))return false;
-    double radius=0.,theta=0.;face_point(grid,direction,i,j,radius,theta);
-    if(direction==0&&radius==0.) {traction={};work_velocity=mean;return true;}
     const int k=right_cell/grid.stride_z;
     const int il=i-(direction==0?1:0),jl=j-(direction==1?1:0),kl=k-(direction==2?1:0);
     const double area=GridMetrics::FaceArea(grid,direction,i,j,k,false);
-    if(area==0.||(grid.geometry==GridMetrics::Geometry::Spherical&&grid.dim==3&&direction==1&&
-        (theta==0.||theta==std::numbers::pi_v<double>))) {traction={};work_velocity=mean;return true;}
+    if(area==0.) {traction={};work_velocity=mean;return true;}
     if(!arch::math::isfinite(area)||!(area>0.))return false;
     std::array<double,3> hl{},hr{};
     const double rl=grid.GetCellCenterX(il),rr=grid.GetCellCenterX(i);
@@ -480,10 +467,8 @@ ARCH_INLINE bool face_row_sums(const GridMetrics::GeometryView& grid,
        !arch::math::isfinite(mu_right)||mu_right<0.)return false;
     const int ir=i+(high&&direction==0?1:0),jr=j+(high&&direction==1?1:0),kr=k+(high&&direction==2?1:0);
     const int il=ir-(direction==0?1:0),jl=jr-(direction==1?1:0),kl=kr-(direction==2?1:0);
-    double radius=0.,theta=0.;face_point(grid,direction,ir,jr,radius,theta);
     const double area=GridMetrics::FaceArea(grid,direction,i,j,k,high);
-    if(area==0.||(grid.geometry==GridMetrics::Geometry::Spherical&&grid.dim==3&&direction==1&&
-        (theta==0.||theta==std::numbers::pi_v<double>)))return true;
+    if(area==0.)return true;
     const double vl=std::abs(GridMetrics::CellVolume(grid,il,jl,kl)),vr=std::abs(GridMetrics::CellVolume(grid,ir,jr,kr));
     const double volume=GridMetrics::CellVolume(grid,i,j,k);
     if(!arch::math::isfinite(vl)||!(vl>0.)||!arch::math::isfinite(vr)||!(vr>0.)||!arch::math::isfinite(volume)||!(volume>0.))return false;

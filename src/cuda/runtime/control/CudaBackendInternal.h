@@ -151,6 +151,9 @@ struct CudaBlockRuntime {
     backend::StorageGeneration generation;
     std::array<DeviceStateStorage, 3> state_storage;
     std::array<DeviceStateView, 3> slots{};
+    std::unique_ptr<std::array<DeviceStateStorage, 3>> macro_backup;
+    std::array<DeviceStateView, 3> saved_macro_slots{};
+    bool macro_backup_ready = false;
     /**
      * @brief Lazily owned physical-surface observer, shared by all stage slots.
      *
@@ -208,11 +211,13 @@ struct CudaBlockRuntime {
     DeviceGridView grid{};
     DeviceCompiledBoundaryPlan boundary;
     DeviceAllocation<DeviceBoundaryTransfer> boundary_transfers;
+    DeviceCompiledBoundaryPlan post_boundary;
+    DeviceAllocation<DeviceBoundaryTransfer> post_boundary_transfers;
 
     CudaBlockRuntime(
         const amr::Block& block, amr::BlockHandle requested_handle,
         backend::StorageGeneration requested_generation,
-        int expected_species_count, int device_ordinal,
+        int expected_species_count, int device_ordinal, std::array<bool, 6> mapped_faces,
         const boundary::BoundaryPlan& logical_boundary, std::optional<boundary::HydroBoundaryView> hydro_boundary,
         const CudaLaunchConfig& launch, cudaStream_t stream,
         backend::BackendCounters& counters);
@@ -267,6 +272,58 @@ std::unique_ptr<CudaAmrFluxPlanRuntime> make_cuda_amr_flux_plan_runtime(
 std::array<CudaAmrFluxDirectionRouteView, 3> make_cuda_amr_route_views(
     const CudaAmrFluxPlanRuntime* plan, amr::BlockHandle source);
 
+struct IDeviceEosOwner {
+    virtual ~IDeviceEosOwner() = default;
+    virtual void mark_stream_quiesced() noexcept = 0;
+};
+
+template <class Owner>
+struct TypedDeviceEosOwner final : IDeviceEosOwner {
+    Owner owner;
+    template <class... Args>
+    explicit TypedDeviceEosOwner(Args&&... args)
+        : owner(std::forward<Args>(args)...) {}
+    void mark_stream_quiesced() noexcept override {
+        owner.mark_stream_quiesced();
+    }
+};
+
+template <class CudaBinding>
+struct CudaEosBindingTraits;
+
+template <>
+struct CudaEosBindingTraits<dispatch::CudaIdealBinding> {
+    using ViewType = IdealGasView;
+};
+
+template <>
+struct CudaEosBindingTraits<dispatch::CudaHelmholtzBinding> {
+    using ViewType = HelmEosView;
+};
+
+template <>
+struct CudaEosBindingTraits<dispatch::CudaTabular3DBinding> {
+    using ViewType = Tabular3DEOSView;
+};
+
+template <>
+struct CudaEosBindingTraits<dispatch::CudaTabular4DBinding> {
+    using ViewType = Tabular4DEOSView;
+};
+
+template <class List>
+struct DeviceEosVariantFor;
+
+template <class Id, dispatch::UnknownPolicyBehavior Behavior, class... Registrations>
+struct DeviceEosVariantFor<dispatch::TypeList<Id, Behavior, Registrations...>> {
+    using type = std::variant<
+        std::monostate,
+        typename CudaEosBindingTraits<
+            typename dispatch::PolicyRegistration<Registrations>::CudaBinding>::ViewType...>;
+};
+
+using DeviceEosVariant = typename DeviceEosVariantFor<dispatch::EosPolicies>::type;
+
 struct CudaBackend::Impl {
     struct RetiredCudaResources {
         DeviceRetirementFence fence{};
@@ -279,10 +336,7 @@ struct CudaBackend::Impl {
     int device_ordinal;
     CudaLaunchConfig launch;
     StreamOwner stream;
-    std::unique_ptr<DeviceSpeciesOwner> species_owner;
-    std::unique_ptr<HelmEosDeviceOwner> helm_owner;
-    std::unique_ptr<Tabular3DEOSDeviceOwner> tabular3_owner;
-    std::unique_ptr<Tabular4DEOSDeviceOwner> tabular4_owner;
+    std::unique_ptr<IDeviceEosOwner> eos_owner;
     SpeciesPODView species_view{};
     // All transport launches on this backend are ordered on `stream`. One
     // bounded scratch allocation is therefore shared across every block/stage.
@@ -321,6 +375,7 @@ struct CudaBackend::Impl {
     HydroBatchScratch reflux_batch;
     ReusableDeviceAllocation<DeviceDiffusionBatchBlock> diffusion_bindings;
     ReusableDeviceAllocation<DeviceStateCopyBlock> state_copy_bindings;
+    std::vector<DeviceStateCopyBlock> host_state_copy_bindings;
     // Optional endpoint diagnostic only: compact bindings/results, no field
     // storage. Calls quiesce the owner stream before growth/reuse/destruction.
     ReusableDeviceAllocation<DeviceDiffusionActivityBlock> diffusion_activity_bindings;
@@ -348,8 +403,7 @@ struct CudaBackend::Impl {
         std::unique_ptr<DeviceAllocation<std::byte>> selection, bindings;
         std::unique_ptr<DeviceAllocation<double>> arena, summary;
     } refinement_scratch;
-    std::variant<std::monostate, IdealGasView, HelmEosView,
-                 Tabular3DEOSView, Tabular4DEOSView> eos;
+    DeviceEosVariant eos;
     // One bounded sparse ODE/factor pool serves all blocks on the ordered stream;
     // AMR topology changes must not allocate a separate solver pool per block.
     std::unique_ptr<CudaSparseBurnOwner> sparse_burn_owner;
@@ -390,10 +444,13 @@ struct CudaBackend::Impl {
     state::CompletionToken execute_physical_boundary_batch(
         std::span<const backend::BackendStateAccess>, state::StateVersion,
         state::CompletionToken, const BlockResolver&);
+    state::CompletionToken execute_post_exchange_physical_boundary_batch(
+        std::span<const backend::BackendStateAccess>, state::StateVersion,
+        state::CompletionToken, const BlockResolver&);
     backend::BoundaryCells read_boundary_cells(backend::BackendStateAccess,
         std::span<const int>, state::StateRegion, const BlockResolver&);
     void write_boundary_cells(backend::BackendStateAccess, std::span<const int>,
-        const backend::BoundaryCells&, const boundary::DiffusionBoundaryStorage&,
+        const backend::BoundaryCells&, const boundary::DiffusionBoundaryStorage*,
         const BlockResolver&);
     // One lowering/execution path serves active slots and the unpublished
     // regrid namespace; only the validated storage resolver differs.

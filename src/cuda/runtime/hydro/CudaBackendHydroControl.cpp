@@ -150,6 +150,8 @@ state::CompletionToken CudaBackend::execute_hydro_stage_batch(
         const bool self=impl_->launch.self_gravity;
         if(self && (!gravity_ready_ || block.gravity_generation!=gravity_generation_ || block.self_gravity.density!=block.slots[slot_index(descriptor.input_slot)].rho))
             throw std::logic_error("CUDA Hydro self-gravity field is stale or missing");
+        if(self && gravity_receipt_.completed && gravity_receipt_.gravity_generation==gravity_generation_)
+            throw std::logic_error("CUDA Hydro self-gravity field consumed twice");
         blocks.push_back({block.slots[slot_index(descriptor.old_slot)],
             block.slots[slot_index(descriptor.input_slot)],
             block.slots[slot_index(descriptor.output_slot)],
@@ -217,7 +219,16 @@ state::CompletionToken CudaBackend::execute_hydro_stage_batch(
         report.block_uid = currents[index].block.uid.value;
         stage_repairs.combine(report);
     }
-
+    if (impl_->launch.self_gravity) {
+        gravity_receipt_ = {
+            true,
+            gravity_generation_,
+            currents.size(),
+            currents.front().block.epoch,
+            descriptor.input_slot,
+            descriptor.stage,
+            dt};
+    }
 
     return expected;
 }
@@ -305,6 +316,8 @@ state::CompletionToken CudaBackend::execute_amr_reflux(
         throw std::logic_error("CUDA AMR reflux plan has no contributions");
     const std::size_t descriptor_bytes = plan->host_blocks.size()
         * sizeof(DeviceAmrFluxBlockView);
+    int reflux_status = 0;
+    if (!plan->reflux_status.get()) plan->reflux_status.allocate(1);
     CudaQuiescenceGuard reflux_guard{*impl_};
     check_cuda(cudaMemsetAsync(scratch.repairs->get(), 0,
         scratch.host_repairs.size() * sizeof(double), impl_->stream.get()),
@@ -313,9 +326,7 @@ state::CompletionToken CudaBackend::execute_amr_reflux(
                    plan->device_blocks.get(), plan->host_blocks.data(),
                    descriptor_bytes, impl_->stream.get(), impl_->runtime_counters,
                "rebind CUDA AMR reflux state slots");
-    if (!plan->reflux_status.get()) plan->reflux_status.allocate(1);
     check_cuda(cudaMemsetAsync(plan->reflux_status.get(),0,sizeof(int),impl_->stream.get()),"reset reflux status");
-    int reflux_status=0;
     check_cuda(launch_cuda_amr_reflux(
                    plan->device_blocks.get(),
                    static_cast<int>(plan->host_blocks.size()),
@@ -438,6 +449,76 @@ state::CompletionToken CudaBackend::Impl::execute_physical_boundary_batch(
     check_cuda(launch_cuda_backend_boundary_batch(device_blocks.get(),
         static_cast<int>(blocks.size()), phase_counts, stream.get(), kernels),
         "launch boundary batch");
+    checked_quiesce("synchronize CUDA backend");
+    work_guard.completed = true;
+    runtime_counters.kernel_count += static_cast<std::uint64_t>(kernels);
+    return expected;
+}
+
+state::CompletionToken CudaBackend::execute_post_exchange_physical_boundary_batch(
+    std::span<const backend::BackendStateAccess> accesses,
+    state::StateVersion version, state::CompletionToken expected)
+{
+    validate_hydro_batch_accesses(accesses, accesses.empty()
+        ? state::StateSlot::Current : accesses.front().slot);
+    return impl_->execute_post_exchange_physical_boundary_batch(
+        accesses, version, expected,
+        [&](backend::BackendStateAccess access) -> CudaBlockRuntime& {
+            return impl_->require_block(access);
+        });
+}
+
+state::CompletionToken CudaBackend::Impl::execute_post_exchange_physical_boundary_batch(
+    std::span<const backend::BackendStateAccess> accesses,
+    state::StateVersion version, state::CompletionToken expected,
+    const BlockResolver& resolve)
+{
+    const auto slot = accesses.empty() ? state::StateSlot::Current : accesses.front().slot;
+    if (slot != state::StateSlot::Current && slot != state::StateSlot::Next
+        && slot != state::StateSlot::Scratch)
+        throw std::invalid_argument("Invalid backend batch slot");
+    if (!state::is_valid(version) || !complete_token(expected))
+        throw std::invalid_argument("invalid post-exchange boundary batch completion contract");
+    if (accesses.empty()) return expected;
+    if (accesses.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        throw std::overflow_error("boundary batch exceeds launch index extent");
+    std::vector<const CudaBlockRuntime*> owners;
+    owners.reserve(accesses.size());
+    std::vector<DeviceBoundaryBatchBlock> blocks;
+    blocks.reserve(accesses.size());
+    std::array<int, 3> phase_counts{};
+    for (const auto access : accesses) {
+        if (access.slot != slot)
+            throw std::invalid_argument("Invalid backend batch access");
+        const auto& block = resolve(access);
+        owners.push_back(&block);
+        const auto selected = block.require_access(access);
+        if (block.post_boundary.transfers.empty()) continue;
+        check_cuda(validate_boundary_launch(
+            selected, block.post_boundary_transfers.get(), block.post_boundary),
+            "validate post-exchange boundary batch block");
+        blocks.push_back({
+            selected, block.post_boundary_transfers.get(),
+            block.post_boundary.phases});
+        for (std::size_t phase = 0; phase < phase_counts.size(); ++phase)
+            phase_counts[phase] = std::max(phase_counts[phase],
+                static_cast<int>(block.post_boundary.phases[phase].count));
+    }
+    std::sort(owners.begin(), owners.end(), std::less<>{});
+    if (std::adjacent_find(owners.begin(), owners.end()) != owners.end())
+        throw std::invalid_argument("Duplicate Hydro batch block");
+    if (blocks.empty()) return expected;
+    select_device();
+    auto& device_blocks = boundary_bindings;
+    device_blocks.reserve(blocks.size());
+    int kernels = 0;
+    CudaQuiescenceGuard work_guard{*this};
+    enqueue_cuda_metadata_upload(device_blocks.get(), blocks.data(),
+        blocks.size() * sizeof(DeviceBoundaryBatchBlock), stream.get(),
+        runtime_counters, "upload post-exchange boundary batch bindings");
+    check_cuda(launch_cuda_backend_boundary_batch(device_blocks.get(),
+        static_cast<int>(blocks.size()), phase_counts, stream.get(), kernels),
+        "launch post-exchange boundary batch");
     checked_quiesce("synchronize CUDA backend");
     work_guard.completed = true;
     runtime_counters.kernel_count += static_cast<std::uint64_t>(kernels);

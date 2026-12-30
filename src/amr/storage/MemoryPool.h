@@ -31,6 +31,7 @@ private:
     std::vector<Block> pool;
     std::vector<int> free_list; // Stack of free indices
     int max_blocks;
+    int block_total_size;
 
 public:
     MemoryPool(int max_capacity, int dim) : max_blocks(max_capacity) {
@@ -39,7 +40,7 @@ public:
 
         int total_ny = (dim >= 2) ? (BLOCK_NY + 2 * MAX_NG) : 1;
         int total_nz = (dim == 3) ? (BLOCK_NZ + 2 * MAX_NG) : 1;
-        int block_total_size = PAD_NX * total_ny * total_nz;
+        block_total_size = PAD_NX * total_ny * total_nz;
 
         // Initialize free list with all indices (in reverse order so 0 is popped first)
         for (int i = max_capacity - 1; i >= 0; --i) {
@@ -59,11 +60,17 @@ public:
         if (free_list.empty()) {
             throw std::runtime_error("AMR MemoryPool exhausted! Increase MaxBlocks.");
         }
-        int id = free_list.back();
+        const int id = free_list.back();
+        // Repair accounting can allocate inside Reset. Keep the slot on the
+        // free list until the caller can take ownership of an active block.
+        try {
+            pool[id].Reset();
+        } catch (...) {
+            pool[id].id = id;
+            pool[id].active = false;
+            throw;
+        }
         free_list.pop_back();
-
-        // Reset block state (O(1) without reallocating vectors)
-        pool[id].Reset();
         pool[id].id = id;
         pool[id].active = true;
         return id;
@@ -94,6 +101,12 @@ public:
 
     int GetNumActiveBlocks() const {
         return max_blocks - free_list.size();
+    }
+
+    int GetBlockTotalSize() const noexcept { return block_total_size; }
+
+    int GetMaxBlocks() const noexcept {
+        return max_blocks;
     }
 };
 

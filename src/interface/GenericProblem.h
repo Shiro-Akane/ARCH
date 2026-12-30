@@ -13,15 +13,12 @@
 #include <functional>
 #include <vector>
 
-#include "interface/ProblemGenerator.h"
-
-#include "amr/AMRControl.h"
-#include "core/problem/ProblemHelper.h"
-#include "data/FluidState.h"
-#include "data/GlobalDefs.h"
-#include "data/UserTypes.h"
-#include "grid/Grid.h"
-#include "physics/species/Species.h"
+#include "ProblemGenerator.h"
+#include "../core/problem/ProblemHelper.h"
+#include "../data/GlobalDefs.h"
+#include "../data/PointCoords.h"
+#include "../data/UserTypes.h"
+#include "../physics/species/Species.h"
 
 class GenericProblemGenerator : public ProblemGenerator
 {

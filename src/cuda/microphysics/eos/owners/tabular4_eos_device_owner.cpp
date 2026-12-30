@@ -44,6 +44,8 @@ Tabular4DEOSDeviceOwner::Tabular4DEOSDeviceOwner(
     const Tabular4DEOSHostView &host, cudaStream_t stream)
     : stream_(stream), species_(validate_tabular4_upload(host), stream)
 {
+    device_ordinal_ =
+        owner_detail::current_device_ordinal("query Tabular4 EOS owner device");
     const std::size_t extent = owner_detail::checked_extent(
         {host.n_rho, host.n_T, host.n_A, host.n_Z});
     device_view_.n_rho = host.n_rho;
@@ -64,24 +66,19 @@ Tabular4DEOSDeviceOwner::Tabular4DEOSDeviceOwner(
     device_view_.dZ = host.dZ;
     device_view_.energy_reference_shift = host.energy_reference_shift;
     try {
-            for (int field = 0; field < tabular_eos::FieldCount; ++field) {
-                owner_detail::stage_required(
-                    staging_free_energy_[field],
-                    host.free_energy_fields[field], extent,
-                    "Tabular4 free-energy derivative field");
-                owner_detail::allocate_and_copy(
-                    device_free_energy_[field], staging_free_energy_[field],
-                    stream_, "upload Tabular4 free-energy field");
-                device_view_.free_energy_fields[field] =
-                    device_free_energy_[field];
-            }
-        {
-            owner_detail::stage_required(staging_valid_,host.table_valid,extent,
-                "Tabular4 derivative valid-node mask");
-            owner_detail::allocate_and_copy(device_valid_,staging_valid_,stream_,
-                "upload Tabular4 derivative validity");
-            device_view_.table_valid=device_valid_;
+        for (int field = 0; field < tabular_eos::FieldCount; ++field) {
+            device_free_energy_[field].upload(
+                host.free_energy_fields[field], extent, stream_,
+                "upload Tabular4 free-energy field");
+            device_view_.free_energy_fields[field] =
+                device_free_energy_[field].get();
         }
+        device_valid_.upload(
+            host.table_valid, extent, stream_,
+            "upload Tabular4 derivative validity");
+        owner_detail::check_cuda(
+            cudaStreamSynchronize(stream_), "complete Tabular4 EOS table upload");
+        device_view_.table_valid = device_valid_.get();
         device_view_.specs = species_.view();
     } catch (...) {
         release_after_sync();
@@ -96,15 +93,14 @@ Tabular4DEOSDeviceOwner::~Tabular4DEOSDeviceOwner()
 
 Tabular4DEOSDeviceOwner::Tabular4DEOSDeviceOwner(
     Tabular4DEOSDeviceOwner &&other) noexcept
-    : stream_(std::exchange(other.stream_, nullptr)),
-      species_(std::move(other.species_)), device_view_(other.device_view_),
-      device_free_energy_(other.device_free_energy_),
-      staging_free_energy_(std::move(other.staging_free_energy_)),
-      device_valid_(std::exchange(other.device_valid_,nullptr)),
-      staging_valid_(std::move(other.staging_valid_))
+    : device_ordinal_(std::exchange(other.device_ordinal_, -1)),
+      stream_(std::exchange(other.stream_, nullptr)),
+      stream_quiesced_(std::exchange(other.stream_quiesced_, false)),
+      species_(std::move(other.species_)),
+      device_view_(std::exchange(other.device_view_, {})),
+      device_free_energy_(std::move(other.device_free_energy_)),
+      device_valid_(std::move(other.device_valid_))
 {
-    other.device_view_ = {};
-    other.device_free_energy_.fill(nullptr);
 }
 
 Tabular4DEOSDeviceOwner &Tabular4DEOSDeviceOwner::operator=(
@@ -113,40 +109,35 @@ Tabular4DEOSDeviceOwner &Tabular4DEOSDeviceOwner::operator=(
     if (this == &other) return *this;
     release_after_sync();
     species_ = std::move(other.species_);
+    device_ordinal_ = std::exchange(other.device_ordinal_, -1);
     stream_ = std::exchange(other.stream_, nullptr);
-    device_view_ = other.device_view_;
-    other.device_view_ = {};
-    device_free_energy_ = other.device_free_energy_;
-    other.device_free_energy_.fill(nullptr);
-    staging_free_energy_ = std::move(other.staging_free_energy_);
-    device_valid_=std::exchange(other.device_valid_,nullptr);
-    staging_valid_=std::move(other.staging_valid_);
+    stream_quiesced_ = std::exchange(other.stream_quiesced_, false);
+    device_view_ = std::exchange(other.device_view_, {});
+    device_free_energy_ = std::move(other.device_free_energy_);
+    device_valid_ = std::move(other.device_valid_);
     return *this;
 }
 
 void Tabular4DEOSDeviceOwner::release_after_sync() noexcept
 {
-    bool has_storage = device_valid_!=nullptr;
-    for (double *pointer : device_free_energy_)
-        has_storage = has_storage || pointer != nullptr;
-    if (has_storage) cudaStreamSynchronize(stream_);
-    if (device_valid_) cudaFree(device_valid_);
-    device_valid_=nullptr;
-    for (double *&pointer : device_free_energy_) {
-        if (pointer != nullptr) cudaFree(pointer);
-        pointer = nullptr;
+    const bool has_storage = !device_valid_.empty()
+        || owner_detail::any_allocated(device_free_energy_);
+    owner_detail::prepare_release_device(
+        device_ordinal_, stream_, has_storage, stream_quiesced_);
+    if (has_storage && !stream_quiesced_) {
+        species_.mark_stream_quiesced();
     }
+    device_valid_.reset();
+    owner_detail::reset_all(device_free_energy_);
     device_view_ = {};
+    device_ordinal_ = -1;
+    stream_quiesced_ = false;
 }
 
 bool Tabular4DEOSDeviceOwner::empty() const noexcept
 {
-    return std::all_of(device_free_energy_.begin(),
-                       device_free_energy_.end(),
-                       [](const double *pointer) {
-                           return pointer == nullptr;
-                       })
-        && device_valid_==nullptr && species_.empty();
+    return !owner_detail::any_allocated(device_free_energy_)
+        && device_valid_.empty() && species_.empty();
 }
 
 } // namespace arch::cuda

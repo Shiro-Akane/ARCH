@@ -19,8 +19,8 @@
 #include <stdexcept>
 #include <string>
 
-#include "grid/Grid.h"
-#include "numerics/curvilinear/GridGeometryView.h"
+#include "../../grid/Grid.h"
+#include "GridGeometryView.h"
 
 
 
@@ -59,7 +59,7 @@ inline Geometry geometry_kind(const Grid& grid) {
 inline GeometryView make_geometry_view(const Grid& grid) {
     return {geometry_kind(grid), grid.dim, grid.ng, grid.stride_y,
             grid.stride_z, grid.GetTotalSize(), grid.dx1, grid.dx2, grid.dx3,
-            grid.x1_min, grid.x2_min, grid.x3_min};
+            grid.x1_min, grid.x2_min, grid.x3_min, grid.x2_max, grid.Je()};
 }
 
 /** Describe one logical finite-volume fragment without allocating a native Grid.
@@ -153,12 +153,19 @@ ARCH_HOST_DEVICE inline double FaceArea(const GeometryView& grid, int dir, int i
 
     const double theta_left = grid.x2_min + (j - grid.ng) * grid.dx2;
     const double theta_right = theta_left + grid.dx2;
-    const double theta_face = high_face ? theta_right : theta_left;
     // Angular surfaces integrate r dr, not r^2 dr. These are physical areas
     // for orthonormal flux components; the radial face still integrates dOmega.
     const double radial_area = cylindrical_annulus_volume(r_left, r_right);
     if (dir == 0) return r_face * r_face * polar_angle_measure(theta_left, theta_right) * grid.dx3;
-    if (dir == 1) return radial_area * std::sin(theta_face) * grid.dx3;
+    if (dir == 1) {
+        // Index the shared face once. Adding dx2 to a rounded left edge can
+        // place the south pole above pi and give it a negative area.
+        const int face = j + static_cast<int>(high_face);
+        const double theta = grid.je > 0 && face == grid.je
+            ? grid.x2_max : grid.GetAxialFacePosL(face);
+        if (theta == arch::constants::math::pi) return 0.;
+        return radial_area * std::sin(theta) * grid.dx3;
+    }
     return radial_area * grid.dx2;
 }
 

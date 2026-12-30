@@ -1,5 +1,6 @@
-// Compile with the selected generated network header and ARCH_TEST_NETWORK_TYPE.
+// Compile with ARCH_TEST_NETWORK_HEADER and ARCH_TEST_NETWORK_TYPE.
 // No network identity or equation extent is embedded in the test driver.
+#include ARCH_TEST_NETWORK_HEADER
 #include "numerics/linalg/CsrPattern.h"
 #include "numerics/burnsolver/ode/OdeContinuation.h"
 #include "cuda/microphysics/network/device_network_owner.h"

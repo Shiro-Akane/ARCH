@@ -28,6 +28,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -98,6 +99,9 @@ private:
     // Global Domain (root-level grid topology)
     Grid root_grid;
     double root_dx1, root_dx2, root_dx3;
+    std::array<bool, 3> periodic_axes_{false, false, false};
+    std::array<std::string, 6> outer_boundary_names_{};
+    bool boundary_metadata_configured_ = false;
     std::vector<int> refinement_species_indices;
     using ThermodynamicEvaluator = std::function<void(const FluidState&,const Grid&,
         std::vector<double>*,std::vector<double>*,std::vector<double>*)>;
@@ -319,10 +323,154 @@ public:
     }
 
     /**
+     * @brief Validate leaf topology, partition completeness, and full Moore
+     * (face, edge, and corner) 2:1 proper nesting without mutating any state.
+     */
+    static void ValidateLeafTopology(
+        const SimConfig& config,
+        const std::vector<int>& levels,
+        const std::vector<uint32_t>& logical_x1,
+        const std::vector<uint32_t>& logical_x2,
+        const std::vector<uint32_t>& logical_x3)
+    {
+        const size_t count = levels.size();
+        if (count == 0 || logical_x1.size() != count || logical_x2.size() != count ||
+            logical_x3.size() != count) {
+            throw std::invalid_argument("Checkpoint AMR leaf metadata is inconsistent.");
+        }
+        if (config.grid.dim < 1 || config.grid.dim > 3) {
+            throw std::invalid_argument("AMR leaf topology requires dimension in [1, 3].");
+        }
+        if (config.amr.lrefinemin < 0 ||
+            config.amr.lrefinemax < config.amr.lrefinemin ||
+            config.amr.lrefinemax > kMaxRefinementLevel) {
+            throw std::invalid_argument("AMR refinement levels must satisfy 0 <= lrefinemin <= lrefinemax <= 15.");
+        }
+
+        const int dim = config.grid.dim;
+        const uint64_t refinement_scale = uint64_t{1} << config.amr.lrefinemax;
+        const auto coordinate_supported = [refinement_scale](int root_blocks) {
+            return static_cast<uint64_t>(std::max(root_blocks, 1)) * refinement_scale - 1u
+                   <= kMortonCoordinateMask;
+        };
+        if (!coordinate_supported(config.grid.nblockx1) ||
+            !coordinate_supported(config.grid.nblockx2) ||
+            !coordinate_supported(config.grid.nblockx3)) {
+            throw std::invalid_argument("AMR root-block extent exceeds the 20-bit Morton coordinate range at lrefinemax.");
+        }
+
+        const std::array<int, 3> root_ext{
+            std::max(1, config.grid.nblockx1),
+            dim >= 2 ? std::max(1, config.grid.nblockx2) : 1,
+            dim == 3 ? std::max(1, config.grid.nblockx3) : 1};
+        const std::array<bool, 3> periodic{
+            config.grid.x1l_boundary_type == "periodic" && config.grid.x1r_boundary_type == "periodic",
+            dim >= 2 && config.grid.x2l_boundary_type == "periodic" && config.grid.x2r_boundary_type == "periodic",
+            dim == 3 && config.grid.x3l_boundary_type == "periodic" && config.grid.x3r_boundary_type == "periodic"};
+
+        std::set<uint64_t> morton_set;
+        int max_level = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const int lv = levels[i];
+            if (lv < 0 || lv > config.amr.lrefinemax) {
+                throw std::invalid_argument("Checkpoint leaf level is outside the configured AMR range.");
+            }
+            max_level = std::max(max_level, lv);
+            const uint64_t ext_x = static_cast<uint64_t>(root_ext[0]) << lv;
+            const uint64_t ext_y = dim >= 2 ? (static_cast<uint64_t>(root_ext[1]) << lv) : 1ULL;
+            const uint64_t ext_z = dim == 3 ? (static_cast<uint64_t>(root_ext[2]) << lv) : 1ULL;
+            if (logical_x1[i] >= ext_x || logical_x2[i] >= ext_y || logical_x3[i] >= ext_z) {
+                throw std::invalid_argument("Checkpoint leaf logical coordinates exceed domain extent.");
+            }
+            const uint64_t code = encodeMorton(lv, logical_x1[i], logical_x2[i], logical_x3[i]);
+            if (!morton_set.insert(code).second) {
+                throw std::invalid_argument("Checkpoint AMR leaf topology contains duplicate leaves.");
+            }
+        }
+
+        // Reject ancestor-descendant overlap and verify exact domain volume partition.
+        unsigned __int128 finest_units = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const int lv = levels[i];
+            for (int anc = 0; anc < lv; ++anc) {
+                const int shift = lv - anc;
+                const uint64_t anc_code = encodeMorton(
+                    anc, logical_x1[i] >> shift,
+                    dim >= 2 ? (logical_x2[i] >> shift) : 0U,
+                    dim == 3 ? (logical_x3[i] >> shift) : 0U);
+                if (morton_set.contains(anc_code)) {
+                    throw std::invalid_argument("Checkpoint AMR leaf topology contains overlapping octants.");
+                }
+            }
+            const int scale_shift = dim * (max_level - lv);
+            finest_units += (static_cast<unsigned __int128>(1) << scale_shift);
+        }
+        const unsigned __int128 expected_units =
+            static_cast<unsigned __int128>(root_ext[0])
+            * static_cast<unsigned __int128>(root_ext[1])
+            * static_cast<unsigned __int128>(root_ext[2])
+            * (static_cast<unsigned __int128>(1) << (dim * max_level));
+        if (finest_units != expected_units) {
+            throw std::invalid_argument("Checkpoint AMR leaf topology does not partition the root domain.");
+        }
+
+        const auto wrap_coord = [](int val, int ext, bool is_per, int& out) noexcept -> bool {
+            if (val >= 0 && val < ext) { out = val; return true; }
+            if (!is_per || ext <= 0) return false;
+            out = val % ext;
+            if (out < 0) out += ext;
+            return true;
+        };
+
+        // Enforce full Moore-neighborhood (face, edge, and corner) 2:1 proper nesting.
+        const int max_oy = dim >= 2 ? 1 : 0;
+        const int max_oz = dim == 3 ? 1 : 0;
+        for (size_t i = 0; i < count; ++i) {
+            const int lv = levels[i];
+            if (lv <= 1) continue;
+            const int ext_x = root_ext[0] << lv;
+            const int ext_y = dim >= 2 ? (root_ext[1] << lv) : 1;
+            const int ext_z = dim == 3 ? (root_ext[2] << lv) : 1;
+            for (int oz = -max_oz; oz <= max_oz; ++oz) {
+                for (int oy = -max_oy; oy <= max_oy; ++oy) {
+                    for (int ox = -1; ox <= 1; ++ox) {
+                        if (ox == 0 && oy == 0 && oz == 0) continue;
+                        int nx = static_cast<int>(logical_x1[i]) + ox;
+                        int ny = static_cast<int>(logical_x2[i]) + oy;
+                        int nz = static_cast<int>(logical_x3[i]) + oz;
+                        if (!wrap_coord(nx, ext_x, periodic[0], nx)
+                            || (dim >= 2 && !wrap_coord(ny, ext_y, periodic[1], ny))
+                            || (dim == 3 && !wrap_coord(nz, ext_z, periodic[2], nz))) {
+                            continue;
+                        }
+                        for (int coarse_lv = 0; coarse_lv <= lv - 2; ++coarse_lv) {
+                            const int shift = lv - coarse_lv;
+                            const uint64_t coarse_code = encodeMorton(
+                                coarse_lv,
+                                static_cast<uint32_t>(nx >> shift),
+                                dim >= 2 ? static_cast<uint32_t>(ny >> shift) : 0U,
+                                dim == 3 ? static_cast<uint32_t>(nz >> shift) : 0U);
+                            if (morton_set.contains(coarse_code)) {
+                                throw std::invalid_argument(
+                                    "Checkpoint AMR leaf topology violates full Moore 2:1 proper nesting.");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    bool HasBoundaryMetadata() const noexcept { return boundary_metadata_configured_; }
+    const std::array<bool, 3>& PeriodicAxes() const noexcept { return periodic_axes_; }
+    const std::array<std::string, 6>& OuterBoundaryNames() const noexcept { return outer_boundary_names_; }
+
+    /**
      * @brief Rebuild active AMR leaves from checkpoint topology records.
      *
-     * The hierarchy retains leaf blocks only.  Level and logical coordinates
-     * are sufficient to recreate geometry, Morton order, and neighbour caches.
+     * Accept topology records in any order. Checkpoint I/O separately owns
+     * the positional row order of serialized fields. Keep the previous tree
+     * recoverable until the sorted leaves and their neighbours are ready.
      */
     void LoadLeafGrid(const SimConfig& config, int n_species,
                       const std::vector<int>& levels,
@@ -330,37 +478,121 @@ public:
                       const std::vector<uint32_t>& logical_x2,
                       const std::vector<uint32_t>& logical_x3)
     {
+        ValidateLeafTopology(config, levels, logical_x1, logical_x2, logical_x3);
+        if (!pool) {
+            throw std::logic_error("AMR tree has no bound MemoryPool.");
+        }
         const size_t count = levels.size();
-        if (count == 0 || logical_x1.size() != count || logical_x2.size() != count ||
-            logical_x3.size() != count) {
-            throw std::invalid_argument("Checkpoint AMR leaf metadata is inconsistent.");
+        if (n_species < 0) {
+            throw std::invalid_argument("AMR leaf species count must be non-negative.");
+        }
+        if (count > static_cast<size_t>(pool->GetMaxBlocks())) {
+            throw std::runtime_error("AMR MemoryPool exhausted! Increase MaxBlocks.");
         }
 
-        InitRootGrid(config, n_species);
-        for (const int root_id : active_blocks) pool->FreeBlock(root_id);
-        active_blocks.clear();
+        Grid candidate_root(amr::MAX_NG,
+                            config.grid.x1_min, config.grid.x1_max,
+                            config.grid.x2_min, config.grid.x2_max,
+                            config.grid.x3_min, config.grid.x3_max,
+                            config.grid.nblockx1, config.grid.nblockx2, config.grid.nblockx3);
+        candidate_root.dim = config.grid.dim;
+        candidate_root.geometry = config.grid.geometry;
+        candidate_root.InitializeTopology();
 
-        for (size_t index = 0; index < count; ++index) {
-            if (levels[index] < 0 || levels[index] > config.amr.lrefinemax)
-                throw std::invalid_argument("Checkpoint leaf level is outside the configured AMR range.");
-            PoolBlockAllocationGuard allocation(
-                *pool, pool->AllocateBlock());
-            const int id = allocation.id();
-            Block& block = pool->GetBlock(id);
+        const double total_x1_len = config.grid.x1_max - config.grid.x1_min;
+        const double total_x2_len = config.grid.x2_max - config.grid.x2_min;
+        const double total_x3_len = config.grid.x3_max - config.grid.x3_min;
+        const double cand_dx1 = total_x1_len / (std::max(1, candidate_root.nblockx1) * BLOCK_NX);
+        const double cand_dx2 = (candidate_root.nblockx2 > 0)
+            ? total_x2_len / (candidate_root.nblockx2 * BLOCK_NY) : 0.0;
+        const double cand_dx3 = (candidate_root.nblockx3 > 0)
+            ? total_x3_len / (candidate_root.nblockx3 * BLOCK_NZ) : 0.0;
+
+        const size_t free_slots = static_cast<size_t>(
+            pool->GetMaxBlocks() - pool->GetNumActiveBlocks());
+        const size_t fresh = std::min(count, free_slots);
+        const size_t reused = count - fresh;
+        if (reused > active_blocks.size()) {
+            throw std::runtime_error("AMR MemoryPool has insufficient available slots.");
+        }
+        const int cells = pool->GetBlockTotalSize();
+        (void)FluidState::CheckedSpeciesSize(n_species, cells);
+
+        // A cold restart uses only free slots, even at capacity. A populated
+        // tree lends just the missing slots, retaining their previous payloads
+        // until the last fallible neighbour and boundary operation succeeds.
+        static_assert(std::is_nothrow_move_constructible_v<Block>);
+        static_assert(std::is_nothrow_move_assignable_v<Block>);
+        struct StagedPoolBatch {
+            MemoryPool& pool_ref;
+            std::vector<int> allocated;
+            std::vector<Block> displaced;
+            bool committed = false;
+            ~StagedPoolBatch() noexcept {
+                if (committed) return;
+                for (auto& block : displaced)
+                    pool_ref.GetBlock(block.id) = std::move(block);
+                for (auto it = allocated.rbegin(); it != allocated.rend(); ++it)
+                    pool_ref.FreeBlock(*it);
+            }
+        } staged{*pool, {}, {}};
+        staged.allocated.reserve(fresh);
+        staged.displaced.reserve(reused);
+
+        AmrTree candidate(pool);
+        candidate.root_grid = std::move(candidate_root);
+        candidate.active_blocks.reserve(count);
+        const auto initialize = [&](Block& block, size_t index) {
             block.level = levels[index];
             block.logical_x1 = logical_x1[index];
             block.logical_x2 = logical_x2[index];
             block.logical_x3 = logical_x3[index];
             block.morton_code = encodeMorton(block.level, block.logical_x1,
                                              block.logical_x2, block.logical_x3);
-            block.InitGeometry(root_grid, root_dx1, root_dx2, root_dx3);
+            block.InitGeometry(candidate.root_grid, cand_dx1, cand_dx2, cand_dx3);
+            if (block.grid.GetTotalSize() != cells)
+                throw std::invalid_argument("AMR leaf grid and memory pool dimensions disagree.");
             block.fluid_state.InitSpecies(n_species);
             block.state_next.InitSpecies(n_species);
             block.state_scratch.InitSpecies(n_species);
-            allocation.transfer_to(active_blocks);
+            candidate.active_blocks.push_back(block.id);
+        };
+        for (size_t i = 0; i < fresh; ++i) {
+            PoolBlockAllocationGuard allocation(*pool, pool->AllocateBlock());
+            allocation.transfer_to(staged.allocated);
+            initialize(pool->GetBlock(allocation.id()), i);
         }
-        SortActiveBlocks();
-        UpdateNeighbors(config);
+        for (size_t i = 0; i < reused; ++i) {
+            Block replacement;
+            replacement.id = active_blocks[i];
+            replacement.active = true;
+            replacement.fluid_state.Preallocate(cells);
+            replacement.state_next.Preallocate(cells);
+            replacement.state_scratch.Preallocate(cells);
+            initialize(replacement, fresh + i);
+            Block& current = pool->GetBlock(replacement.id);
+            staged.displaced.push_back(std::move(current));
+            current = std::move(replacement);
+        }
+        candidate.SortActiveBlocks();
+        candidate.UpdateNeighbors(config);
+
+        // Publish only topology. Refinement species and EOS callbacks belong
+        // to the retained tree instance.
+        static_assert(std::is_nothrow_move_assignable_v<Grid>);
+        for (size_t i = reused; i < active_blocks.size(); ++i)
+            pool->FreeBlock(active_blocks[i]);
+        root_grid = std::move(candidate.root_grid);
+        root_dx1 = cand_dx1;
+        root_dx2 = cand_dx2;
+        root_dx3 = cand_dx3;
+        active_blocks.swap(candidate.active_blocks);
+        periodic_axes_ = candidate.periodic_axes_;
+        outer_boundary_names_.swap(candidate.outer_boundary_names_);
+        boundary_metadata_configured_ = candidate.boundary_metadata_configured_;
+        // Initial refinement belongs to the replaced initial condition.
+        deferred_initial_refinement_passes = 0;
+        staged.committed = true;
     }
 
     void SortActiveBlocks() {
@@ -384,7 +616,12 @@ public:
      * @return Block ID if found, -1 otherwise.
      */
     int FindBlock(int level, uint32_t x, uint32_t y, uint32_t z) const {
-        uint64_t target_code = encodeMorton(level, x, y, z);
+        // Neighbour probes can cross either end of the level range. Morton
+        // encoding masks excess bits, so an L-1 probe would alias L15.
+        if (level < 0 || level > kMaxRefinementLevel ||
+            x > kMortonCoordinateMask || y > kMortonCoordinateMask ||
+            z > kMortonCoordinateMask) return -1;
+        const uint64_t target_code = encodeMorton(level, x, y, z);
 
         auto it = std::lower_bound(active_blocks.begin(), active_blocks.end(), target_code,
             [this](int block_id, uint64_t code) {
@@ -497,35 +734,86 @@ public:
         failure.rethrow();
     }
     void RippleCheck() {
+        const int dim = std::clamp(root_grid.dim, 1, 3);
+        const std::array<int, 3> root_extent{
+            std::max(1, root_grid.nblockx1),
+            dim >= 2 ? std::max(1, root_grid.nblockx2) : 1,
+            dim == 3 ? std::max(1, root_grid.nblockx3) : 1};
+        std::array<bool, 3> periodic = periodic_axes_;
+        if (!boundary_metadata_configured_) {
+            std::array<bool, 3> seen{false, false, false};
+            for (const int id : active_blocks) {
+                const Block& blk = pool->GetBlock(id);
+                const std::uint32_t coords[3]{blk.logical_x1, blk.logical_x2, blk.logical_x3};
+                for (int axis = 0; axis < dim; ++axis) {
+                    if (!seen[axis] && coords[axis] == 0U) {
+                        periodic[axis] = blk.face_neighbors[2 * axis].count > 0;
+                        seen[axis] = true;
+                    }
+                }
+                if (seen[0] && (dim < 2 || seen[1]) && (dim < 3 || seen[2])) break;
+            }
+        }
+        const auto wrap_coord = [](int val, int ext, bool is_per, int& out) noexcept -> bool {
+            if (val >= 0 && val < ext) { out = val; return true; }
+            if (!is_per || ext <= 0) return false;
+            out = val % ext;
+            if (out < 0) out += ext;
+            return true;
+        };
+        const int max_oy = dim >= 2 ? 1 : 0;
+        const int max_oz = dim == 3 ? 1 : 0;
+
         bool changed = true;
         while (changed) {
             changed = false;
             for (int block_id : active_blocks) {
                 Block& b = pool->GetBlock(block_id);
                 // Coarsening is kept at its current level until its group is
-                // verified below not to violate the 2:1 balance constraint.
-                int future_L = b.level + (b.refine_flag == 1 ? 1 : 0);
+                // verified below not to violate the full Moore 2:1 balance
+                // constraint across faces, edges, and corners.
+                const int future_L = b.level + (b.refine_flag == 1 ? 1 : 0);
+                const int ext_x = root_extent[0] << b.level;
+                const int ext_y = dim >= 2 ? (root_extent[1] << b.level) : 1;
+                const int ext_z = dim == 3 ? (root_extent[2] << b.level) : 1;
 
-                // Check all neighbors
-                for (int f = 0; f < 6; ++f) {
-                    if (b.face_neighbors[f].count == 0) continue;
-                    for (int n = 0; n < b.face_neighbors[f].count; ++n) {
-                        int n_id = b.face_neighbors[f].ids[n];
-                        Block& nb = pool->GetBlock(n_id);
-                        // Merging nb would lower it one more level.  If that
-                        // would leave a gap larger than one level, keep the
-                        // sibling group intact instead of refining the domain.
-                        if (nb.refine_flag == -1 && future_L > nb.level) {
-                            nb.refine_flag = 0;
-                            changed = true;
-                        }
-                        int nb_future_L = nb.level + (nb.refine_flag == 1 ? 1 : 0);
-
-                        // Refine the neighbor when the proposed levels would differ by more than one.
-                        if (future_L > nb_future_L + 1) {
-                            if (nb.refine_flag != 1) {
-                                nb.refine_flag = 1; // Enforce the 2:1 balance constraint.
-                                changed = true;
+                for (int oz = -max_oz; oz <= max_oz; ++oz) {
+                    for (int oy = -max_oy; oy <= max_oy; ++oy) {
+                        for (int ox = -1; ox <= 1; ++ox) {
+                            if (ox == 0 && oy == 0 && oz == 0) continue;
+                            int nx = static_cast<int>(b.logical_x1) + ox;
+                            int ny = static_cast<int>(b.logical_x2) + oy;
+                            int nz = static_cast<int>(b.logical_x3) + oz;
+                            if (!wrap_coord(nx, ext_x, periodic[0], nx)
+                                || (dim >= 2 && !wrap_coord(ny, ext_y, periodic[1], ny))
+                                || (dim == 3 && !wrap_coord(nz, ext_z, periodic[2], nz))) {
+                                continue;
+                            }
+                            for (int cand_L = b.level; cand_L >= 0; --cand_L) {
+                                const int shift = b.level - cand_L;
+                                const int n_id = FindBlock(
+                                    cand_L,
+                                    static_cast<uint32_t>(nx >> shift),
+                                    dim >= 2 ? static_cast<uint32_t>(ny >> shift) : 0U,
+                                    dim == 3 ? static_cast<uint32_t>(nz >> shift) : 0U);
+                                if (n_id == -1) continue;
+                                if (n_id == block_id) break;
+                                Block& nb = pool->GetBlock(n_id);
+                                // Merging nb would lower it one more level. If that
+                                // would leave a Moore gap larger than one level,
+                                // keep the sibling group intact.
+                                if (nb.refine_flag == -1 && future_L > nb.level) {
+                                    nb.refine_flag = 0;
+                                    changed = true;
+                                }
+                                const int nb_future_L = nb.level + (nb.refine_flag == 1 ? 1 : 0);
+                                if (future_L > nb_future_L + 1) {
+                                    if (nb.refine_flag != 1) {
+                                        nb.refine_flag = 1;
+                                        changed = true;
+                                    }
+                                }
+                                break;
                             }
                         }
                     }
@@ -1099,6 +1387,12 @@ public:
             root_grid.dim >= 2 && config.grid.x2l_boundary_type == "periodic" && config.grid.x2r_boundary_type == "periodic",
             root_grid.dim == 3 && config.grid.x3l_boundary_type == "periodic" && config.grid.x3r_boundary_type == "periodic"
         };
+        periodic_axes_ = periodic;
+        outer_boundary_names_ = {
+            config.grid.x1l_boundary_type, config.grid.x1r_boundary_type,
+            config.grid.x2l_boundary_type, config.grid.x2r_boundary_type,
+            config.grid.x3l_boundary_type, config.grid.x3r_boundary_type};
+        boundary_metadata_configured_ = true;
 
         for (int block_id : active_blocks) {
             Block& b = pool->GetBlock(block_id);

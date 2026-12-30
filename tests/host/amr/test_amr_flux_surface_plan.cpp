@@ -750,12 +750,11 @@ void test_spherical_polar_real_mixed_rkl2()
         }
         return data;
     };
-    boundary::ScopedUserBoundarySelection selection(std::move(callbacks),config,species);
     RunState start{};start.repairs.reset(1);
     SimulationController counters(config,start);
-    BCHandler boundary(config);boundary.bind(eos,species);
+    BCHandler boundary(config, callbacks);boundary.bind(eos,species);
     boundary.configure_stage(0.,boundary::BoundaryPurpose::Diffusion);
-    driver::DriverRuntime runtime(control,boundary,config,species,counters);
+    driver::DriverRuntime runtime(control,boundary,config,species,counters,callbacks);
     runtime.initialize_topology();auto context=runtime.stage_context();
     driver::DriverStageWorkspace workspace;
     context.configure_boundary_context=[&](double time,boundary::BoundaryPurpose purpose) {
@@ -842,7 +841,6 @@ void test_spherical_polar_real_mixed_rkl2()
                 previous_energy.push_back(block.fluid_state.eng[grid.GetIndex(i,j,0)]);
         }
         {
-            scheduler::ScopedStageBinding binding(context,runtime.handles());
             driver::advance_diffusion(runtime,workspace,context,eos,method,macro,dt,candidate.diffusion_forward_euler);
         }
         validate_eos(StateSlot::Current);
@@ -888,6 +886,337 @@ void test_spherical_polar_real_mixed_rkl2()
         <<" real_EOS=1 zero_repairs=1 thermal_activity=0 continuous_PDE_reference=0\n";
 }
 
+struct NoOpBurnerPolicy {
+    static constexpr int NEQ = 2;
+    bool integrate(double*, double, double dt_target, const IdealGas&,
+                   const BurnConfig&, double& dt_recommended,
+                   double* energy_change) const noexcept {
+        dt_recommended = dt_target;
+        if (energy_change) *energy_change = 0.0;
+        return true;
+    }
+};
+
+void test_driver_diffusion_dt_purpose_and_burn_no_bc()
+{
+    using namespace arch;
+    SimConfig config;
+    config.grid.dim = 1;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 0;
+    config.grid.nblockx3 = 0;
+    config.grid.x1_min = 0.0;
+    config.grid.x1_max = 16.0;
+    config.grid.x1l_boundary_type = "reflecting";
+    config.grid.x1r_boundary_type = "reflecting";
+    config.grid.amr_max_blocks = 4;
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 0;
+    config.numerics.sml_rho = 1.0e-24;
+    config.numerics.min_eint = 1.0e-14;
+    config.numerics.max_eint = 1.0e14;
+    config.numerics.cfl = 0.4;
+    config.io.tmax = 1.0;
+    config.physics.diffusion.use_diffusion = true;
+    config.physics.diffusion.use_thermal_diffusion = true;
+    config.physics.diffusion.alpha_therm = 1.0;
+    config.physics.burn.use_burn = true;
+    config.physics.burn.network_name = "aprox13";
+    config.physics.burn.nuclearTempMin = 0.0;
+    config.physics.burn.nuclearDensMin = 1.0e-6;
+
+    SpeciesManager species;
+    species.add_species("fuel", 12.0, 6.0, 5.0 / 3.0, 1.0);
+    IdealGas eos(5.0 / 3.0, species);
+
+    std::size_t hydro_bc_calls = 0;
+    std::size_t diffusion_bc_calls = 0;
+    double last_diffusion_time = -1.0;
+    boundary::ResolvedUserBoundaries callbacks;
+    callbacks.identity = "reflecting-hydro-dense-diffusion-wall";
+    callbacks.physical = [&](const boundary::PhysicalBoundaryContext& ctx) {
+        boundary::PhysicalBoundaryData data;
+        if (ctx.purpose == boundary::BoundaryPurpose::Hydro) {
+            ++hydro_bc_calls;
+        } else if (ctx.purpose == boundary::BoundaryPurpose::Diffusion) {
+            ++diffusion_bc_calls;
+            last_diffusion_time = ctx.time;
+            auto wall = ctx.interior;
+            wall.rho = 20.0 * ctx.interior.rho;
+            data.hydro = std::move(wall);
+        }
+        return data;
+    };
+    amr::AMRControl control(4, 1);
+    control.tree->LoadLeafGrid(config, 1, {0, 0}, {0, 1}, {0, 0}, {0, 0});
+    control.flux_register.EnsureSpecies(1);
+    for (int id : control.tree->GetActiveBlocks()) {
+        auto& b = control.pool->GetBlock(id);
+        for (auto* field : std::array<FluidState*, 3>{
+                 &b.fluid_state, &b.state_next, &b.state_scratch}) {
+            field->stage_repairs.reset(1);
+            for (int cell = 0; cell < b.grid.GetTotalSize(); ++cell) {
+                field->set(cell, {1.0, 0.0, 0.0, 0.0, 100.0});
+                field->X(0, cell) = 1.0;
+            }
+            field->enuc_rate.assign(b.grid.GetTotalSize(), 0.0);
+        }
+    }
+
+    RunState start_state{};
+    start_state.repairs.reset(1);
+    start_state.time = 0.625;
+    SimulationController controller(config, start_state);
+    BCHandler bc_handler(config, callbacks);
+    bc_handler.bind(eos, species);
+    bc_handler.configure_stage(controller.t_current, boundary::BoundaryPurpose::Hydro);
+    driver::DriverRuntime runtime(control, bc_handler, config, species, controller, callbacks);
+    runtime.initialize_topology();
+    runtime.ensure_fluid_ghosts();
+
+    // Baseline forward-Euler diffusion dt if evaluated under stale Hydro ghosts:
+    double stale_hydro_dt_diff = 1e99;
+    for (int id : control.tree->GetActiveBlocks()) {
+        const auto& b = control.pool->GetBlock(id);
+        stale_hydro_dt_diff = std::min(
+            stale_hydro_dt_diff,
+            DiffFlux::adaptive_dt_diff(b.fluid_state, eos, b.grid, config, 1.0));
+    }
+
+    driver::DriverStageWorkspace workspace;
+    diffusion_bc_calls = 0;
+    const auto candidates = driver::calculate_timestep_candidates(
+        runtime, workspace, eos, scheduler::RklMethod::RKL2, controller.t_current);
+
+    expect(diffusion_bc_calls > 0 && last_diffusion_time == 0.625,
+           "calculate_timestep_candidates must evaluate user diffusion boundary at current stage time");
+    expect(candidates.diffusion_forward_euler < 0.25 * stale_hydro_dt_diff,
+           "calculate_timestep_candidates must reflect dense user Diffusion boundary in dt_diff_fe");
+    expect(bc_handler.snapshot_stage_context().purpose() == boundary::BoundaryPurpose::Hydro
+               && bc_handler.snapshot_stage_context().time() == 0.625,
+           "calculate_timestep_candidates must restore boundary stage context after dt_diff_fe evaluation");
+
+    // CPU execute_burn_half must not invoke
+    // single-block bc_handler.apply(), matching CUDA's interior-only contract.
+    auto stage_context = runtime.stage_context();
+    const auto burner = BurnerHandle<IdealGas>::bind<NoOpBurnerPolicy>();
+    double dt_burn_global = 1e99;
+    const std::size_t before_hydro = hydro_bc_calls;
+    const std::size_t before_diff = diffusion_bc_calls;
+    (void)scheduler::execute_burn_first_lane(
+        stage_context, runtime.handles(),
+        [&](state::CompletionToken token) {
+            return driver::execute_burn_half(
+                runtime, workspace, eos, burner, driver::BurnHalf::First,
+                1.0e-4, dt_burn_global, token);
+        });
+    expect(hydro_bc_calls == before_hydro && diffusion_bc_calls == before_diff,
+           "CPU execute_burn_half must perform zero physical boundary evaluations");
+}
+
+void test_coarse_fine_physical_wall_corners_builtin_and_user()
+{
+    using namespace arch;
+    // Reviewer counterexample (2D & 3D): two horizontal root blocks [0,1] and [1,2],
+    // left refined to L1 (tangential u_x = 1.0, normal u_y = u_z = 0.0), right coarse L0
+    // (tangential u_x = 2.0, normal u_y = u_z = 0.0), X outer boundaries Outflow,
+    // +Y (and +Z in 3D) physical wall tested with Reflecting, Outflow, and User
+    // (both Hydro and Diffusion purposes).
+    for (const int dim : {2, 3}) {
+        for (const std::string wall_type : {"reflecting", "outflow", "user"}) {
+            SimConfig config{};
+            config.grid.dim = dim;
+            config.grid.geometry = "cartesian";
+            config.grid.nblockx1 = 2;
+            config.grid.nblockx2 = 1;
+            config.grid.nblockx3 = dim == 3 ? 1 : 0;
+            config.grid.x1_min = 0.0; config.grid.x1_max = 2.0;
+            config.grid.x2_min = 0.0; config.grid.x2_max = 1.0;
+            config.grid.x3_min = 0.0; config.grid.x3_max = 1.0;
+            config.grid.amr_max_blocks = 32;
+            config.grid.x1l_boundary_type = config.grid.x1r_boundary_type = "outflow";
+            config.grid.x2l_boundary_type = "outflow";
+            config.grid.x2r_boundary_type = wall_type;
+            config.grid.x3l_boundary_type = "outflow";
+            config.grid.x3r_boundary_type = dim == 3 ? wall_type : "periodic";
+            config.amr.lrefinemin = 0;
+            config.amr.lrefinemax = 1;
+            config.numerics.sml_rho = 1.0e-24;
+            config.numerics.min_eint = 1.0e-14;
+            config.numerics.max_eint = 1.0e10;
+            config.physics.diffusion.use_diffusion = true;
+            config.physics.diffusion.use_viscous_diffusion = true;
+            config.physics.diffusion.use_thermal_diffusion = true;
+            config.physics.diffusion.use_species_diffusion = true;
+            config.physics.diffusion.nu_visc = 0.05;
+            config.physics.diffusion.alpha_therm = 0.02;
+            config.physics.diffusion.D_spec = 0.01;
+
+            SpeciesManager species;
+            species.add_species("sp0", 1.0, 1.0, 1.4, 1.0);
+            species.add_species("sp1", 4.0, 2.0, 1.4, 1.0);
+            IdealGas eos(1.4, species);
+
+            std::size_t callback_invocations = 0;
+            boundary::ResolvedUserBoundaries callbacks;
+            if (wall_type == "user") {
+                callbacks.identity = "coarse-fine-wall-corner-user-bc";
+                callbacks.physical =
+                    [&](const boundary::PhysicalBoundaryContext& ctx) {
+                        ++callback_invocations;
+
+                        boundary::PhysicalBoundaryData out;
+                        if (ctx.purpose == boundary::BoundaryPurpose::Hydro) {
+                            auto wall = ctx.interior;
+                            if (ctx.axis == boundary::BoundaryAxis::X2)
+                                wall.v = -ctx.interior.v;
+                            if (ctx.axis == boundary::BoundaryAxis::X3)
+                                wall.w = -ctx.interior.w;
+                            out.hydro = std::move(wall);
+                        } else if (ctx.purpose == boundary::BoundaryPurpose::Diffusion) {
+                            // Leave out.hydro empty so inherited Hydro ghosts (ux=2.0 at corner!)
+                            // are preserved and modified only by scalar diffusion conditions!
+                            out.temperature = {boundary::ScalarBoundaryKind::Value, 325.0};
+                            out.velocity[0] = {boundary::ScalarBoundaryKind::NormalGradient, 0.0};
+                            out.velocity[1] = {boundary::ScalarBoundaryKind::Value, 0.0};
+                            out.velocity[2] = {boundary::ScalarBoundaryKind::NormalGradient, 0.0};
+                            out.species = {
+                                {boundary::ScalarBoundaryKind::OutwardFlux, 0.0},
+                                {boundary::ScalarBoundaryKind::OutwardFlux, 0.0}};
+                        }
+                        return out;
+                    };
+            }
+
+            amr::AMRControl control(32, dim);
+            std::vector<int> lv;
+            std::vector<std::uint32_t> lx, ly, lz;
+            const int cz_max = dim == 3 ? 2 : 1;
+            for (int ck = 0; ck < cz_max; ++ck)
+                for (int cj = 0; cj < 2; ++cj)
+                    for (int ci = 0; ci < 2; ++ci) {
+                        lv.push_back(1);
+                        lx.push_back(static_cast<std::uint32_t>(ci));
+                        ly.push_back(static_cast<std::uint32_t>(cj));
+                        lz.push_back(static_cast<std::uint32_t>(ck));
+                    }
+            lv.push_back(0);
+            lx.push_back(1); ly.push_back(0); lz.push_back(0);
+            control.tree->LoadLeafGrid(config, 2, lv, lx, ly, lz);
+            control.flux_register.EnsureSpecies(2);
+
+            const auto populate_jump_field = [&]() {
+                for (const int id : control.tree->GetActiveBlocks()) {
+                    auto& b = control.pool->GetBlock(id);
+                    const auto& g = b.grid;
+                    const double ux = (b.level == 0) ? 2.0 : 1.0;
+                    const double x0 = (b.level == 0) ? 0.25 : 0.75;
+                    b.fluid_state.stage_repairs.reset(2);
+                    std::fill(b.fluid_state.rho.begin(), b.fluid_state.rho.end(), -555.0);
+                    for (int k = g.Ks(); k < g.Ke(); ++k)
+                        for (int j = g.Js(); j < g.Je(); ++j)
+                            for (int i = g.Is(); i < g.Ie(); ++i) {
+                                const int c = g.GetIndex(i, j, k);
+                                b.fluid_state.set(c, {1.0, ux, 0.0, 0.0, 10.0 + 0.5 * ux * ux});
+                                b.fluid_state.enuc_rate[c] = 0.0;
+                                b.fluid_state.X(0, c) = x0;
+                                b.fluid_state.X(1, c) = 1.0 - x0;
+                            }
+                }
+            };
+            populate_jump_field();
+
+            RunState start_state{};
+            start_state.repairs.reset(2);
+            start_state.time = 0.25;
+            SimulationController controller(config, start_state);
+            BCHandler bc_handler(config, callbacks);
+            bc_handler.bind(eos, species);
+            driver::DriverRuntime runtime(
+                control, bc_handler, config, species, controller, callbacks);
+            runtime.initialize_topology();
+
+            callback_invocations = 0;
+            runtime.ensure_fluid_ghosts(
+                state::StateSlot::Current, 0.25, boundary::BoundaryPurpose::Hydro);
+            const std::size_t split_hydro_calls = callback_invocations;
+
+            // Find the ★ L1 block at (lx=1, ly=1[, lz=1]) touching coarse L0 on +X
+            // and physical outer wall on +Y (and +Z in 3D).
+            const int star_id = control.tree->FindBlock(1, 1, 1, dim == 3 ? 1 : 0);
+            expect(star_id >= 0, "missing star L1 leaf at coarse-fine x physical wall");
+            const auto& star = control.pool->GetBlock(star_id);
+            const auto& sg = star.grid;
+
+            // Check both +X coarse-fine face ghost and (+X, +Y[, +Z]) wall corner ghost:
+            // tangential velocity u_x MUST be 2.0 (from coarse L0), NOT stale 1.0!
+            for (int dj = 0; dj < sg.ng; ++dj) {
+                for (int di = 0; di < sg.ng; ++di) {
+                    const int k_wall = dim == 3 ? sg.Ke() : sg.Ks();
+                    const int c_face = sg.GetIndex(sg.Ie() + di, sg.Je() - 1, sg.Ks());
+                    const int c_corner = sg.GetIndex(sg.Ie() + di, sg.Je() + dj, k_wall);
+                    expect(std::abs(star.fluid_state.mom_u[c_face] - 2.0) <= 1.0e-13,
+                           "coarse-fine +X face ghost did not receive L0 tangential velocity 2.0");
+                    expect(std::abs(star.fluid_state.mom_u[c_corner] - 2.0) <= 1.0e-13
+                           && std::abs(star.fluid_state.X(0, c_corner) - 0.25) <= 1.0e-13,
+                           "coarse-fine x physical wall corner retained pre-exchange L1 value 1.0 ("
+                           + wall_type + ", dim=" + std::to_string(dim) + ")");
+                }
+            }
+
+            if (wall_type == "user") {
+                // Compare exact callback count against single-pass BCHandler::apply across
+                // all active blocks to prove Stage A and Stage B form a strict disjoint partition!
+                callback_invocations = 0;
+                for (const int id : control.tree->GetActiveBlocks()) {
+                    FluidState scratch_copy = control.pool->GetBlock(id).fluid_state;
+                    bc_handler.apply(scratch_copy, control.pool->GetBlock(id).grid,
+                                     0.25, boundary::BoundaryPurpose::Hydro);
+                }
+                const std::size_t expected_hydro_calls = callback_invocations;
+                expect(split_hydro_calls == expected_hydro_calls && split_hydro_calls > 0,
+                       "User Hydro Stage A/B callback count differed from exact single-pass partition");
+
+                // Now run Diffusion boundary synchronization and verify:
+                // 1. Stage A's diffusion_boundary face conditions remain intact after Stage B!
+                // 2. Inherited Hydro ghosts (u_x == 2.0 at corner!) were preserved by Diffusion!
+                // 3. Stage A + Stage B Diffusion callback count equals exact single-pass partition!
+                callback_invocations = 0;
+                runtime.ensure_fluid_ghosts(
+                    state::StateSlot::Current, 0.25, boundary::BoundaryPurpose::Diffusion);
+                const std::size_t split_diff_calls = callback_invocations;
+
+                callback_invocations = 0;
+                for (const int id : control.tree->GetActiveBlocks()) {
+                    FluidState scratch_copy = control.pool->GetBlock(id).fluid_state;
+                    bc_handler.apply(scratch_copy, control.pool->GetBlock(id).grid,
+                                     0.25, boundary::BoundaryPurpose::Diffusion);
+                }
+                expect(split_diff_calls == callback_invocations && split_diff_calls > 0,
+                       "User Diffusion Stage A/B callback count differed from exact single-pass partition");
+
+                const int c_corner0 = sg.GetIndex(sg.Ie(), sg.Je(), dim == 3 ? sg.Ke() : sg.Ks());
+                expect(std::abs(star.fluid_state.mom_u[c_corner0] / star.fluid_state.rho[c_corner0] - 2.0) <= 1.0e-12,
+                       "User Diffusion corner lost inherited/exchanged tangential velocity 2.0");
+                expect(star.fluid_state.diffusion_boundary != nullptr,
+                       "Stage B cleared Stage A's diffusion_boundary storage");
+                const auto view = star.fluid_state.diffusion_boundary->view();
+                // Face index 3 is +Y (X2 Upper): verify Temperature Value(325),
+                // Velocity[0] NormalGradient(0), and Species[0] OutwardFlux(0) survived Stage B!
+                expect(view.faces[3] != nullptr,
+                       "Stage B wiped +Y physical face diffusion_boundary pointer");
+                const auto* rec = view.faces[3];
+                expect(rec[0].kind == boundary::ScalarBoundaryKind::Value
+                       && rec[0].value == 325.0
+                       && rec[1].kind == boundary::ScalarBoundaryKind::NormalGradient
+                       && rec[4].kind == boundary::ScalarBoundaryKind::OutwardFlux,
+                       "Stage B corrupted Stage A's scalar diffusion boundary conditions");
+            }
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -904,6 +1233,8 @@ int main()
         // The retired ring tests left unused loop headers here. This ordinary
         // polar witness has no such parameters; execute its full coverage once.
         test_spherical_polar_real_mixed_rkl2();
+        test_driver_diffusion_dt_purpose_and_burn_no_bc();
+        test_coarse_fine_physical_wall_corners_builtin_and_user();
         std::cout << "AMR_FLUX_SURFACE_PLAN_PASS\n";
         return 0;
     } catch (const std::exception& error) {

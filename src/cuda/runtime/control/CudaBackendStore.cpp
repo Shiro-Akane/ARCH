@@ -12,6 +12,7 @@
  */
 
 #include "cuda/runtime/control/CudaBackendInternal.h"
+#include "amr/exchange/CoordinateSeamPlan.h"
 
 #include <algorithm>
 #include <array>
@@ -126,9 +127,11 @@ CudaBackend::StoreTransaction CudaBackend::begin_store_transaction(
 
     std::vector<DeviceStoreProposal> proposals;
     proposals.reserve(bindings.size());
+    amr::CoordinateSeamDomain domain;
     for (const auto& binding : bindings) {
         if (binding.block == nullptr || binding.physical_boundary == nullptr)
             throw std::invalid_argument("null staged CUDA block binding");
+        domain.include(binding.block->grid);
         proposals.push_back({binding.handle, binding.storage});
     }
 
@@ -157,7 +160,7 @@ CudaBackend::StoreTransaction CudaBackend::begin_store_transaction(
                 throw std::logic_error("duplicate staged CUDA arena");
             resource_slot->second = std::make_unique<CudaBlockRuntime>(
                 *binding.block, entry.record.handle, entry.record.storage,
-                impl_->species_count, impl_->device_ordinal,
+                impl_->species_count, impl_->device_ordinal, domain.mapped_faces(binding.block->grid),
                 *binding.physical_boundary, binding.hydro_boundary,
                 impl_->launch, impl_->stream.get(), impl_->runtime_counters);
             static_cast<void>(upload_slot);
@@ -400,14 +403,19 @@ void CudaBackend::complete_staged_current_ghosts(
     backend::BackendTopologyStoreTransaction& transaction,
     std::span<const amr::SameLevelExchangePlan> same_level,
     const amr::CoarseFineTransferPlan& coarse_fine,
+    std::span<const amr::SameLevelExchangePlan> same_level_corners,
     std::span<const int> active_ids,
     std::span<const amr::BlockHandle> active_handles,
-    const amr::CoordinateSeamPlan* coordinate_seam)
+    const amr::CoordinateSeamPlan* coordinate_seam_pre,
+    const amr::CoordinateSeamPlan* coordinate_seam_post,
+    const std::function<void()>& user_pre_exchange,
+    const std::function<void()>& user_post_exchange)
 {
     complete_staged_current_ghosts(
         require_cuda_topology_transaction(transaction).transaction,
-        same_level, coarse_fine, active_ids, active_handles,
-        coordinate_seam);
+        same_level, coarse_fine, same_level_corners, active_ids, active_handles,
+        coordinate_seam_pre, coordinate_seam_post,
+        user_pre_exchange, user_post_exchange);
 }
 
 void CudaBackend::prepare_amr_flux_plan(

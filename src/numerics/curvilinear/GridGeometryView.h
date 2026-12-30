@@ -9,11 +9,11 @@
  */
 #pragma once
 
-#include "core/ArchPortability.h"
-#include "amr/topology/AmrDefines.h"
+#include "../../core/ArchPortability.h"
+#include "../../amr/topology/AmrDefines.h"
 #include <limits>
 #include <type_traits>
-#include "physics/constant/PhysicalConstants.h"
+#include "../../physics/constant/PhysicalConstants.h"
 
 #include <array>
 #include <cmath>
@@ -87,6 +87,10 @@ struct GeometryView {
     double x1_min = 0.0;
     double x2_min = 0.0;
     double x3_min = 0.0;
+    // Native grids lend the exact upper edge. A standalone fragment has
+    // only its origin and spacing and therefore no distinguished end face.
+    double x2_max = 0.0;
+    int je = 0;
 
     ARCH_HOST_DEVICE int GetIndex(int i, int j = 0, int k = 0) const
     {

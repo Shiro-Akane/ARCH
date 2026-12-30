@@ -140,7 +140,8 @@ target_sources(arch_cuda_backend PRIVATE $<TARGET_OBJECTS:${{route_target}}>)
 
     def test_shared_flux_operators_cannot_import_gravity_through_bridge(self):
         for operator in ("numerics/integrator/TimeIntegratorHelper.h",
-                         "numerics/diffusion/DiffFlux.h"):
+                         "numerics/diffusion/DiffFlux.h",
+                         "numerics/diffusion/DiffFluxMath.h"):
             for owner in ("HydroSourceBinding.h", "SelfGravity.h",
                           "GravitySolveTypes.h", "NewSourceOwner.h"):
                 with self.subTest(operator=operator, owner=owner):
@@ -160,7 +161,7 @@ target_sources(arch_cuda_backend PRIVATE $<TARGET_OBJECTS:${{route_target}}>)
                 }, "shared fluid storage must not import boundary implementations")
 
     def test_hydro_interface_cannot_import_parser_through_value_bridge(self):
-        for parser in ("core/config/RuntimeParams.h", "io/ConfigParser.h"):
+        for parser in ("core/config/RuntimeParams.h", "core/config/ConfigParser.h"):
             with self.subTest(parser=parser):
                 self.assert_rejected_with({
                     "src/numerics/integrator/IHydroSolver.h": '#include "Values.h"\n',
@@ -170,7 +171,8 @@ target_sources(arch_cuda_backend PRIVATE $<TARGET_OBJECTS:${{route_target}}>)
 
     def test_actual_source_owner_and_forward_declared_attachments_are_allowed(self):
         for operator in ("numerics/integrator/TimeIntegratorHelper.h",
-                         "numerics/diffusion/DiffFlux.h"):
+                         "numerics/diffusion/DiffFlux.h",
+                         "numerics/diffusion/DiffFluxMath.h"):
             for declaration in ("GravitySourceTypes.h", "IGravityPolicy.h"):
                 with self.subTest(operator=operator, declaration=declaration):
                     files = {
@@ -213,6 +215,7 @@ target_sources(arch_cuda_backend PRIVATE $<TARGET_OBJECTS:${{route_target}}>)
                        "cuda/runtime/diffusion/CudaBackendDiffusion.h",
                        "numerics/diffusion/DiffusionTypes.h"):
             for body in ("grid/Grid.h", "numerics/diffusion/DiffFlux.h",
+                         "numerics/diffusion/DiffFluxMath.h",
                          "numerics/integrator/TimeIntegratorHelper.h"):
                 with self.subTest(header=header, body=body):
                     self.assert_rejected_with({
@@ -255,10 +258,46 @@ target_sources(arch_cuda_backend PRIVATE $<TARGET_OBJECTS:${{route_target}}>)
             "src/cuda/runtime/control/CudaBackendInternal.h": '// fixture runtime owner\n',
         }, "typed sparse/allocation owner must not import the complete runtime layout")
 
+    def test_layer_boundaries_reject_upward_or_host_loop_imports(self):
+        for layer in ("io/hdf5/HDF5Writer.h", "driver/dispatch/PolicyDescriptor.h",
+                      "cuda/runtime/CudaBackend.h"):
+            with self.subTest(core_forbidden=layer):
+                self.assert_rejected_with({
+                    "src/core/config/Probe.h": f'#include "{layer}"\n',
+                    "src/" + layer: '// fixture upper layer\n',
+                }, "core headers must not import io, driver or cuda layers")
+        for forbidden in ("amr/AMRControl.h", "physics/eos/IdealGas.h",
+                          "driver/dispatch/PolicyDescriptor.h", "io/hdf5/HDF5Writer.h"):
+            with self.subTest(interface_forbidden=forbidden):
+                self.assert_rejected_with({
+                    "src/interface/ProblemGenerator.h": f'#include "{forbidden}"\n',
+                    "src/" + forbidden: '// fixture forbidden dependency\n',
+                }, "case interface headers must not import AMR control, EOS implementations, io, driver or cuda")
+        self.assert_rejected_with({
+            "src/cuda/diffusion/DiffusionKernels.cuh": '#include "numerics/integrator/TimeIntegratorHelper.h"\n',
+            "src/numerics/integrator/TimeIntegratorHelper.h": '// fixture host integrator\n',
+        }, "CUDA diffusion kernels must not import Host diffusion/integrator loops")
+        self.assert_rejected_with({
+            "src/driver/stages/DriverStages.h": '#include "cuda/runtime/CudaBackend.h"\n',
+            "src/cuda/runtime/CudaBackend.h": '// fixture cuda backend\n',
+        }, "shared driver stage header must not import concrete CUDA runtime owner")
+
     def test_shared_build_contract_requires_strict_host_and_device(self):
         self.assert_rejected_with(
             {"CMakeLists.txt": "add_library(arch_build_contract INTERFACE)"},
             "one strict Host/CUDA build contract")
+        self.assert_rejected_with(
+            {"cmake/project/Application.cmake": "link_libraries(arch_build_contract)"},
+            "directory-wide link_libraries() is forbidden")
+        self.assert_rejected_with(
+            {"cmake/project/Application.cmake": "target_include_directories(arch_build_contract INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/src)"},
+            "arch_build_contract must not export global include directories")
+        self.assert_rejected_with(
+            {"cmake/project/Application.cmake": "target_include_directories(arch_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/cases)"},
+            "nonexistent cases/ include path is forbidden")
+        self.assert_rejected_with(
+            {"cmake/project/Application.cmake": "target_include_directories(arch_cases PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)"},
+            "simulation target arch_cases must only include public include/")
 
     def test_accepts_shared_strict_floating_point_contract(self):
         contract = """
@@ -316,7 +355,7 @@ endif()
 
     protected = {
         "src/physics/diffusionCoe/diffusion_math.hpp": "double vie = iec * zbar * ymas * cint;",
-        "src/io/ConfigParser.h": 'throw ConfigValueError(key, "INVALID_BOOLEAN",',
+        "src/core/config/ConfigParser.h": 'throw ConfigValueError(key, "INVALID_BOOLEAN",',
         "src/core/config/RuntimeParams.h": "arch::config::AnalyzeConfigurationInput; input.RequireDeclaredInputs();",
         "src/driver/schedule/DriverControl.h": "1.0e-12",
         "src/main.cpp": "config.Get<std::string>(\"log_dir\", config.io.out_dir)",
@@ -395,6 +434,8 @@ endif()
                 source + "inline double copied_volume(double r) { return r * r; }",
                 source.replace("grid.dx1,", "grid.dx1 * grid.dx1,"),
                 source.replace("Geometry::Unsupported", "Geometry::Cartesian"),
+                source.replace(", grid.x2_max, grid.je", ""),
+                source.replace("grid.x2_max, grid.je", "grid.x2_max, grid.ie"),
                 source.replace("grid.x1_min, grid.x2_min", "grid.x2_min, grid.x1_min")):
             with self.subTest(mutation=mutation[-100:]):
                 self.assert_rejected_with({**dependencies, relative: mutation}, "formula-copy filename")
@@ -1182,8 +1223,8 @@ arch_configure_cuda_host_object(arch_cuda_backend_sparse_factory
 
     def test_strict_boolean_error_authority_is_preserved(self):
         self.assert_rejected_with({
-            "src/io/ConfigParser.h": "bool GetBool() { return false; }"
-        }, "protected mainline authority changed: src/io/ConfigParser.h")
+            "src/core/config/ConfigParser.h": "bool GetBool() { return false; }"
+        }, "protected mainline authority changed: src/core/config/ConfigParser.h")
 
     def test_rejects_fallback_reason_field_outside_central_resolver(self):
         self.assert_rejected(

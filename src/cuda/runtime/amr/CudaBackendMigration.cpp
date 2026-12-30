@@ -198,9 +198,13 @@ void CudaBackend::complete_staged_current_ghosts(
     StoreTransaction& transaction,
     std::span<const amr::SameLevelExchangePlan> same_level,
     const amr::CoarseFineTransferPlan& coarse_fine,
+    std::span<const amr::SameLevelExchangePlan> same_level_corners,
     std::span<const int> active_ids,
     std::span<const amr::BlockHandle> active_handles,
-    const amr::CoordinateSeamPlan* coordinate_seam)
+    const amr::CoordinateSeamPlan* coordinate_seam_pre,
+    const amr::CoordinateSeamPlan* coordinate_seam_post,
+    const std::function<void()>& user_pre_exchange,
+    const std::function<void()>& user_post_exchange)
 {
     if (!transaction.impl_ || transaction.impl_->consumed
         || transaction.impl_->owner.get() != impl_.get())
@@ -232,13 +236,33 @@ void CudaBackend::complete_staged_current_ghosts(
     }
     if (covered.size() != accesses.size())
         throw std::invalid_argument("incomplete staged ghost level bindings");
+    if (coarse_fine.dimension >= 2) {
+        const bool needs_corners = !coarse_fine.operations.empty()
+            || std::any_of(same_level.begin(), same_level.end(),
+                [dim = coarse_fine.dimension](const amr::SameLevelExchangePlan& plan) {
+                    return !plan.operations.empty()
+                        && plan.operations.size()
+                            < plan.blocks.size() * static_cast<std::size_t>(2 * dim);
+                });
+        if ((needs_corners || !same_level_corners.empty())
+            && same_level_corners.size() != same_level.size()) {
+            throw std::invalid_argument(
+                "staged 2D/3D CUDA ghost completion requires prebuilt corner plans");
+        }
+    } else if (!same_level_corners.empty()) {
+        throw std::invalid_argument("1D CUDA ghost completion does not accept corner plans");
+    }
     const Impl::BlockResolver resolve = [&](Access access) -> CudaBlockRuntime& {
         return resolve_staged_block(staged, access);
     };
     if (accesses.empty())
         throw std::invalid_argument("staged CUDA boundary domain is empty");
+    const bool has_seam_pre =
+        coordinate_seam_pre && !coordinate_seam_pre->transfers.empty();
+    const bool has_seam_post =
+        coordinate_seam_post && !coordinate_seam_post->transfers.empty();
     std::vector<int> ids_for_access;
-    if (coordinate_seam && !coordinate_seam->transfers.empty()) {
+    if (has_seam_pre || has_seam_post) {
         if (active_ids.size() != active_handles.size()
             || active_ids.size() != accesses.size())
             throw std::invalid_argument(
@@ -256,32 +280,56 @@ void CudaBackend::complete_staged_current_ghosts(
     impl_->select_device();
     CudaQuiescenceGuard guard{*impl_};
     try {
-
-            std::uint64_t kernels = 0;
-            for (const auto& access : accesses) {
-                auto& block = resolve(access);
-                check_cuda(launch_cuda_backend_boundary_plan(block.require_access(access),
-                    block.boundary_transfers.get(), block.boundary, impl_->stream.get()),
-                    "launch staged CUDA physical boundary");
-                for (const auto& phase : block.boundary.phases) if (phase.count > 0) ++kernels;
-            }
-            impl_->checked_quiesce("complete staged CUDA physical boundaries");
-            impl_->runtime_counters.kernel_count += kernels;
-            for (std::size_t index = 0; index < same_level.size(); ++index)
-                impl_->execute_same_level_exchange(level_accesses[index], same_level[index],
-                    state::StateSlot::Current, resolve);
-            impl_->execute_coarse_fine_exchange(accesses, coarse_fine, state::StateSlot::Current, resolve);
-            if(coarse_fine.dimension==2&&!coarse_fine.operations.empty())
-                for(std::size_t index=0;index<same_level.size();++index)
-                    impl_->execute_same_level_exchange(level_accesses[index],
-                        amr::make_same_level_corner_completion_plan(same_level[index]),
-                        state::StateSlot::Current,resolve);
-            if (coordinate_seam && !coordinate_seam->transfers.empty()) {
-                impl_->execute_coordinate_seam_exchange(
-                    accesses, ids_for_access, *coordinate_seam,
-                    state::StateSlot::Current, resolve);
-            }
-        
+        std::uint64_t kernels = 0;
+        for (const auto& access : accesses) {
+            auto& block = resolve(access);
+            check_cuda(launch_cuda_backend_boundary_plan(block.require_access(access),
+                block.boundary_transfers.get(), block.boundary, impl_->stream.get()),
+                "launch staged CUDA physical boundary");
+            for (const auto& phase : block.boundary.phases) if (phase.count > 0) ++kernels;
+        }
+        impl_->checked_quiesce("complete staged CUDA physical boundaries");
+        impl_->runtime_counters.kernel_count += kernels;
+        if (user_pre_exchange) {
+            user_pre_exchange();
+            impl_->select_device();
+        }
+        if (has_seam_pre) {
+            impl_->execute_coordinate_seam_exchange(
+                accesses, ids_for_access, *coordinate_seam_pre,
+                state::StateSlot::Current, resolve);
+        }
+        for (std::size_t index = 0; index < same_level.size(); ++index)
+            impl_->execute_same_level_exchange(level_accesses[index], same_level[index],
+                state::StateSlot::Current, resolve);
+        impl_->execute_coarse_fine_exchange(accesses, coarse_fine, state::StateSlot::Current, resolve);
+        for (std::size_t index = 0; index < same_level_corners.size(); ++index) {
+            impl_->execute_same_level_exchange(level_accesses[index],
+                same_level_corners[index], state::StateSlot::Current, resolve);
+        }
+        if (has_seam_post) {
+            impl_->execute_coordinate_seam_exchange(
+                accesses, ids_for_access, *coordinate_seam_post,
+                state::StateSlot::Current, resolve);
+        }
+        std::uint64_t post_kernels = 0;
+        for (const auto& access : accesses) {
+            auto& block = resolve(access);
+            if (block.post_boundary.transfers.empty()) continue;
+            check_cuda(launch_cuda_backend_boundary_plan(block.require_access(access),
+                block.post_boundary_transfers.get(), block.post_boundary, impl_->stream.get()),
+                "launch staged CUDA post-exchange physical boundary");
+            for (const auto& phase : block.post_boundary.phases)
+                if (phase.count > 0) ++post_kernels;
+        }
+        if (post_kernels > 0) {
+            impl_->checked_quiesce("complete staged CUDA post-exchange boundaries");
+            impl_->runtime_counters.kernel_count += post_kernels;
+        }
+        if (user_post_exchange) {
+            user_post_exchange();
+            impl_->select_device();
+        }
         impl_->checked_quiesce("complete staged CUDA Current ghosts");
         guard.completed = true;
         for (auto& [arena, initialized] : staged.uploaded_current)

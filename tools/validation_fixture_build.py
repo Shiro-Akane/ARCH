@@ -35,15 +35,28 @@ LINK_PRODUCTION_OBJECTS = tuple(f"CMakeFiles/{TARGET}.dir/{name}.o" for name in 
 RUNTIME_SOURCES = ("src/driver/runtime/DriverRuntime.cpp",
     "src/driver/runtime/DriverBoundary.cpp", "src/driver/runtime/DriverBoundaryDiagnostics.cpp",
     "src/physics/boundary/PhysicalBoundaryHandler.cpp", "src/driver/runtime/DriverRegrid.cpp")
-REUSABLE_SOURCES = {name: "ARCH" for name in (
-    "src/core/problem/ProblemHelper.cpp", "src/physics/eos/eosdispatch.cpp",
-    "src/core/files/FileFingerprint.cpp", "src/physics/eos/sources/TabularBaryonSource.cpp",
-    "src/physics/eos/sources/TabularCompletion.cpp", "src/physics/eos/sources/Tabular3DEOS.cpp",
-    "src/physics/eos/sources/Tabular4DEOS.cpp", "src/io/chk/ChkIO.cpp",
-    "src/io/chk/CheckpointCompatibility.cpp", "src/io/hdf5/HDF5Writer.cpp",
-    "src/io/plot/PlotIO.cpp", "src/core/files/BuildIdentity.cpp",
-    "src/core/config/ConfigurationIdentity.cpp")}
-REUSABLE_SOURCES["src/driver/io/DriverIO.cpp"] = "arch_solver_dispatch"
+REUSABLE_SOURCES = {
+    **{name: "arch_core" for name in (
+        "src/core/files/FileFingerprint.cpp",
+        "src/core/files/BuildIdentity.cpp",
+        "src/core/config/ConfigurationIdentity.cpp",
+    )},
+    **{name: "arch_physics" for name in (
+        "src/core/problem/ProblemHelper.cpp",
+        "src/physics/eos/eosdispatch.cpp",
+        "src/physics/eos/sources/TabularBaryonSource.cpp",
+        "src/physics/eos/sources/TabularCompletion.cpp",
+        "src/physics/eos/sources/Tabular3DEOS.cpp",
+        "src/physics/eos/sources/Tabular4DEOS.cpp",
+    )},
+    **{name: "arch_io" for name in (
+        "src/io/chk/ChkIO.cpp",
+        "src/io/chk/CheckpointCompatibility.cpp",
+        "src/io/hdf5/HDF5Writer.cpp",
+        "src/io/plot/PlotIO.cpp",
+    )},
+    "src/driver/io/DriverIO.cpp": "arch_solver_dispatch",
+}
 REUSABLE_ARCHIVES = {"arch_run_identity"}
 IO_FIXTURES = {"tests/host/io/test_driver_checkpoint_geometry.cpp"}
 CONTROL_TOKENS = {"&&", ";", "|", ">", "<", "||", "&"}

@@ -25,6 +25,18 @@ class SodProblem
     int gas_id_ = -1;
 
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        arch::preview::CasePreviewDeclaration preview;
+        preview.domain = {arch::preview::line};
+        preview.display_order = 0;
+        preview.legacy_sampling = true;
+        preview.legacy_flat_capability = true;
+        preview.traced_parameters = {"x_pos"};
+        preview.graphical_bindings = {{"Sod.x_pos", "axis-position"}};
+        return preview;
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution&)
     {

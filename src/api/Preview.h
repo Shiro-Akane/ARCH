@@ -17,6 +17,7 @@
 #include <string_view>
 
 #include "api/ApplicationContract.h"
+#include "core/problem/ProblemRegistry.h"
 
 namespace arch::api {
 inline constexpr const char *preview_schema_version = contract::schema_version;
@@ -54,16 +55,7 @@ struct PreviewResponse {
 // device probe or scientific output writer.
 // Explicit audited initialization domains, independent of registry membership.
 // SetupChecked remains authoritative for configuration-dependent restrictions.
-struct InitialPreviewDomain {
-    unsigned dimensions = 0;
-    bool curved = false;
-    bool uniform_state = false;
-    bool accepts(int dimension, std::string_view geometry) const {
-        return dimension >= 1 && dimension <= 3 && (dimensions & (1u << dimension))
-            && (geometry == "cartesian" || (curved
-                && (geometry == "spherical" || geometry == "cylindrical")));
-    }
-};
+using InitialPreviewDomain = arch::preview::InitialPreviewDomain;
 InitialPreviewDomain PreviewDomain(std::string_view case_id);
 PreviewResponse GeneratePreview(const PreviewRequest &request);
 std::string PreviewCapabilities();
