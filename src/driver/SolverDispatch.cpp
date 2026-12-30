@@ -92,6 +92,7 @@ void write_backend_sidecar(
            << resolution.device.compute_minor << '\n'
            << "runtime_version=" << resolution.device.runtime_version << '\n'
            << "driver_version=" << resolution.device.driver_version << '\n'
+           << "hydro_model=" << canonical_hydro_model_name(plan.hydro_model) << '\n'
            << "flux=" << policy_name<FluxPolicies>(plan.flux) << '\n'
            << "reconstruction="
            << policy_name<ReconstructionPolicies>(plan.reconstruction) << '\n'
@@ -171,7 +172,8 @@ void print_amr_resolution_summary(const SimConfig& config)
 // The Public Dispatch Function
 
 void DispatchSolver(ProblemGenerator &problem,
-                    const arch::config::PreparedConfiguration &prepared)
+                    const arch::config::PreparedConfiguration &prepared,
+                    const std::function<void()>& open_output)
 {
     if (!prepared.belongs_to(problem))
         throw std::invalid_argument("Prepared configuration belongs to another model instance.");
@@ -186,8 +188,6 @@ void DispatchSolver(ProblemGenerator &problem,
     const arch::boundary::UserBoundarySelection boundary_selection{
         arch::dispatch::ResolveEvolutionBoundaries(problem, effective),
         &effective, &specs};
-    std::cout << "[Dispatch] Initializing System..." << std::endl;
-
     using namespace arch::dispatch;
     StartupOrder startup_order;
     const auto preflight = ResolveExecutionPreflight(effective, specs, startup_order);
@@ -196,7 +196,6 @@ void DispatchSolver(ProblemGenerator &problem,
     const auto& plan = preflight.plan;
     const auto& requirements = preflight.requirements;
     const auto& backend = preflight.backend;
-    write_backend_sidecar(config, plan, backend);
     // The shared Grid owner validates the retained chart; initialization lends only EOS identity.
     const ProblemInitializationContext initialization{plan.eos};
 
@@ -204,6 +203,10 @@ void DispatchSolver(ProblemGenerator &problem,
     if (required_ng > amr::MAX_NG) {
         throw std::runtime_error("Required ghost cells exceed AMR static MAX_NG!");
     }
+    open_output();
+    std::cout << "[Dispatch] Initializing System..." << std::endl;
+    ReportNseSelection(config, plan);
+    write_backend_sidecar(config, plan, backend);
     std::cout << "[Dispatch] Required Ghost Cell count: " << required_ng << " (Static MAX_NG: " << amr::MAX_NG << ")" << std::endl;
 
     // --- AMR Initialization ---

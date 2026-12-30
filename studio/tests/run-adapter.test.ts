@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {validateRunPreparation,validateRunAcceptance,validateRunStatus} from '../src/host/RunAdapter.ts';
+import {validateRunPreparation,validateRunAcceptance,validateRunStatus,validateExecutionPreflight} from '../src/host/RunAdapter.ts';
 import {PROTOCOL_VERSION} from '../src/host/contracts.ts';
 const id='11111111-1111-4111-8111-111111111111';
 const expected={projectId:'p',caseId:'Sod',mode:'run' as const,configRevision:'a'.repeat(64),configPath:'case.par',binaryPath:'bin/ARCH'};
@@ -18,6 +18,18 @@ async function fixture(){
    data:{requestedBackend:'cpu',resolvedBackend:'cpu',linearSolver:'denselu',fallbackReason:''},diagnostics:[]},
   pendingChecks:['Core startup']};
 }
+test('build hints must match the missing capability and cannot enable an unimplemented model',async()=>{
+ const {backend}=await fixture();
+ const check=(code:string,option:string,value='ON')=>validateExecutionPreflight({...backend,status:'error',data:null,
+  diagnostics:[{severity:'error',code,message:'Missing capability',remediation:{option,value}}]},backend.identity);
+ for(const feature of ['CUDA','KLU','CUDSS']){
+  const option='ARCH_ENABLE_'+feature;
+  assert.equal(check(feature+'_NOT_BUILT',option).diagnostics[0].remediation?.option,option);
+ }
+ assert.throws(()=>check('CUDA_NOT_BUILT','ARCH_ENABLE_KLU'));
+ assert.throws(()=>check('CUDSS_NOT_BUILT','ARCH_ENABLE_CUDSS','OFF'));
+ assert.throws(()=>check('HYDRO_MODEL_NOT_IMPLEMENTED','ARCH_ENABLE_SRHD'));
+});
 test('client Run plan rejects stale input/project/binary and false readiness claims',async()=>{
  const good=await fixture();assert.equal(validateRunPreparation(good,expected).planId,id);
  for(const bad of [
@@ -36,6 +48,18 @@ test('client Run plan rejects stale input/project/binary and false readiness cla
   {...good,inspection:{...good.inspection,status:'error',completeness:{...good.inspection.completeness,state:'invalid'}}},
  ])assert.throws(()=>validateRunPreparation(bad,expected));
  assert.throws(()=>validateRunPreparation({...good,mode:'restart'}, {...expected,mode:'restart'}),/checkpoint missing/);
+});
+test('model-aware preflight must agree with inspection, including missing identity',async()=>{
+ const good=await fixture();
+ const model={...good.inspection.parameters.find((p:{key:string})=>p.key==='solver'),
+  key:'hydro_model',rawValue:'newtonian',parsedValue:'newtonian',resolvedValue:'newtonian'};
+ good.inspection.parameters.push(model);
+ assert.throws(()=>validateRunPreparation(good,expected),/hydrodynamic model/);
+ const reply=(hydroModel:string)=>({...good,backend:{...good.backend,data:{...good.backend.data,hydroModel}}});
+ assert.equal(validateRunPreparation(reply('newtonian'),expected).backend?.data?.hydroModel,'newtonian');
+ assert.throws(()=>validateRunPreparation(reply('srhd'),expected),/selection/);
+ model.resolvedValue='srhd';
+ assert.throws(()=>validateRunPreparation(reply('newtonian'),expected),/hydrodynamic model/);
 });
 test('client handoff/status keeps exact run ownership and verified completion semantics',()=>{
  const state={runId:id,state:'succeeded',workerPid:10,startedAt:'2026-10-02T00:00:00Z',finishedAt:'2026-10-02T00:00:01Z',exitCode:0};

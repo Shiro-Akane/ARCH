@@ -19,10 +19,18 @@
 #include "ControlRelations.h"
 
 namespace arch::config {
+inline void ValidateHydroModel(dispatch::HydroModelId model)
+{
+    if (!dispatch::hydro_model_available(model))
+        throw ConfigValueError("hydro_model", std::string(dispatch::hydro_model_error_code(model)),
+                               std::string(dispatch::hydro_model_error_message(model)));
+}
+
 // Shared by text parsing, direct C++ setup and runtime dispatch. Presentation
 // priority is a GUI concern; validation follows physical ownership only.
 inline void ValidateControls(const SimConfig& c, int species_count = 0)
 {
+    ValidateHydroModel(c.physics.hydro_model);
     const auto require = [](bool valid, const char* key, const char* message) {
         if (!valid) throw ConfigValueError(key, "INVALID_RANGE", message);
     };

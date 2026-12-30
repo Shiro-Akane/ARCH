@@ -18,6 +18,7 @@ ARCH_STANDARD_PARAMETER("x2l_boundary_type", "string", "Grid", std::nullopt, Req
 ARCH_STANDARD_PARAMETER("x2r_boundary_type", "string", "Grid", std::nullopt, RequirementKind::Conditional, InputCondition::Axis2)
 ARCH_STANDARD_PARAMETER("x3l_boundary_type", "string", "Grid", std::nullopt, RequirementKind::Conditional, InputCondition::Axis3)
 ARCH_STANDARD_PARAMETER("x3r_boundary_type", "string", "Grid", std::nullopt, RequirementKind::Conditional, InputCondition::Axis3)
+ARCH_STANDARD_PARAMETER("hydro_model", "string", "Runtime", arch::dispatch::canonical_hydro_model_name(PhysicsConfig{}.hydro_model), RequirementKind::Optional, InputCondition::Always)
 ARCH_STANDARD_PARAMETER("solver", "string", "Runtime", std::nullopt, RequirementKind::Required, InputCondition::Always)
 ARCH_STANDARD_PARAMETER("dt_init", "float", "Runtime", std::nullopt, RequirementKind::Conditional, InputCondition::Burn)
 ARCH_STANDARD_PARAMETER("dt_max", "float", "Runtime", NumericsConfig{}.dt_max, RequirementKind::Optional, InputCondition::Always)

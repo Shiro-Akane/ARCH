@@ -22,6 +22,7 @@ inline detail::Json ParameterPresentation(const config::ParameterDefinition& def
     static const std::map<std::string, std::pair<const char*, const char*>> text{
         {"geometry", {"Coordinate system", "Coordinate system used to interpret the three logical axes."}},
         {"max_blocks", {"Block pool capacity", "Positive capacity of the simulation block pool; insufficient capacity rejects refinement."}},
+        {"hydro_model", {"Hydrodynamic model", "Select the fluid equations. Existing inputs default to Newtonian hydrodynamics. SRHD is reserved for a future release."}},
         {"solver", {"Flux solver", "Numerical flux used to advance the fluid state."}},
         {"dt_init", {"Initial burning step", "Initial macro-step cap when burning is enabled, in seconds."}},
         {"dt_min", {"Minimum time step", "Abort below this positive macro-step size, in seconds."}},

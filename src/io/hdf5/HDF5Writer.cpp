@@ -423,7 +423,8 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
         const auto config_fields=arch::config::decode_identity_record(id.effective_config_record);
         arch::config::require_configuration_identity_coverage(config_fields);
         const auto eos_fields=arch::config::decode_identity_record(id.eos_identity_record);
-        if(arch::config::identity_value(config_fields,"version",'s')!="arch-effective-configuration-1"
+        if(arch::config::identity_value(config_fields,"version",'s')!=arch::config::effective_configuration_version
+            || arch::config::identity_value(config_fields,"physics.hydro_model",'s')!="newtonian"
             || arch::config::identity_value(config_fields,"case.id",'s')!=id.case_id
             || arch::config::identity_value(config_fields,"case.compiled-source",'s')!=id.case_source_sha256
             || arch::config::identity_value(config_fields,"backend",'s')!=id.resolved_backend
@@ -506,7 +507,7 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
         if (!native_grid || !arch::core::valid_run_identity(id.run_id)
             || id.case_id.empty() || !digest(id.case_source_sha256)
             || !digest(id.raw_config_sha256) || !digest(id.binary_sha256)
-            || id.effective_config_version!="arch-effective-configuration-1"
+            || id.effective_config_version!=arch::config::effective_configuration_version
             || !record_ok(id.effective_config_record,id.effective_config_sha256)
             || id.build_identity_version!="arch-build-identity-1"
             || id.build_identity_scope!="project-source-and-configured-compiler-profile"

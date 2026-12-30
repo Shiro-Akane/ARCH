@@ -34,6 +34,7 @@ export const effectiveConfigurationFields:ReadonlyArray<readonly [string,string]
  ['numerics.max_eint','d'],
  ['execution.compute_backend','s'],
  ['execution.cuda_device','i'],
+ ['physics.hydro_model','s'],
  ['physics.eos_type','s'],
  ['physics.eos_table_path','s'],
  ['physics.eos_helm_table_path','s'],

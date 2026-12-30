@@ -271,8 +271,24 @@ void test_aliases_rejection_and_plan()
     factory_config.numerics.solver_name = "Roe";
     const auto factory_alias = resolve_execution_plan(factory_config, no_table);
     expect(factory_alias.ok
+               && factory_alias.value.hydro_model == HydroModelId::Newtonian
                && factory_alias.value.flux == FluxId::Roe,
            "resolved factory plan consumes registration alias");
+    auto sr_config = factory_config;
+    sr_config.physics.eos_type = "tabular";
+    sr_config.physics.hydro_model = HydroModelId::Srhd;
+    const auto unavailable = resolve_execution_plan(sr_config, no_table);
+    expect(!unavailable.ok && unavailable.error == hydro_model_error_message(HydroModelId::Srhd)
+           && !resolve_execution_requirements(sr_config, 0).ok,
+           "unavailable model must fail before EOS table inspection");
+    auto forged = factory_alias.value;
+    forged.hydro_model = HydroModelId::Srhd;
+    for (const auto backend : {ComputeBackend::Cpu, ComputeBackend::Cuda}) {
+        const auto plan = materialize_execution_plan(factory_alias.value, backend, 0);
+        expect(plan.ok && plan.value.hydro_model == factory_alias.value.hydro_model
+               && !materialize_execution_plan(forged, backend, 0).ok,
+               "concrete backend changed or ignored the selected equations");
+    }
     factory_config.numerics.solver_name = "unknown";
     expect(!resolve_execution_plan(factory_config, no_table).ok,
            "resolved factory plan rejects unknown flux before resources");
@@ -455,7 +471,7 @@ void test_requirements()
     config.numerics.reconstruction = "ppm";
     config.physics.gravity.type = "none";
     auto requirements = resolve_execution_requirements(config, 0);
-    expect(requirements.ok, "1D requirements");
+    expect(requirements.ok && requirements.value.hydro_model == HydroModelId::Newtonian, "1D requirements");
     expect(requirements.value.dimension == 1
            && requirements.value.root_blocks_x1 == 1
            && requirements.value.root_blocks_x2 == 0
@@ -628,8 +644,8 @@ void test_factory_routes_preserved()
             selected.plan.linear_solver, [&](auto) { sparse_dispatched = true; });
     }
     catch (const std::runtime_error& error) {
-        threw = std::string(error.what())
-            == "SparseKLU was selected, but this ARCH build has KLU disabled";
+        threw = std::string_view(error.what()) == detail::capability_name(
+            BackendCapabilityCode::SparseKluBuildUnavailable);
     }
 #if ARCH_HAS_KLU
     expect(!threw && sparse_dispatched, "burn factory exposes its enabled SparseKLU provider");

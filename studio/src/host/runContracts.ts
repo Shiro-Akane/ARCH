@@ -11,8 +11,9 @@ export interface ExecutionPreflight {
  schemaVersion:'1.0';version:'1';kind:'execution-preflight';status:'ok'|'error';
  identity:{caseId:string;configRevision:string;requestId:string};
  execution:{meshConstruction:'not_executed';timeStepping:'not_executed'};
- data:{requestedBackend:'cpu'|'cuda'|'auto';resolvedBackend:'cpu'|'cuda';linearSolver:'none'|'denselu'|'sparseklu'|'cudss';fallbackReason:string}|null;
- diagnostics:{severity:'info'|'warning'|'error';code:string;message:string}[];
+ data:{hydroModel?:'newtonian';requestedBackend:'cpu'|'cuda'|'auto';resolvedBackend:'cpu'|'cuda';linearSolver:'none'|'denselu'|'sparseklu'|'cudss';fallbackReason:string}|null;
+ diagnostics:{severity:'info'|'warning'|'error';code:string;message:string;parameterKey?:string|null;
+  remediation?:{option:'ARCH_ENABLE_CUDA'|'ARCH_ENABLE_KLU'|'ARCH_ENABLE_CUDSS';value:'ON'}}[];
 }
 export interface RunPreparation {
  planId:string;projectId:string;caseId:string;mode:'run'|'restart';createdAt:string;

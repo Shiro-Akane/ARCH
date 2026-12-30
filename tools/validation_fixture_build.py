@@ -41,8 +41,8 @@ REUSABLE_SOURCES = {
         "src/core/files/BuildIdentity.cpp",
         "src/core/config/ConfigurationIdentity.cpp",
     )},
+    "src/core/problem/ProblemHelper.cpp": "arch_newtonian_initialization",
     **{name: "arch_physics" for name in (
-        "src/core/problem/ProblemHelper.cpp",
         "src/physics/eos/eosdispatch.cpp",
         "src/physics/eos/sources/TabularBaryonSource.cpp",
         "src/physics/eos/sources/TabularCompletion.cpp",

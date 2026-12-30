@@ -1,4 +1,4 @@
-// Exact final typed field coverage for arch-effective-configuration-1.
+// Exact final typed field coverage for arch-effective-configuration-2.
 // Expand with ARCH_CONFIGURATION_IDENTITY_FIELD; there is no include guard.
 ARCH_CONFIGURATION_IDENTITY_FIELD("grid.nblockx1",'i')
 ARCH_CONFIGURATION_IDENTITY_FIELD("grid.nblockx2",'i')
@@ -34,6 +34,7 @@ ARCH_CONFIGURATION_IDENTITY_FIELD("numerics.min_eint",'d')
 ARCH_CONFIGURATION_IDENTITY_FIELD("numerics.max_eint",'d')
 ARCH_CONFIGURATION_IDENTITY_FIELD("execution.compute_backend",'s')
 ARCH_CONFIGURATION_IDENTITY_FIELD("execution.cuda_device",'i')
+ARCH_CONFIGURATION_IDENTITY_FIELD("physics.hydro_model",'s')
 ARCH_CONFIGURATION_IDENTITY_FIELD("physics.eos_type",'s')
 ARCH_CONFIGURATION_IDENTITY_FIELD("physics.eos_table_path",'s')
 ARCH_CONFIGURATION_IDENTITY_FIELD("physics.eos_helm_table_path",'s')

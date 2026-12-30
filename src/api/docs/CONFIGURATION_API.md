@@ -8,6 +8,8 @@ Core 发布配置扩展版本 3，外层 `schemaVersion="1.0"`。Host/Studio 使
 
 ## 入口与边界
 
+`hydro_model` 属于 Runtime 组。未填写时解析为 `newtonian` 并保留 `documented-default` 来源。每条 `options.choices` 用 `available` 声明当前版本是否能选用该方程，缺失原因见英文 `unavailableReason`。它不替代后端或算例的运行预检。Studio 保留原始文本中的未支持值并显示错误，不把它替换成默认值。
+
 边界选项由既有 `options/applicability` 字段发布：物理面可选 `user/neumann`，
 势边界可选 `dirichlet/neumann/user`。两类回调使用同目录的
 `physical_boundary.cpp`、`gravity_boundary.cpp`，说明其 Host 执行和边界传输成本。

@@ -25,6 +25,12 @@ try{
  const currentSchema=validateConfigurationSchema(schema.core);
  const keys=new Set(currentSchema.parameters.map(p=>p.key));
  assert.equal(keys.size,currentSchema.parameters.length);
+ const model=currentSchema.parameters.find(p=>p.key==='hydro_model')!;
+ assert.equal(model.allowedDefault?.value,'newtonian');
+ const choices=model.options?.choices;
+ assert.ok(Array.isArray(choices));
+ assert.equal(choices.find(c=>c.value==='newtonian')?.available,true);
+ assert.equal(choices.find(c=>c.value==='srhd')?.available,false);
  const jeans=currentSchema.parameters.find(p=>p.key==='jeans_cells')!;
  assert.ok(jeans);assert.equal(jeans.allowedDefault,null);
  assert.equal(jeans.presentation?.subgroup,'AMR');
@@ -33,6 +39,11 @@ try{
  const text=await readFile(new URL('../../tests/api/fixtures/configuration/sod-valid.par',import.meta.url),'utf8');
  await writeFile(f.root+'/untouched.par','disk original');
  const before=await readdir(f.root);
+ const pending=text+'\nhydro_model=srhd\n';
+ const denied=await adapter.inspect({projectId:'p',caseId:'Sod',configText:pending,
+  configRevision:createHash('sha256').update(pending).digest('hex')});
+ assert.equal(denied.core.status,'error');
+ assert.ok(denied.core.diagnostics.some(d=>d.parameterKey==='hydro_model'&&d.code==='HYDRO_MODEL_NOT_IMPLEMENTED'));
  for(const [input,status,kind] of [[text,'ok','complete'],['','error','incomplete'],
   [text+'\nx_pos=0.25\nbad line\n','error','invalid'],
   [text+Array.from({length:30000},(_,i)=>'unknown_key_'+i+'=0\n').join(''),'error','undetermined']]){

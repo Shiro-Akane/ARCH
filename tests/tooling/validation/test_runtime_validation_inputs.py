@@ -578,6 +578,13 @@ class PrivateProviderReuseTests(unittest.TestCase):
         self.assertEqual(result, [{"source": self.name, "owner": self.owner,
             "object": str(self.object), "ninjaTarget": self.entry["output"], "compileEntry": self.entry}])
 
+    def test_initialization_uses_its_model_owner_and_rejects_the_old_material_object(self):
+        setup = "src/core/problem/ProblemHelper.cpp"
+        self.assertEqual(fixture_build.REUSABLE_SOURCES[setup], "arch_newtonian_initialization")
+        self.assertEqual(fixture_build.REUSABLE_SOURCES["src/physics/eos/eosdispatch.cpp"], "arch_physics")
+        with self.assertRaisesRegex(RuntimeError, "unapproved"):
+            self.select(mapping={setup: "arch_physics"})
+
     def test_duplicate_or_missing_exact_target_cannot_be_guessed(self):
         for entries in ([], [self.entry, dict(self.entry)],
                         [{**self.entry, "output": "CMakeFiles/other.dir/" + self.name + ".o"}]):

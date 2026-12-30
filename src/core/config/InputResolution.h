@@ -63,6 +63,7 @@ struct InputRecord {
 struct StandardInputResolution {
     std::map<std::string, InputRecord> parameters;
     std::vector<ConfigInputDiagnostic> diagnostics;
+    dispatch::HydroModelId hydro_model = dispatch::HydroModelId::Unknown;
 
     // Only typed input and mandatory presence; never full simulation readiness.
     bool requirements_satisfied() const {
@@ -389,6 +390,22 @@ inline StandardInputResolution ResolveStandardInput(const ConfigParser& parser,
             record.source_evidence = InputSourceEvidence{
                 "ConfigurationContractPlan:allowed-default:" + key, {}};
         }
+        if (key == "hydro_model" && record.resolved) {
+            // Keep the input spelling and location for inspection. All consumers
+            // after resolution use the same typed equation selection.
+            const auto model = dispatch::parse_hydro_model(std::get<std::string>(*record.resolved));
+            result.hydro_model = model.value;
+            if (!model.ok || !dispatch::hydro_model_available(model.value)) {
+                result.diagnostics.push_back({key, std::string(dispatch::hydro_model_error_code(model.value)),
+                    std::string(dispatch::hydro_model_error_message(model.value)), record.locations});
+                record.state = InputState::Invalid;
+                record.resolved.reset();
+                record.source.reset();
+                record.source_evidence.reset();
+            } else {
+                record.resolved = std::string(dispatch::canonical_hydro_model_name(model.value));
+            }
+        }
         result.parameters.emplace(key, std::move(record));
     }
     std::set<std::string> provided;
@@ -419,6 +436,10 @@ inline StandardInputResolution ResolveStandardInput(const ConfigParser& parser,
         // Explicit input remains authoritative, including explicit invalid input.
         // A declaration must never turn a bad token into a model-supplied value.
         if (parser.HasKey(model.key)) continue;
+        if (model.key == "hydro_model") {
+            reject("A case cannot override the default hydro_model. Select the equations explicitly in the input.");
+            continue;
+        }
         auto& record = found->second;
         record.resolved = model.value;
         record.source = model.source;

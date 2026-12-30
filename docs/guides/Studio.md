@@ -116,6 +116,14 @@ After editing C++, use **Configure / Build** so that the executable includes the
 
 Save the input, choose **Run**, and review the model, executable, output directory and proposed command before confirming. **Restart from checkpoint** uses the saved restart settings and selected checkpoint. A confirmed calculation runs in an independent terminal and can continue after the desktop closes. Use the recorded run's **Stop** action to stop it.
 
+### Inspect a 3D initial field
+
+For a 3D Cartesian **Real IC** preview, select density, pressure, temperature, total energy density or specific internal energy, then click **Show volume**. The view uses uniform CPU Init samples at bin centres. The default grid has 32³ samples. Change **Nx**, **Ny** and **Nz** to resolve smaller features, keeping each axis within 2–64 and the total at or below 32,768. Check the displayed spacing in cm. Zoom enlarges the existing samples, so a small hot spot can still be missed. **Initial AMR** shows the separate leaf hierarchy on slices.
+
+Drag to rotate the orthographic view. **Clip** selects an axis and **Keep** retains the indicated fraction from its lower end. Use **Fixed range** to compare previews on the same scale. **Log** masks nonpositive values. **Maximum intensity** projects the largest visible sample on each ray. **Opacity** blends samples from near to far using the path length through each bin. At full scale the slider specifies opacity over 1/32 of the longest side. These are display settings only. They do not model emission, absorption or light propagation.
+
+Click the image or press Enter with the view focused to inspect the central ray. Choose the raw maximum, first sample reaching the display threshold or a manual depth. The trace reports distances from the clipped entry point. **Slice X/Y/Z** opens the chosen sample's plane and the Inspector reads its original FP64 value. **Previous** marks a retained preview. If WebGL2 is unavailable, keep using slices and the Inspector.
+
 ## Load a Plotfile
 
 Choose **Workspace → Plotfile** and use **Project Plotfile Viewer · read-only**.

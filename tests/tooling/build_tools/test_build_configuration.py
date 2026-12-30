@@ -12,6 +12,75 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 
 
+class HydroBuildTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cmake"), "CMake is required")
+    def test_model_request_fails_before_toolchain_and_downloads(self):
+        for value in ("SRHD", "BOTH", "NEWTONIAN;SRHD", "", "OFF", "newtonian", "GRHD"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
+                command = ["cmake", "-S", str(ROOT), "-B", directory,
+                           "-DARCH_HYDRO_MODELS=" + value,
+                           "-DCMAKE_C_COMPILER=deliberately-missing-compiler"]
+                result = subprocess.run(command, text=True, capture_output=True, timeout=30)
+                self.assertNotEqual(result.returncode, 0)
+                output = " ".join(result.stderr.split())
+                expected = "not implemented" if value in ("SRHD", "BOTH") else "Invalid ARCH_HYDRO_MODELS"
+                self.assertIn(expected, output)
+                self.assertIn("-DARCH_HYDRO_MODELS=NEWTONIAN", output)
+                self.assertNotIn("deliberately-missing-compiler", output)
+
+    @unittest.skipUnless(
+        os.name == "posix" and all(shutil.which(tool) for tool in ("cmake", "ninja", "c++")),
+        "POSIX C++, CMake and Ninja are required",
+    )
+    def test_common_target_survives_removal_of_newtonian_owners(self):
+        # Exercise the actual application graph without configuring providers.
+        # Only this fixture clears the internal list. An empty solver is never
+        # offered by the public project or linked as a runnable executable.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for folder in ("cmake", "src", "include", "simulation"):
+                (root / folder).symlink_to(ROOT / folder, target_is_directory=True)
+            project = (
+                "cmake_minimum_required(VERSION 3.22)\n"
+                "include(cmake/project/HydroModels.cmake)\n"
+                "project(HydroOwners LANGUAGES CXX)\n"
+                "set(ARCH_CUSTOM_NETWORK_ROOT \"${CMAKE_CURRENT_SOURCE_DIR}/src/physics/network/custom\")\n"
+                "if(PRUNE_TEST_OWNERS)\n"
+                "  set(ARCH_ENABLED_HYDRO_MODELS \"\")\n"
+                "endif()\n"
+                "include(cmake/project/Application.cmake)\n")
+            (root / "CMakeLists.txt").write_text(project)
+            build = root / "build"
+
+            def commands(target):
+                return subprocess.check_output(
+                    ["ninja", "-C", str(build), "-t", "commands", target], text=True, timeout=30)
+
+            owners = ("arch_newtonian_bindings", "arch_newtonian_initialization",
+                      "arch_gravity_cpu", "arch_diffusion_math")
+            for prune in ("OFF", "ON"):
+                configure = subprocess.run(
+                    ["cmake", "-S", str(root), "-B", str(build), "-G", "Ninja",
+                     "-DPRUNE_TEST_OWNERS=" + prune], text=True, capture_output=True, timeout=60)
+                self.assertEqual(configure.returncode, 0, configure.stdout + configure.stderr)
+                self.assertIn("ARCH_HYDRO_MODELS:STRING=NEWTONIAN", (build / "CMakeCache.txt").read_text())
+                common = commands("arch_hydro_common")
+                for name in ("arch_core", "arch_physics", "arch_numerics", "arch_klu", "arch_run_identity"):
+                    self.assertIn(name + ".dir/", common)
+                for name in owners + ("arch_driver_runtime", "arch_solver_dispatch", "arch_cases"):
+                    self.assertNotIn(name + ".dir/", common)
+                full = commands("ARCH")
+                for name in owners:
+                    self.assertEqual(name + ".dir/" in full, prune == "OFF", name)
+                self.assertNotIn("-DARCH_HYDRO_MODELS", full)
+                if prune == "OFF":
+                    self.assertIn("arch_newtonian_bindings.dir/src/driver/dispatch/bindings/DispatchHydro.cpp", full)
+                    self.assertIn("arch_newtonian_initialization.dir/src/core/problem/ProblemHelper.cpp", full)
+                    self.assertIn("ARCH_CASE_SOURCE_SHA256", full)
+                    self.assertNotIn("CMakeFiles/arch_srhd", full)
+                    self.assertNotIn("/src/physics/srhd/", full)
+
+
 class BuildPresetTests(unittest.TestCase):
     def effective_preset(self, presets, name):
         # Inheriting presets only declare their deltas, so resolve the full

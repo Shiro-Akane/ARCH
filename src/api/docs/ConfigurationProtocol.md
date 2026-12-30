@@ -41,8 +41,13 @@ IDs identify Core-owned registered predicates, not frontend executable
 expressions. Core evaluates them; clients must not infer conditions from
 labels or dimensional guesses. Schema publishing does not evaluate a config.
 
-Options retain canonical value and acceptedNames. Unknown methods are errors,
-not a substitute selection. Units preserve known/dimensionless/not-applicable/
+Options retain canonical value and acceptedNames. The optional `hydro_model`
+parameter defaults to `newtonian`. Its options include `available` and, for an
+unavailable equation, an English `unavailableReason`. Preserve explicit input
+when displaying an unavailable option. The Core rejects an unknown model with
+`UNKNOWN_HYDRO_MODEL` and a reserved SRHD selection with
+`HYDRO_MODEL_NOT_IMPLEMENTED` before creating the case. Other methods retain
+their existing option schema. Units preserve known/dimensionless/not-applicable/
 coordinate-dependent/mixed-state/not-specified distinction, including null unit.
 
 ## Inspection parameter

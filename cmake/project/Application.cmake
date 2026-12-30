@@ -63,14 +63,6 @@ set(ARCH_NUMERICS_SOURCES
     src/numerics/multigrid/CompositeMultigrid.cpp
     src/numerics/multigrid/CompositeExecution.cpp)
 
-set(ARCH_GRAVITY_CPU_SOURCES
-    src/physics/gravity/GravityBoundary.cpp
-    src/physics/gravity/GravityExecution.cpp
-    src/physics/gravity/UniformGravity.cpp
-    src/physics/gravity/self/GravityWorkspace.cpp
-    src/physics/gravity/self/SelfGravity.cpp
-    src/physics/gravity/self/GravityUserBoundary.cpp)
-
 set(ARCH_PHYSICS_SOURCES
     src/physics/eos/eosdispatch.cpp
     src/physics/eos/sources/Tabular3DEOS.cpp
@@ -81,7 +73,6 @@ set(ARCH_PHYSICS_SOURCES
     src/physics/network/aprox19/NetAprox19.cpp
     src/physics/network/aprox21/NetAprox21.cpp
     src/physics/network/iso7/NetIso7.cpp
-    src/core/problem/ProblemHelper.cpp
     ${ARCH_CUSTOM_NETWORK_SOURCES})
 
 set(ARCH_IO_SOURCES
@@ -99,16 +90,13 @@ set(ARCH_DRIVER_RUNTIME_SOURCES
     src/physics/boundary/PhysicalBoundaryHandler.cpp
     src/driver/runtime/DriverRegrid.cpp)
 
-# Dispatch sources stay in their own static target for template instantiation.
+# Model bindings enter this same archive from their selected OBJECT owners.
 set(ARCH_DISPATCH_SOURCES
     src/driver/SolverDispatch.cpp
     src/driver/dispatch/ExecutionPreflight.cpp
-    src/driver/dispatch/bindings/DispatchHydro.cpp
     src/driver/dispatch/capability/RuntimeProbe.cpp
     src/driver/io/DriverIO.cpp
-    src/driver/stages/DriverBackendStartup.cpp
-    src/driver/stages/GravityStage.cpp
-    src/amr/elliptic/EllipticMeshAdapter.cpp)
+    src/driver/stages/DriverBackendStartup.cpp)
 
 set(ARCH_API_SOURCES
     src/api/configuration/Configuration.cpp
@@ -201,30 +189,21 @@ add_library(arch_klu STATIC src/numerics/linalg/SparseWrap.cpp)
 target_include_directories(arch_klu PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(arch_klu PUBLIC arch_build_contract)
 
-# DiffFunction is a shared Host authority used by both the CPU driver and the
-# production CUDA backend.
-add_library(arch_diffusion_math STATIC src/numerics/diffusion/DiffFunction.cpp)
-target_include_directories(arch_diffusion_math PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(arch_diffusion_math PUBLIC arch_build_contract)
-
 add_library(arch_numerics STATIC ${ARCH_NUMERICS_SOURCES})
 target_include_directories(arch_numerics PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${ARCH_CUSTOM_REGISTRY_DIR}")
-target_link_libraries(arch_numerics PUBLIC arch_build_contract arch_core arch_diffusion_math arch_klu)
-
-# One compiled owner for domain gravity; also available to policy/lifecycle tests.
-add_library(arch_gravity_cpu STATIC ${ARCH_GRAVITY_CPU_SOURCES})
-target_include_directories(arch_gravity_cpu PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/src"
-    "${ARCH_CUSTOM_REGISTRY_DIR}")
-target_link_libraries(arch_gravity_cpu PUBLIC arch_build_contract arch_numerics)
+target_link_libraries(arch_numerics PUBLIC arch_build_contract arch_core arch_klu)
 
 add_library(arch_physics STATIC ${ARCH_PHYSICS_SOURCES})
 target_include_directories(arch_physics PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${ARCH_CUSTOM_REGISTRY_DIR}")
-target_link_libraries(arch_physics PUBLIC arch_build_contract arch_core arch_numerics arch_gravity_cpu)
+target_link_libraries(arch_physics PUBLIC arch_build_contract arch_core arch_numerics)
+
+# This standalone build must not pull in cases, driver, model initialization,
+# gravity, diffusion control, or any hydro kernel (including in CUDA builds).
+add_custom_target(arch_hydro_common DEPENDS arch_physics)
 
 add_library(arch_io STATIC ${ARCH_IO_SOURCES})
 target_include_directories(arch_io PRIVATE
@@ -244,6 +223,15 @@ target_include_directories(arch_solver_dispatch PRIVATE
     "${ARCH_CUSTOM_REGISTRY_DIR}")
 target_link_libraries(arch_solver_dispatch
     PUBLIC arch_build_contract arch_driver_runtime arch_io arch_physics arch_numerics arch_core)
+
+set(ARCH_HYDRO_TARGETS "")
+set(ARCH_HYDRO_BINDING_TARGETS "")
+set(ARCH_HYDRO_OPENMP_TARGETS "")
+set(ARCH_HYDRO_HDF5_TARGETS "")
+set(ARCH_HYDRO_DIFFUSION_TARGETS "")
+if("NEWTONIAN" IN_LIST ARCH_ENABLED_HYDRO_MODELS)
+    include("${CMAKE_CURRENT_LIST_DIR}/Newtonian.cmake")
+endif()
 
 add_library(arch_api STATIC ${ARCH_API_SOURCES})
 target_include_directories(arch_api PRIVATE
@@ -319,14 +307,17 @@ if(CMAKE_DL_LIBS)
     target_link_libraries(arch_solver_dispatch PRIVATE ${CMAKE_DL_LIBS})
 endif()
 
-# Each owner gets a private PCH with the existing STL header contract.
-# Separate PCH ownership avoids reversing Runtime's dependency on dispatch.
+# Keep both existing PCHs. Bindings use Runtime's identical host contract
+# without introducing a dependency from Runtime to the dispatch archive.
 set(ARCH_DRIVER_COMMON_PCH_HEADERS
     <vector> <string> <memory> <map> <iostream> <cmath>
     <sstream> <stdexcept> <algorithm> <iomanip> <array>
 )
 foreach(target arch_driver_runtime arch_solver_dispatch)
     target_precompile_headers(${target} PRIVATE ${ARCH_DRIVER_COMMON_PCH_HEADERS})
+endforeach()
+foreach(target IN LISTS ARCH_HYDRO_BINDING_TARGETS)
+    target_precompile_headers(${target} REUSE_FROM arch_driver_runtime)
 endforeach()
 
 set_target_properties(ARCH PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${ARCH_RUNTIME_OUTPUT_DIRECTORY}")

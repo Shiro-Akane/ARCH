@@ -725,6 +725,19 @@ arch_configure_cuda_backend_object(arch_cuda_backend_amr_migration
                                   "src/cuda/runtime/hydro/CudaBackendHydroIdeal.cu)"},
                                   "target-private definitions")
 
+    def test_newtonian_binding_objects_are_private_to_the_dispatch_archive(self):
+        link = "target_sources(arch_solver_dispatch PRIVATE $<TARGET_OBJECTS:arch_newtonian_bindings>)"
+        self.assert_accepted({"CMakeLists.txt": link})
+        for mutation in (
+                link.replace("arch_solver_dispatch", "arch_core"),
+                link.replace("PRIVATE", "PUBLIC"),
+                link.replace("arch_newtonian_bindings", "other"),
+                link.replace("target_sources", "target_link_libraries")):
+            self.assert_rejected_with({"CMakeLists.txt": mutation}, "canonical owner")
+        self.assert_rejected_with(
+            {"CMakeLists.txt": "target_link_libraries(arch_core PRIVATE arch_newtonian_bindings)"},
+            "only in the dispatch archive")
+
     def test_accepts_exact_focused_production_object_reuse(self):
         self.assert_accepted({"CMakeLists.txt": self.object_helpers + """
 arch_configure_cuda_backend_object(arch_cuda_backend_amr_migration

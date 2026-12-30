@@ -174,7 +174,8 @@ def run_lane(args, case, version, backend, threads, phase, repeat, record, save)
         checkpoint_identity=provenance.file_identity(final),
         plan=validation.validate_resolved_plan(directory/'MicrophysicsTiming_backend_plan.txt',backend,case.get('plan_policy')),
         qualification=validation.qualify_checkpoint(validator,final,case,scientific=True,parameter_file=par),
-        regrid=validation.read_regrid_metrics(directory/'MicrophysicsTiming_regrid.tsv',backend,meta['step']))
+        regrid=validation.read_regrid_metrics(directory/'MicrophysicsTiming_regrid.tsv',backend,
+                                               meta['step'],parameter_file=par))
     if backend == 'cuda':
         record['trace'] = validation.validate_cuda_trace(directory/'MicrophysicsTiming_backend_trace.tsv',meta['step'])
     if case['problem'] == 'BurnOneZone':

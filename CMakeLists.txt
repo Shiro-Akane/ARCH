@@ -3,6 +3,8 @@ if(POLICY CMP0144)
     cmake_policy(SET CMP0144 NEW)
 endif()
 
+# Reject unsupported equation sets before compiler probes and dependency downloads.
+include(cmake/project/HydroModels.cmake)
 project(ARCH LANGUAGES C CXX)
 
 # Build order is explicit: layered archives, backend, providers, then I/O tests.

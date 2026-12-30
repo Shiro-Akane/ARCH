@@ -55,6 +55,21 @@ Json simple_options(std::initializer_list<const char*> names) {
 }
 /** Expose accepted spellings and display names for one enum key. */
 Json options(const std::string& key) {
+    if (key == "hydro_model") {
+        auto choices = Json::array();
+        for (auto model : dispatch::hydro_model_ids) {
+            const std::string name(dispatch::canonical_hydro_model_name(model));
+            const bool available = dispatch::hydro_model_available(model);
+            choices.push(Json::object({
+                {"value", name}, {"acceptedNames", Json::array({name})},
+                {"displayName", model == dispatch::HydroModelId::Newtonian
+                    ? "Newtonian" : "Special relativistic (SRHD)"},
+                {"available", available},
+                {"unavailableReason", available ? Json() : Json(std::string(dispatch::hydro_model_error_message(model)))}}));
+        }
+        return Json::object({{"caseSensitive", false}, {"choices", choices},
+            {"unknownBehavior", "error"}});
+    }
     if (key == "hll_wave_speed") return simple_options({"roe", "davis"});
     if (key == "solver") return Options<dispatch::FluxPolicies>::get();
     if (key == "reconstruct") return Options<dispatch::ReconstructionPolicies>::get();

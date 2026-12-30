@@ -237,6 +237,28 @@ void test_all_requirement_codes()
            && support.cpu_code == BackendCapabilityCode::Supported
            && support.cuda_code == BackendCapabilityCode::Supported,
            "supported CPU/CUDA cell");
+    auto sr_plan = plan;
+    sr_plan.hydro_model = HydroModelId::Srhd;
+    auto sr_requirements = requirements;
+    sr_requirements.hydro_model = HydroModelId::Srhd;
+    for (const auto& rejected : {query_support(plan, sr_plan, requirements, probe),
+                                 query_support(sr_plan, plan, sr_requirements, probe),
+                                 query_support(plan, plan, sr_requirements, probe),
+                                 query_support(sr_plan, sr_plan, sr_requirements, probe)}) {
+        expect(!rejected.cpu_supported && !rejected.cuda_supported,
+               "cross-model or unimplemented route advertised a backend");
+        bool threw = false;
+        try { (void)resolve_backend(ComputeBackend::Auto, rejected, probe, StartupPhase::BeforeConstruction); }
+        catch (const std::runtime_error&) { threw = true; }
+        expect(threw, "Auto must never change the equations");
+    }
+    expect(detail::capability_name(BackendCapabilityCode::BuildDisabled).find("-DARCH_ENABLE_CUDA=ON")
+               != std::string_view::npos
+           && detail::capability_name(BackendCapabilityCode::SparseKluBuildUnavailable).find("-DARCH_ENABLE_KLU=ON")
+               != std::string_view::npos
+           && detail::capability_name(BackendCapabilityCode::RuntimeUnavailable).find("-DARCH_ENABLE_CUDA")
+               == std::string_view::npos,
+           "rebuild advice must identify missing compiled capabilities only");
     auto missing_image = available(7, 5);
     missing_image.device.compiled_image_available = false;
     expect_cuda_code(plan, requirements, missing_image,
@@ -519,8 +541,8 @@ void test_all_requirement_codes()
             ComputeBackend::Auto, support, probe,
             StartupPhase::BeforeConstruction);
     } catch (const std::runtime_error& error) {
-        rejected = std::string(error.what())
-            == "SparseKLU was selected, but this ARCH build has KLU disabled";
+        rejected = std::string_view(error.what()) == detail::capability_name(
+            BackendCapabilityCode::SparseKluBuildUnavailable);
     }
     expect(rejected,
            "compute Auto plus explicit SparseKLU fails when KLU is absent");

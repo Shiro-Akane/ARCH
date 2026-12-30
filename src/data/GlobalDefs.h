@@ -25,6 +25,7 @@
 
 #include "../core/ArchPortability.h"
 #include "../core/config/ParameterKeys.h"
+#include "../core/policy/HydroModel.h"
 #include "StateDiagnostics.h"
 #include "MaterialValue.h"
 #include "../interface/PreviewMetadata.h"
@@ -308,6 +309,7 @@ struct PhysicsConfig
     GravityConfig gravity;
     BurnConfig burn;
     DiffusionConfig diffusion;
+    arch::dispatch::HydroModelId hydro_model = arch::dispatch::HydroModelId::Newtonian;
 };
 
 // Adaptive mesh refinement controls.

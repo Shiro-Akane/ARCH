@@ -3,8 +3,8 @@
 
 # 1. OpenMP
 set(ARCH_HOST_OPENMP_TARGETS
-    ARCH arch_core arch_numerics arch_gravity_cpu arch_physics arch_io
-    arch_driver_runtime arch_solver_dispatch arch_api)
+    ARCH arch_core arch_numerics arch_physics arch_io
+    arch_driver_runtime arch_solver_dispatch arch_api ${ARCH_HYDRO_OPENMP_TARGETS})
 if(ARCH_ENABLE_OPENMP)
     if(MSVC)
         # DenseWrap uses the existing OpenMP SIMD directives. MSVC's plain
@@ -89,6 +89,9 @@ else()
 endif()
 
 target_link_libraries(arch_physics PRIVATE arch_hdf5_adapter)
+foreach(target IN LISTS ARCH_HYDRO_HDF5_TARGETS)
+    target_link_libraries(${target} PRIVATE arch_hdf5_adapter)
+endforeach()
 target_link_libraries(arch_io PRIVATE arch_hdf5_adapter)
 message(STATUS "[DEP] HDF5 C library and HighFive headers configured via arch_hdf5_adapter")
 

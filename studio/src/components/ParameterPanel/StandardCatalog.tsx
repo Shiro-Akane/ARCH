@@ -42,14 +42,22 @@ export function StandardCatalog({ schema, values, inspection, pathChecks, errors
         const coefficientBlocked = false; // Unknown applicability must not prevent filling required input.
         const labels = Object.fromEntries(Array.isArray(p.options?.choices) ? p.options.choices.flatMap(choice => choice && typeof choice === 'object' && typeof choice.value === 'string' && typeof choice.displayName === 'string' ? [[choice.value, choice.displayName]] : []) : []);
         const choices = p.options?.choices;
+        const unavailableOptions = new Map<string, string>();
+        if (Array.isArray(choices)) for (const item of choices) {
+            if (item?.available === false && typeof item.value === 'string' && typeof item.unavailableReason === 'string')
+                unavailableOptions.set(item.value, item.unavailableReason);
+        }
         const choice = Array.isArray(choices) ? choices.find(choice => choice && typeof choice === 'object' && Array.isArray(choice.acceptedNames) && choice.acceptedNames.some((name: unknown) => typeof name === 'string' && (p.options?.caseSensitive === false ? name.toLowerCase() === value.toLowerCase() : name === value))) : undefined;
         const shown = choice && typeof choice.value === 'string' ? choice.value : value;
+        const implicitOption = p.key === 'hydro_model' && !explicit && typeof p.allowedDefault?.value === 'string'
+            ? p.allowedDefault.value : undefined;
         return <div className="parameter-field" key={p.key} data-standard-key={p.key} onFocus={() => onSelect(sourceKey)}>
    <div className="parameter-label-row"><span className="parameter-label" title={p.presentation?.description}>{p.presentation?.displayName ?? p.key.replaceAll('_', ' ')}</span>{unit && <small className="parameter-unit">{unit}</small>}</div>
    {toggle && <label className="parameter-toggle"><input type="checkbox" aria-label={p.key + ' enabled'} checked={value.trim() !== '' && (toggle.enabledWhen === 'value >= 0' ? Number(value) >= 0 : Number(value) > 0)} onChange={event => onEdit(sourceKey, event.target.checked ? '' : String(toggle.offValue))}/>Enabled</label>}
    <fieldset className="parameter-control" disabled={unavailable || coefficientBlocked}>
-    <ConfigControl optionLabels={labels} name={p.key} value={shown} authoritative meta={{ group: 'Runtime', type: p.type === 'string' ? 'text' : p.type, evidence: 'ARCH --config-schema', options: catalogOptions(p) }} error={errors[sourceKey] ?? errors[p.key]} onChange={next => onEdit(sourceKey, next)}/>
+    <ConfigControl optionLabels={labels} unavailableOptions={unavailableOptions} implicitOption={implicitOption} name={p.key} value={shown} authoritative meta={{ group: 'Runtime', type: p.type === 'string' ? 'text' : p.type, evidence: 'ARCH --config-schema', options: catalogOptions(p) }} error={errors[sourceKey] ?? errors[p.key]} onChange={next => onEdit(sourceKey, next)}/>
    </fieldset>
+   {unavailableOptions.has(shown) && !diagnostics.length && <small className="validation-error">{unavailableOptions.get(shown)}</small>}
    {toggle && value === '' && <small>Enter a {toggle.enabledWhen === 'value >= 0' ? 'non-negative' : 'positive'} value to enable; no value is invented.</small>}
    {parsed?.applicability.state === 'unknown-dependency' && <small>Applicability unresolved: {parsed.applicability.missingDependencies.join(', ')}</small>}
    {parsed?.applicability.state === 'not-applicable' && explicit && <small>Not applicable in current inspection. Existing text retained.</small>}

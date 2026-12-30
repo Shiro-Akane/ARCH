@@ -1088,6 +1088,10 @@ def audit_tree(root: pathlib.Path):
                         r"\$<target_objects:([^>]+)>", " ".join(arguments)):
                     allowed_solver = (owner == "arch"
                                       and object_target in {"arch_solver_dispatch", "arch_cases"})
+                    allowed_binding = (
+                        command == "target_sources"
+                        and arguments == ["arch_solver_dispatch", "private",
+                                          "$<target_objects:arch_newtonian_bindings>"])
                     allowed_backend = (owner == "arch_cuda_backend"
                                        and (object_target in allowed_backend_objects
                                             or object_target in generated_objects))
@@ -1096,11 +1100,16 @@ def audit_tree(root: pathlib.Path):
                                     and command == "add_executable"
                                     and arguments[1:] == [focused[0],
                                         f"$<target_objects:{focused[1]}>"])
-                    if not allowed_solver and not allowed_backend and not allowed_test:
+                    if not (allowed_solver or allowed_binding or allowed_backend or allowed_test):
                         violations.append(
                             "OBJECT files may enter only their canonical owner")
             for _, arguments in _cmake_commands(cmake_code, "target_link_libraries"):
-                if not arguments or arguments[0] == "arch_cuda_backend":
+                if not arguments:
+                    continue
+                if any("arch_newtonian_bindings" in arg for arg in arguments[1:]):
+                    violations.append(
+                        "Newtonian binding objects have one canonical owner, only in the dispatch archive")
+                if arguments[0] == "arch_cuda_backend":
                     continue
                 objects = []
                 for argument in arguments[1:]:

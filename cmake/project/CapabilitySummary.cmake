@@ -1,5 +1,6 @@
 # Configuration reports compiled capabilities; input-specific choices belong to Core.
 message(STATUS "ARCH build capabilities")
+message(STATUS "  Hydrodynamics models: ${ARCH_ENABLED_HYDRO_MODELS}")
 message(STATUS "  CPU backend: available (OpenMP: ${ARCH_ENABLE_OPENMP}; KLU: ${ARCH_ENABLE_KLU})")
 message(STATUS "  CUDA backend: ${ARCH_ENABLE_CUDA}")
 if(TARGET arch_cuda_sparse_provider)

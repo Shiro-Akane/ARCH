@@ -15,6 +15,8 @@
 #include <span>
 #include <string_view>
 
+#include "HydroModel.h"
+
 #if __has_include("CustomNetworkRegistry.generated.h")
 #include "CustomNetworkRegistry.generated.h"
 #else
@@ -118,6 +120,7 @@ struct BasicExecutionPlan
     OdeSolverId ode_solver;
     LinearPolicy linear_solver;
     DiffusionIntegratorId diffusion_integrator;
+    HydroModelId hydro_model = HydroModelId::Newtonian;
 };
 
 // Linear-solver Auto is backend-dependent. Keep it in the parsed request and
@@ -147,6 +150,7 @@ struct ExecutionRequirements
     int required_ghost_depth;
     StateLayoutRequirement state_layout;
     BoundaryFeatureMask boundary_features;
+    HydroModelId hydro_model = HydroModelId::Newtonian;
 };
 
 template <class T>
@@ -170,6 +174,13 @@ constexpr bool ascii_iequals(std::string_view left, std::string_view right) noex
     for (std::size_t i = 0; i < left.size(); ++i)
         if (ascii_lower(left[i]) != ascii_lower(right[i])) return false;
     return true;
+}
+
+constexpr ParseResult<HydroModelId> parse_hydro_model(std::string_view value) noexcept
+{
+    for (const auto id : hydro_model_ids)
+        if (ascii_iequals(value, canonical_hydro_model_name(id))) return {id, true, {}};
+    return {HydroModelId::Unknown, false, hydro_model_error_message(HydroModelId::Unknown)};
 }
 
 namespace policy_lexicon_detail

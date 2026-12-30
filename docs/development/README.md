@@ -4,6 +4,8 @@ Start with the [implementation ownership map](ImplementationOwnership.md). CPU a
 
 ## Find the implementation
 
+The [SRHD implementation and acceptance plan](SrhdImplementationPlan.zh-CN.md) describes staged model selection, build isolation, Newtonian regression checks and Studio volume rendering.
+
 | Area | Entry point | Relevant checks |
 | --- | --- | --- |
 | Build and dependencies | [Build guide](../guides/Build.md), [CMake](../../cmake/README.md) | Configure, affected targets and incremental builds on the selected toolchain |

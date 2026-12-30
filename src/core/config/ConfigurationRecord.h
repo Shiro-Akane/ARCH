@@ -19,6 +19,7 @@
 #include <utility>
 
 namespace arch::config {
+inline constexpr char effective_configuration_version[] = "arch-effective-configuration-2";
 using IdentityFields=std::map<std::string,std::pair<char,std::string>>;
 /** Decode exact field bytes; this is an identity decoder, not an input/default parser. */
 inline IdentityFields decode_identity_record(std::string_view text)

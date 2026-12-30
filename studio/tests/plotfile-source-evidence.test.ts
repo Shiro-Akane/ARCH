@@ -192,7 +192,8 @@ async function formalFixture(run:(path:string)=>Promise<void>,options:{dimension
    attributes(data,{metadata_version:'arch-field-1',unit:'g/cm^3',centering:'cell',basis:'scalar',meaning:'mass_density'});
    const config=new Map<string,IdentityField>(effectiveConfigurationFields.map(([key,type])=>[key,{type,value:type==='d'?bits(0):type==='s'?'':'0'}]));
    const set=(key:string,type:string,value:string)=>config.set(key,{type,value});
-   set('version','s','arch-effective-configuration-1');set('case.id','s','SyntheticIoFixture');set('case.compiled-source','s','c'.repeat(64));
+   set('version','s','arch-effective-configuration-2');set('case.id','s','SyntheticIoFixture');set('case.compiled-source','s','c'.repeat(64));
+   set('physics.hydro_model','s','newtonian');
    set('grid.dim','i',String(dimension));set('grid.geometry','s',geometry);set('physics.eos_type','s','ideal');
    set('physics.eos_coulomb_mult','d',bits(1));set('physics.gamma','d',bits(idealGamma));
    set('resolved-execution.version','s','arch-resolved-execution-1');set('backend','s','cpu');
@@ -214,7 +215,7 @@ async function formalFixture(run:(path:string)=>Promise<void>,options:{dimension
     raw_config_sha256:'a'.repeat(64),raw_config_source:'ConfigurationInput.raw_text; exact parser bytes',binary_sha256:'b'.repeat(64),binary_source:'Linux /proc/self/exe',binary_scope:'main-executable-only',
     eos_type:'ideal',eos_source:'resolved-runtime-checkpoint-provenance',eos_table_state:'not-applicable',eos_table_sha256:'unknown',ideal_gamma_available:1,ideal_gamma:idealGamma,
     species_identity_state:'recorded',species_count:speciesNames.length,...propertyAttrs,run_id:'67cd09d8-a208-4ff8-92ad-cd66d58f207f',run_id_source:'DriverIO output session; OS-generated UUIDv4',
-    effective_config_version:'arch-effective-configuration-1',effective_config_sha256:sha(configText),effective_config_source:'immutable-runtime-config-and-resolved-plan',
+    effective_config_version:'arch-effective-configuration-2',effective_config_sha256:sha(configText),effective_config_source:'immutable-runtime-config-and-resolved-plan',
     build_identity_version:'arch-build-identity-1',build_identity_scope:'project-source-and-configured-compiler-profile',build_id:build,build_source:'CMake-embedded-project-source-and-compiler-profile',
     source_manifest_sha256:sha(source),build_profile_sha256:sha(profile),source_git_head:'not-applicable',source_git_dirty:'unknown',source_git_source:'optional-build-time-annotation',
     eos_identity_version:'arch-eos-identity-1',eos_identity_sha256:sha(eosText),eos_table_identity_kind:'not-applicable',resolved_backend:'cpu',eos_unit_system:'cgs',
@@ -299,9 +300,20 @@ test('known empty composition rejects absent counts, extra entries/datasets and 
    eos.set('type',{type:'s',value:'helmholtz'});eos.set('accepted-table-fingerprint',{type:'s',value:'c'.repeat(64)});},
  });
 });
+test('only pre-model configuration records may omit the hydrodynamic model',async()=>{
+ const legacy='arch-effective-configuration-1';
+ const attrs={effective_config_version:legacy};
+ await formalFixture(async path=>{await inspectPlotfileMetadata(path);},{attrs,recordChange:c=>{
+  c.set('version',{type:'s',value:legacy});c.delete('physics.hydro_model');
+ }});
+ await formalFixture(async path=>{await assert.rejects(inspectPlotfileMetadata(path),/configuration/);},
+  {attrs,recordChange:c=>{c.set('version',{type:'s',value:legacy});}});
+});
 test('formal digests cannot certify incomplete, nonfinite or contradictory config/EOS records',async()=>{
  const changes:((config:Map<string,IdentityField>,eos:Map<string,IdentityField>)=>void)[]=[
   c=>{c.delete('physics.diffusion.alpha_therm');},c=>{c.delete('flux');},
+  c=>{c.delete('physics.hydro_model');},c=>{c.set('physics.hydro_model',{type:'s',value:'srhd'});},
+  c=>{c.set('version',{type:'s',value:'arch-effective-configuration-1'});},
   c=>{c.set('numerics.cfl',{type:'d',value:'7ff0000000000000'});},c=>{c.set('grid.nblockx1',{type:'i',value:'9223372036854775808'});},
   c=>{c.set('io.plot_species_names.count',{type:'i',value:'1'});},c=>{c.set('grid.dim',{type:'i',value:'3'});},
   c=>{c.set('physics.eos_coulomb_mult',{type:'d',value:bits(0)});},(_c,e)=>{e.set('species.Cv.0',{type:'d',value:bits(2)});},

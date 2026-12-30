@@ -51,8 +51,35 @@ class ExecutionPreflight(unittest.TestCase):
     def test_cpu_and_exact_crlf_identity(self):
         for text in [BASE, BASE.replace('\n', '\r\n')]:
             out = self.call(text)
-            self.assertEqual(out['data'], dict(requestedBackend='cpu', resolvedBackend='cpu',
+            self.assertEqual(out['data'], dict(hydroModel='newtonian', requestedBackend='cpu', resolvedBackend='cpu',
                                               linearSolver='none', fallbackReason=''))
+
+    def test_hydro_model_preserves_explicit_choice_and_legacy_default(self):
+        original = self.call(BASE)['data']
+        for value, source in [(None, 'documented-default'), ('NeWtOnIaN', 'input')]:
+            text = BASE if value is None else edit(BASE, hydro_model=value)
+            self.assertEqual(self.call(text)['data'], original)
+            out = self.call(text, command='--inspect-config')
+            row = next(p for p in out['parameters'] if p['key'] == 'hydro_model')
+            self.assertEqual((row['resolvedValue'], row['valueSource']), ('newtonian', source))
+
+    def test_hydro_errors_match_cli_and_queries_before_setup(self):
+        for value, code in [('srhd', 'HYDRO_MODEL_NOT_IMPLEMENTED'), ('newtonain', 'UNKNOWN_HYDRO_MODEL')]:
+            with self.subTest(model=value):
+                text = edit(BASE, hydro_model=value, compute_backend='auto', out_dir='must-not-exist')
+                for command in ['--inspect-config', '--check-run']:
+                    out = self.call(text, 3, command=command)
+                    error = next(d for d in out['diagnostics'] if d['code'] == code)
+                    self.assertEqual(error['parameterKey'], 'hydro_model')
+                    self.assertIn('newtonian', error['message'])
+                    self.assertNotIn('cmake', error['message'].lower())
+                path = self.cwd / 'unavailable.par'
+                path.write_text(text)
+                result = subprocess.run([str(ARCH), 'Sod', str(path)], capture_output=True,
+                                        text=True, cwd=self.cwd, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(code, result.stderr)
+                self.assertEqual(list(self.cwd.iterdir()), [path])
 
     def test_setup_validation_and_unknown_case(self):
         out = self.call(edit(BASE, rho_left=-1), 3)
@@ -73,7 +100,43 @@ class ExecutionPreflight(unittest.TestCase):
         self.assertEqual(list(self.cwd.iterdir()), [config])
 
     def test_explicit_cuda_rejects_unavailable_device(self):
-        self.call(edit(BASE, compute_backend='cuda', cuda_device=2147483647), 3)
+        text = edit(BASE, compute_backend='cuda', cuda_device=2147483647,
+                    out_dir='invalid-device', log_dir='invalid-device-logs')
+        out = self.call(text, 3)
+        error = next(d for d in out['diagnostics'] if d['severity'] == 'error')
+        if error['code'] == 'CUDA_NOT_BUILT':
+            self.assertEqual(error['parameterKey'], 'compute_backend')
+            self.assertEqual(error['remediation'], dict(option='ARCH_ENABLE_CUDA', value='ON'))
+            self.assertIn('-DARCH_ENABLE_CUDA=ON', error['message'])
+        else:
+            self.assertEqual(error['code'], 'CUDA_RUNTIME_UNAVAILABLE')
+            self.assertNotIn('remediation', error)
+        config = self.cwd / 'invalid-device.par'
+        config.write_text(text)
+        process = subprocess.run([str(ARCH), 'Sod', str(config)], cwd=self.cwd,
+                                 capture_output=True, text=True, timeout=360)
+        self.assertNotEqual(process.returncode, 0)
+        self.assertIn(error['message'], process.stderr)
+        self.assertFalse((self.cwd / 'invalid-device').exists())
+        self.assertFalse((self.cwd / 'invalid-device-logs').exists())
+
+    def test_execution_records_match_query_for_default_and_explicit_model(self):
+        plans = []
+        for label, selector in [('default', {}), ('explicit', {'hydro_model': 'newtonian'})]:
+            text = edit(BASE, out_dir=label, tmax=0, plt_dt=-1, **selector)
+            expected = self.call(text)['data']
+            path = self.cwd / (label + '.par')
+            path.write_text(text)
+            run = subprocess.run([str(ARCH), 'Sod', str(path)], cwd=self.cwd,
+                                 capture_output=True, text=True, timeout=90,
+                                 env=dict(os.environ, OMP_NUM_THREADS='1'))
+            self.assertEqual(run.returncode, 0, run.stderr)
+            sidecar = self.cwd / label / 'Sod_backend_plan.txt'
+            plan = dict(line.split('=', 1) for line in sidecar.read_text().splitlines())
+            self.assertEqual(plan['hydro_model'], expected['hydroModel'])
+            self.assertEqual(plan['resolved'], expected['resolvedBackend'])
+            plans.append(plan)
+        self.assertEqual(plans[0], plans[1])
 
     def test_auto_reports_cpu_reason(self):
         out = self.call(edit(BASE, compute_backend='auto', cuda_device=2147483647))

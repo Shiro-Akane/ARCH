@@ -1,0 +1,73 @@
+.ic-volume {
+    color: #d9e4ec;
+    background: #111e28;
+    margin: 12px 0 18px;
+    border: 1px solid #3b5364;
+    border-radius: 8px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+}
+.ic-volume header, .ic-volume-tools, .ic-volume-scale {
+    display: flex;
+    align-items: center;
+    gap: 8px 14px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+}
+.ic-volume header {
+    background: #1b303f;
+    justify-content: space-between;
+}
+.ic-volume header strong { font-size: 14px; }
+.ic-volume header span { font-size: 10px; color: #a5dbdd; letter-spacing: .09em; }
+.ic-volume-tools label { display: inline-flex; align-items: center; gap: 6px; }
+.ic-volume-tools input[type=range] { width: 80px; accent-color: #60c7cf; padding: 0; margin: 0; }
+.ic-volume-tools input[type=number] { width: 95px; }
+.ic-volume-tools input[type=checkbox] { accent-color: #60c7cf; }
+.ic-volume-tools select, .ic-volume-tools button { padding: 5px 8px; }
+.ic-volume-tools button { cursor: pointer; }
+.ic-volume-stage {
+    position: relative;
+    aspect-ratio: 3/2;
+    max-width: 900px;
+    margin: auto;
+    background: radial-gradient(ellipse, #132838, #07111a 85%);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+.real-init-workspace .ic-volume-stage:focus-visible { outline-offset: -3px; }
+.ic-volume-stage:active { cursor: grabbing; }
+.ic-volume-stage canvas, .ic-volume-stage svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.ic-volume-stage span {
+    position: absolute;
+    top: 10px;
+    left: 12px;
+    background: #07111ac9;
+    color: #c0d7e5;
+    padding: 3px 6px;
+    border-radius: 3px;
+    font-size: 10px;
+    letter-spacing: .08em;
+    pointer-events: none;
+}
+.ic-volume-scale { background: #0b161e; }
+.ic-volume-scale i {
+    flex: 1;
+    min-width: 52px;
+    height: 8px;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #1a2e57, #129eb0 40%, #def0bf 72%, #ff8c38);
+}
+.ic-volume-probe { background: #162936; border-block: 1px solid #2e4655; }
+.ic-volume-probe svg { display: block; width: calc(100% - 24px); height: 44px; margin: auto; background: #08141b; }
+.ic-volume p { margin: 6px 12px 10px; line-height: 1.5; color: #bccee0; }
+.ic-volume [role=alert] { padding: 12px; color: #ffba86; }
+.ic-volume [role=alert] button { margin: 4px 8px; }

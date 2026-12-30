@@ -23,6 +23,7 @@ stdin 上限为 1 MiB；单个 JSON 响应上限为 8 MiB。正常完成返回 0
 | `identity.caseId` | 本次查询的注册模型 |
 | `identity.configRevision` | 原始输入字节的 SHA-256 |
 | `identity.requestId` | 调用方提供的请求标识 |
+| `data.hydroModel` | 与配置解析一致的流体方程标识。当前为 `newtonian`，旧版接口可能省略 |
 | `data.requestedBackend` | 输入请求的 `cpu`、`cuda` 或 `auto` |
 | `data.resolvedBackend` | 实际选定的 `cpu` 或 `cuda` |
 | `data.linearSolver` | `none`、`denselu`、`sparseklu` 或 `cudss` |
@@ -33,7 +34,13 @@ stdin 上限为 1 MiB；单个 JSON 响应上限为 8 MiB。正常完成返回 0
 
 ## 后端选择与运行确认
 
-查询和正式启动共用 Core 的能力检查与后端选择。普通 CUDA 流体计算和 DenseLU 不加载 cuDSS；需要 GPU 稀疏求解时才检查配置时选定的 cuDSS、cuBLAS 和 cuBLASLt 库。显式 CUDA 或显式 cuDSS 的请求不能在缺少能力时静默替换。后端及求解器均为 Auto、且 CPU KLU 路线可用时，可在网格构造前选择 CPU，并返回原因。
+配置错误保留 Core 的 `code`、`parameterKey` 和英文修复提示。超过 125 条输入错误时，最后附 `DIAGNOSTICS_TRUNCATED`。使用 `--inspect-config` 查看参数来源和具体位置。未知流体模型报告 `UNKNOWN_HYDRO_MODEL`。本版识别但尚未实现的 SRHD 报告 `HYDRO_MODEL_NOT_IMPLEMENTED`。
+
+缺失编译能力时，`CUDA_NOT_BUILT`、`KLU_NOT_BUILT`、`CUDSS_NOT_BUILT` 分别携带 `remediation.option` 和 `remediation.value`，供用户核对 CMake 选项。运行库或设备不可用时，返回 `CUDA_RUNTIME_UNAVAILABLE` 或 `CUDSS_RUNTIME_UNAVAILABLE`，不建议盲目重编。客户端不得将诊断文本作为命令执行。
+
+查询和正式启动共用 Core 的能力检查与后端选择。正式启动通过算例、边界和执行预检后才创建输出和日志目录。此时尚未读取重启状态、初始化网格或推进时间。
+
+普通 CUDA 流体计算和 DenseLU 不加载 cuDSS。需要 GPU 稀疏求解时才检查配置时选定的 cuDSS、cuBLAS 和 cuBLASLt 库。显式 CUDA 或显式 cuDSS 的请求不能在缺少能力时静默替换。后端及求解器均为 Auto、且 CPU KLU 路线可用时，可在网格构造前选择 CPU，并返回原因。
 
 Windows 直接链接 cuDSS 的构建还依赖进程启动前的 DLL 检查；生成的 CLI 环境脚本和 Studio 启动环境负责这一检查。缺失 DLL 时，Core 本身可能无法进入本接口。
 

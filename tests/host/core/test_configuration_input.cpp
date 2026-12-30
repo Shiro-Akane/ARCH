@@ -86,6 +86,35 @@ int main(int argc, char** argv) {
                         == (definition.requirement == RequirementKind::Optional),
                     "unapproved standard runtime default exists");
         }
+        using arch::dispatch::HydroModelId;
+        for (const auto purpose : {ConfigurationPurpose::Evolution, ConfigurationPurpose::InitialState}) {
+            const auto implicit_model = RuntimeParams::LoadText(fixture, "declared-test", purpose);
+            const auto explicit_model = RuntimeParams::LoadText(
+                fixture + "\nhydro_model=newtonian\n", "declared-test", purpose);
+            require(implicit_model.physics.hydro_model == HydroModelId::Newtonian
+                    && implicit_model.physics == explicit_model.physics
+                    && StateControlIdentity(implicit_model) == StateControlIdentity(explicit_model),
+                    "explicit Newtonian selection changed physics or checkpoint controls");
+            for (const auto& [value, code] : {std::pair{"srhd", "HYDRO_MODEL_NOT_IMPLEMENTED"},
+                                             std::pair{"bogus", "UNKNOWN_HYDRO_MODEL"}}) {
+                bool rejected = false;
+                try {
+                    (void)RuntimeParams::LoadText(fixture + "\nhydro_model=" + value + "\n",
+                                                  "declared-test", purpose);
+                } catch (const ConfigInputError& e) {
+                    rejected = e.key == "hydro_model" && e.code == code;
+                }
+                require(rejected, "unsupported model reached case construction or lost its input diagnostic");
+            }
+            auto mutated = explicit_model;
+            mutated.physics.hydro_model = HydroModelId::Srhd;
+            bool rejected = false;
+            try { ValidateControls(mutated); }
+            catch (const ConfigValueError& e) {
+                rejected = e.key == "hydro_model" && e.code == "HYDRO_MODEL_NOT_IMPLEMENTED";
+            }
+            require(rejected, "typed controls bypassed the executable model gate");
+        }
         const auto invalid_amr = inspect(without(without(fixture, "refine_var"), "cfl")
             + "refine_var=JENS\n");
         require(has(invalid_amr, "refine_var", "INVALID_REFINEMENT_SELECTION")

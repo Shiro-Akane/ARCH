@@ -304,6 +304,22 @@ Use the corresponding Windows profile and directory on Windows. `ARCH_REQUIRE_CU
 
 ## Advanced configuration
 
+### Hydrodynamics and staged compilation
+
+All profiles build Newtonian hydrodynamics by default. The usual prepare, configure and build commands stay the same. The CMake cache entry `ARCH_HYDRO_MODELS` takes one case-sensitive value. This revision supports only `NEWTONIAN`. Configuration rejects the reserved values `SRHD` and `BOTH` until an SRHD solver is available. CPU/CUDA selection, KLU and custom reaction networks retain their existing options.
+
+To recover after requesting an unsupported model, reconfigure the same build directory with `-DARCH_HYDRO_MODELS=NEWTONIAN`. For an already prepared Linux Core directory, the following commands also illustrate how to split the build across sessions.
+
+```bash
+cmake -S . -B build/linux-core -DARCH_HYDRO_MODELS=NEWTONIAN
+cmake --build build/linux-core --target arch_hydro_common --parallel 1
+cmake --build build/linux-core --target ARCH --parallel 1
+```
+
+The middle command is optional. It builds the common configuration, numerical, EOS and network libraries without compiling the solver bindings or cases. The final command reuses up-to-date objects and links the executable. Rebuilding alone keeps the cached model choice.
+
+### Manual configuration
+
 The preparation profiles are conveniences around the same CMake project. A manually managed environment can configure it directly, for example:
 
 ```bash

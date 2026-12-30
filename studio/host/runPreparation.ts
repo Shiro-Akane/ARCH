@@ -105,6 +105,8 @@ export class RunPreparationRunner {
    const allPaths=await pathPreflight(schema,inspection,this.root);
    const pathChecks=allPaths.filter(check=>inspection.parameters.find(p=>p.key===check.key)?.applicability.state!=='not-applicable');
    const issues:string[]=[];
+   for(const d of inspection.diagnostics)
+    if(d.severity==='error'&&d.parameterKey==='hydro_model')issues.push(d.message);
    if(inspection.status!=='ok'||inspection.completeness.state!=='complete'||inspection.diagnostics.some(d=>d.severity==='error')||Object.values(inspection.coverage).some(v=>!v))
     issues.push('Core declared configuration checks are incomplete or invalid.');
    for(const check of pathChecks){
@@ -119,6 +121,8 @@ export class RunPreparationRunner {
    const checkpointPath=request.mode==='restart'?pathChecks.find(p=>p.key==='restart_file')?.resolvedPath??null:null;
    if(request.mode==='restart'&&!checkpointPath)issues.push('Restart checkpoint path is unavailable.');
    const backend=issues.length?null:await this.checkExecution(request.caseId,saved);
+   if(backend?.data&&backend.data.hydroModel!==inspection.parameters.find(p=>p.key==='hydro_model')?.resolvedValue)
+    throw new BuildError('The hydrodynamic model changed during preparation. Check the selected binary and prepare again.',409);
    if(backend?.status==='error')for(const diagnostic of backend.diagnostics)
     if(diagnostic.severity==='error')issues.push(diagnostic.message);
    const latest=await this.config();
@@ -163,7 +167,7 @@ export class RunPreparationRunner {
    }
    const backend=await this.checkExecution(plan.caseId,saved);
    if(backend.status!=='ok'||JSON.stringify(backend.data)!==JSON.stringify(plan.backend?.data))
-    throw new BuildError('Execution backend availability changed; prepare Run again to review the selection.',409);
+    throw new BuildError('Execution backend availability changed or the hydrodynamic model changed. Prepare Run again to review the selection.',409);
    if(!sameFingerprint((await this.config()).fingerprint,plan.config.fingerprint)||!sameFingerprint(await this.binary(),plan.binary.fingerprint))
     throw new BuildError('Saved input or binary changed during execution preflight; prepare again.',409);
    const outputDirectories=await resolveOutputs({...plan,pathChecks:checks});

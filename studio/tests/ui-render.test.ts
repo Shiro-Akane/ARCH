@@ -64,6 +64,25 @@ test('runtime schema sections cover all standard controls and keep separate EOS 
  for(const text of ['Network ODE / Advanced','Adaptive Mesh Refinement (AMR)','Checkpoint / Restart','eos_helm_table_path','eos_table_path'])assert.ok(html.includes(text),text);
  assert.doesNotMatch(html,/Unit not provided · not-applicable/);
 });
+test('a missing model shows the Core default without replacing explicit invalid or unavailable input', async()=>{
+ const Catalog=await component('components/ParameterPanel/StandardCatalog.tsx','StandardCatalog');
+ const schema=JSON.parse(await readFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),'utf8'));
+ const backend=schema.parameters.find((p:{key:string})=>p.key==='compute_backend');
+ schema.parameters=schema.parameters.filter((p:{key:string})=>p.key!=='hydro_model');
+ schema.parameters.push({...backend,key:'hydro_model',allowedDefault:{value:'newtonian',source:'documented-default'},
+  options:{caseSensitive:false,choices:[
+   {value:'newtonian',displayName:'Newtonian',acceptedNames:['newtonian'],available:true},
+   {value:'srhd',displayName:'Special relativistic (SRHD)',acceptedNames:['srhd'],available:false,unavailableReason:'Unavailable in this release.'},
+  ]}});
+ const render=(values:Record<string,string>)=>{
+  const html=renderToStaticMarkup(createElement(Catalog,{schema,values,errors:{},onEdit:()=>assert.fail('unexpected write'),onSelect:()=>{}}));
+  return html.match(/<select aria-label="hydro_model"[^>]*>(.*?)<\/select>/)?.[1]??'';
+ };
+ assert.match(render({}),/<option value="" disabled="" selected="">Newtonian \(default\)/);
+ assert.match(render({hydro_model:'NEWTONIAN'}),/value="newtonian" selected="">Newtonian</);
+ assert.match(render({hydro_model:'srhd'}),/value="srhd" disabled=""[^>]*selected=""/);
+ for(const bad of ['', 'newtonain'])assert.match(render({hydro_model:bad}),/Unknown \/ raw value/);
+});
 test('disconnected workflow disables all execution and retains the terminal drawer',async()=>{
  const Provider=await component('host/BuildProvider.tsx','BuildProvider');
  const Bar=await component('components/WorkflowBar.tsx','WorkflowBar');

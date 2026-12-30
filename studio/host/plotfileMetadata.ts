@@ -196,7 +196,14 @@ function sourceEvidence(file:InstanceType<typeof h5.File>){
  if(formal){
   const cfg=typedRecord(identityRecord(e,'effective_config_record',evidence.effectiveConfigSha256));
   const eos=typedRecord(identityRecord(e,'eos_identity_record',evidence.eosIdentitySha256));
-  for(const [key,type] of effectiveConfigurationFields)if(cfg.get(key)?.type!==type)throw Error('Incomplete formal effective configuration: '+key);
+  // v1 predates model selection. A model field in v1 is a contradictory claim.
+  const legacy=evidence.effectiveConfigVersion==='arch-effective-configuration-1';
+  if(legacy?cfg.has('physics.hydro_model'):cfg.get('physics.hydro_model')?.value!=='newtonian')
+   throw Error('Invalid hydrodynamic model in the formal configuration record.');
+  for(const [key,type] of effectiveConfigurationFields){
+   if(legacy&&key==='physics.hydro_model')continue;
+   if(cfg.get(key)?.type!==type)throw Error('Incomplete formal effective configuration: '+key);
+  }
   for(const name of ['version','case.id','case.compiled-source','resolved-execution.version','backend',
    'flux','reconstruction','limiter','time','eos','network','ode','linear','diffusion','boundary-identity'])
    if(cfg.get(name)?.type!=='s')throw Error('Incomplete resolved execution identity: '+name);
@@ -213,7 +220,7 @@ function sourceEvidence(file:InstanceType<typeof h5.File>){
   const expectedBuild=createHash('sha256').update('arch-build-identity-1\n'+evidence.sourceManifestSha256+'\n'+evidence.buildProfileSha256+'\n').digest('hex');
   if(cfg.get('resolved-execution.version')?.value!=='arch-resolved-execution-1'||evidence.buildId!==expectedBuild||!source.startsWith('arch-project-source-manifest-1\n')||
     !profile.startsWith('arch-configured-compiler-profile-1\n')||
-    cfg.get('version')?.value!=='arch-effective-configuration-1'||cfg.get('case.id')?.value!==evidence.caseId||
+    cfg.get('version')?.value!==evidence.effectiveConfigVersion||cfg.get('case.id')?.value!==evidence.caseId||
     cfg.get('case.compiled-source')?.value!==evidence.caseSourceSha256||cfg.get('backend')?.value!==evidence.resolvedBackend||
     eos.get('version')?.value!=='arch-eos-identity-1'||eos.get('type')?.value!==evidence.eosType||
     cfg.get('grid.dim')?.value!==String(scalar(file,'dim'))||cfg.get('grid.geometry')?.value!==scalar(file,'geometry')||

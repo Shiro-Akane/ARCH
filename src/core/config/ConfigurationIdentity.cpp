@@ -23,6 +23,7 @@
 
 #include "core/config/ConfigurationIdentity.h"
 #include "core/config/ConfigurationInput.h"
+#include "core/config/ConfigurationRecord.h"
 #include "core/files/BuildIdentity.h"
 #include "core/files/FileFingerprint.h"
 #include "core/policy/PolicyIds.h"
@@ -166,7 +167,7 @@ std::string canonical_configuration_record(const SimConfig& config)
     if(!input || !input->raw_text_available || input->case_id.empty()
        || input->case_source_sha256.empty())
         throw std::runtime_error("Formal Plotfile requires checked case-aware input and compiled case identity");
-    Record record("arch-effective-configuration-1");
+    Record record(effective_configuration_version);
     record.add("case.id",input->case_id);
     record.add("case.compiled-source",input->case_source_sha256);
     record.add("grid.nblockx1", config.grid.nblockx1);
@@ -203,6 +204,8 @@ std::string canonical_configuration_record(const SimConfig& config)
     record.add("numerics.max_eint", config.numerics.max_eint);
     record.add("execution.compute_backend", config.execution.compute_backend);
     record.add("execution.cuda_device", config.execution.cuda_device);
+    record.add("physics.hydro_model", require_canonical_policy(
+        arch::dispatch::canonical_hydro_model_name(config.physics.hydro_model)));
     record.add("physics.eos_type", config.physics.eos_type);
     record.add("physics.eos_table_path", config.physics.eos_table_path);
     record.add("physics.eos_helm_table_path", config.physics.eos_helm_table_path);
@@ -312,10 +315,12 @@ io::PlotSourceIdentity make_plot_source_identity(
     using namespace arch::dispatch;
     if(!provenance.available || provenance.eos_type.empty() || backend==ComputeBackend::Auto)
         throw std::invalid_argument("Output identity requires accepted EOS and actual resolved backend");
+    if (plan.hydro_model != config.physics.hydro_model || !hydro_model_available(plan.hydro_model))
+        throw std::invalid_argument("Output identity requires a matching executable hydro_model");
     io::PlotSourceIdentity result;
     result.formal=true;
     const auto input=config.LoadedInput();
-    result.effective_config_version="arch-effective-configuration-1";
+    result.effective_config_version=effective_configuration_version;
     result.effective_config_record=canonical_configuration_record(config);
     Record runtime("arch-resolved-execution-1","resolved-execution.version");
     result.resolved_backend=backend==ComputeBackend::Cuda?"cuda":"cpu";

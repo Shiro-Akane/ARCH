@@ -52,6 +52,36 @@ int main(int argc, char** argv) {
         require(!complete.parameters.at("dt_min").parsed, "default invented explicit parsed value");
         require(complete.parameters.at("dt_min").source == InputValueSource::DocumentedDefault,
                 "documented default lacks source");
+        using arch::dispatch::HydroModelId;
+        const auto& default_model = complete.parameters.at("hydro_model");
+        require(complete.hydro_model == HydroModelId::Newtonian
+                && !default_model.parsed && default_model.source == InputValueSource::DocumentedDefault
+                && std::get<std::string>(*default_model.resolved) == "newtonian",
+                "omitted hydro_model must have a documented Newtonian default");
+        const auto explicit_model = resolve(valid + "\nhydro_model=Newtonian\n", sod);
+        const auto& explicit_record = explicit_model.parameters.at("hydro_model");
+        require(explicit_model.requirements_satisfied() && explicit_model.hydro_model == complete.hydro_model
+                && explicit_record.source == InputValueSource::Input
+                && std::get<std::string>(*explicit_record.parsed) == "Newtonian"
+                && explicit_record.resolved == default_model.resolved,
+                "canonical selection must preserve explicit input spelling");
+        const auto sr = resolve(valid + "\nhydro_model=SRHD\n", sod);
+        require(sr.hydro_model == HydroModelId::Srhd && sr.diagnostics.size() == 1
+                && error(sr, "hydro_model", "HYDRO_MODEL_NOT_IMPLEMENTED")
+                && !sr.parameters.at("hydro_model").resolved
+                && sr.diagnostics.front().locations.size() == 1,
+                "recognized SRHD must fail with a located implementation diagnostic");
+        for (const auto token : {"", "grhd", "srhd-typo", "auto"}) {
+            const auto invalid = resolve(valid + "\nhydro_model=" + token + "\n", sod);
+            require(invalid.hydro_model == HydroModelId::Unknown
+                    && error(invalid, "hydro_model", "UNKNOWN_HYDRO_MODEL"),
+                    "unknown hydro model was silently replaced or reported as implemented");
+        }
+        const auto duplicate_model = resolve(valid + "\nhydro_model=newtonian\nhydro_model=srhd\n", sod);
+        require(error(duplicate_model, "hydro_model", "DUPLICATE_PARAMETER")
+                && duplicate_model.hydro_model == HydroModelId::Unknown
+                && !duplicate_model.parameters.at("hydro_model").resolved,
+                "duplicate hydro_model acquired a fallback");
         require(std::get<bool>(*complete.parameters.at("use_burn").parsed) == false,
                 "explicit false lost");
         require(std::get<int>(*complete.parameters.at("nblockx2").parsed) == 0, "explicit zero lost");
@@ -67,7 +97,7 @@ int main(int argc, char** argv) {
             require(!missing.parameters.at(std::string(d.key)).resolved,
                     "required-key deletion acquired fallback");
         }
-        require(required == 19 && defaults == 27, "approved classification changed");
+        require(required == 19 && defaults == 28, "approved classification changed");
         const auto empty = resolve("");
         int missing_count = 0;
         for (const auto& d : empty.diagnostics) missing_count += d.code == "MISSING_PARAMETER";

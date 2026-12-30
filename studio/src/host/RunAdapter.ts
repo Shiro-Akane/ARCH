@@ -12,18 +12,28 @@ const uuid=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9-]{27}$/.test(
 const text=(v:unknown)=>typeof v==='string'&&v.length>0;
 const fingerprint=(v:unknown):v is FileFingerprint=>record(v)&&typeof v.sha256==='string'&&/^[a-f0-9]{64}$/.test(v.sha256)&&Number.isSafeInteger(v.size)&&Number(v.size)>=0&&typeof v.modifiedTime==='string'&&Number.isFinite(Date.parse(v.modifiedTime));
 function scope(v:unknown,projectId:string){if(!record(v)||v.protocolVersion!==PROTOCOL_VERSION||v.projectId!==projectId)throw new Error('Stale or incompatible Run response.');}
+// Compile options are display hints. They never authorize a build.
+function validBuildHint(code:unknown,hint:unknown){
+ if(hint===undefined)return true;
+ if(!record(hint)||hint.value!=='ON')return false;
+ return (code==='CUDA_NOT_BUILT'&&hint.option==='ARCH_ENABLE_CUDA')||
+  (code==='KLU_NOT_BUILT'&&hint.option==='ARCH_ENABLE_KLU')||
+  (code==='CUDSS_NOT_BUILT'&&hint.option==='ARCH_ENABLE_CUDSS');
+}
 export function validateExecutionPreflight(v:unknown,expected:{caseId:string;configRevision:string;requestId:string}):ExecutionPreflight{
  if(!record(v)||v.schemaVersion!=='1.0'||v.version!=='1'||v.kind!=='execution-preflight'||!['ok','error'].includes(String(v.status))||
   !record(v.identity)||v.identity.caseId!==expected.caseId||v.identity.configRevision!==expected.configRevision||v.identity.requestId!==expected.requestId||
   !record(v.execution)||v.execution.meshConstruction!=='not_executed'||v.execution.timeStepping!=='not_executed'||
   !Array.isArray(v.diagnostics)||v.diagnostics.length>128||v.diagnostics.some(d=>!record(d)||!['info','warning','error'].includes(String(d.severity))||
+   (d.parameterKey!=null&&typeof d.parameterKey!=='string')||!validBuildHint(d.code,d.remediation)||
    !text(d.code)||String(d.code).length>256||typeof d.message!=='string'||d.message.length>65536))
   throw new Error('Core execution preflight does not match the saved input.');
  if(v.status==='error'){
   if(v.data!==null||!v.diagnostics.some(d=>record(d)&&d.severity==='error'))throw new Error('Invalid execution preflight failure.');
  }else{
   const d=v.data;
-  if(!record(d)||!['cpu','cuda','auto'].includes(String(d.requestedBackend))||!['cpu','cuda'].includes(String(d.resolvedBackend))||
+  if(!record(d)||(d.hydroModel!==undefined&&d.hydroModel!=='newtonian')||
+   !['cpu','cuda','auto'].includes(String(d.requestedBackend))||!['cpu','cuda'].includes(String(d.resolvedBackend))||
    !['none','denselu','sparseklu','cudss'].includes(String(d.linearSolver))||typeof d.fallbackReason!=='string'||d.fallbackReason.length>65536||
    v.diagnostics.some(x=>record(x)&&x.severity==='error')||
    (d.requestedBackend!=='auto'&&(d.requestedBackend!==d.resolvedBackend||d.fallbackReason!==''))||
@@ -45,7 +55,10 @@ export function validateRunPreparation(v:unknown,expected:PrepareRunRequest&{con
  const inspection=validateConfigurationInspection(v.inspection,{caseId:expected.caseId,configRevision:expected.configRevision,requestId:String(v.inspection.identity.requestId)});
  if(v.backend!==null){
   if(!record(v.backend)||!record(v.backend.identity)||!uuid(v.backend.identity.requestId))throw new Error('Execution preflight identity missing.');
-  validateExecutionPreflight(v.backend,{caseId:expected.caseId,configRevision:expected.configRevision,requestId:String(v.backend.identity.requestId)});
+  const checked=validateExecutionPreflight(v.backend,{caseId:expected.caseId,configRevision:expected.configRevision,requestId:String(v.backend.identity.requestId)});
+  // Older binaries omit the model from both replies.
+  if(checked.data&&checked.data.hydroModel!==inspection.parameters.find(p=>p.key==='hydro_model')?.resolvedValue)
+   throw new Error('The hydrodynamic model differs between inspection and execution preflight.');
  }
  if(v.canConfirm&&(v.issues.length||!record(v.backend)||v.backend.status!=='ok'||inspection.status!=='ok'||inspection.completeness.state!=='complete'||inspection.diagnostics.some(d=>d.severity==='error')))
   throw new Error('Contradictory Run readiness.');

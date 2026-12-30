@@ -104,10 +104,18 @@ class ConfigurationV3(unittest.TestCase):
     def test_schema(self):
         data = self.call(["--config-schema"])
         p = records(data)
-        self.assertEqual(len(p), 97)
+        self.assertEqual(len(p), 98)
+        hydro = p["hydro_model"]
+        self.assertEqual(hydro["allowedDefault"]["value"], "newtonian")
+        self.assertEqual(hydro["requirement"]["kind"], "optional")
+        choices = {c["value"]: c for c in hydro["options"]["choices"]}
+        self.assertTrue(choices["newtonian"]["available"])
+        self.assertIsNone(choices["newtonian"]["unavailableReason"])
+        self.assertFalse(choices["srhd"]["available"])
+        self.assertIn("does not implement", choices["srhd"]["unavailableReason"])
         self.assertIsNone(p["jeans_cells"]["allowedDefault"])
         self.assertEqual(p["jeans_cells"]["requirement"]["condition"]["dependencies"], ["refine_var"])
-        self.assertEqual(sum(v["allowedDefault"] is not None for v in p.values()), 27)
+        self.assertEqual(sum(v["allowedDefault"] is not None for v in p.values()), 28)
         self.assertIsNone(p["cfl"]["allowedDefault"])
         self.assertEqual(p["restart_file"]["requirement"]["condition"]["dependencies"], ["restart"])
         self.assertEqual(p["gravity_max_cycles"]["applicability"]["dependencies"], ["gravity_type"])

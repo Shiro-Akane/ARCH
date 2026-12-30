@@ -320,6 +320,22 @@ Windows 换成对应 profile 和构建目录。`ARCH_REQUIRE_CUDSS=ON` 会让缺
 <a id="advanced-configuration"></a>
 ## 高级配置
 
+### 流体模型与分段编译
+
+所有 profile 默认编译牛顿流体，沿用现有的准备、配置与编译命令。CMake 缓存项 `ARCH_HYDRO_MODELS` 接受一个区分大小写的值。本版本仅支持 `NEWTONIAN`。在 SRHD 求解器可用之前，配置阶段会拒绝预留值 `SRHD` 和 `BOTH`。CPU／CUDA、KLU 和自定义反应网络继续使用原有选项。
+
+如果曾请求未支持的模型，在同一构建目录用 `-DARCH_HYDRO_MODELS=NEWTONIAN` 重新配置即可。下面以已完成准备的 Linux Core 目录为例，演示如何分两次完成编译。
+
+```bash
+cmake -S . -B build/linux-core -DARCH_HYDRO_MODELS=NEWTONIAN
+cmake --build build/linux-core --target arch_hydro_common --parallel 1
+cmake --build build/linux-core --target ARCH --parallel 1
+```
+
+中间一条命令可省略。它单独构建公共配置、数值、EOS 和网络库，暂不编译求解器绑定与算例。最后一条命令复用仍有效的对象并链接执行物。只运行构建命令会保留缓存中的模型选择。
+
+### 手工配置
+
 准备 profile 使用同一个 CMake 项目。已有手工管理环境时，可以直接配置，例如：
 
 ```bash

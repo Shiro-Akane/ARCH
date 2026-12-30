@@ -242,6 +242,7 @@ private:
         assign(cfg.execution.cuda_device, "cuda_device");
 
         // Equation-of-state and physical-module configuration.
+        cfg.physics.hydro_model = inputs.hydro_model;
         assign(cfg.physics.eos_type, "eos_type");
         assign(cfg.physics.eos_table_path, "eos_table_path");
         assign(cfg.physics.eos_helm_table_path, "eos_helm_table_path");

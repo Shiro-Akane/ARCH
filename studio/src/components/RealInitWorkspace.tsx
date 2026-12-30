@@ -23,6 +23,8 @@ import type { WorkingCopy } from '../data/RealInitPreviewProvider';
 import type { PreviewStatus, RealPreviewResult } from '../host/previewContracts';
 import { nearestSample } from '../data/LinePreviewData';
 import { RealGridRenderer } from './Preview/RealGridRenderer';
+import { InitVolume } from './Preview/InitVolume';
+import { retainInitSample, volumeEligible } from '../data/initVolume';
 import { RealLineRenderer as LineRenderer } from './Preview/RealLineRenderer';
 import { ParameterInspector } from './Inspector/ParameterInspector';
 import type { ParameterDetails } from './Inspector/ParameterInspector';
@@ -67,6 +69,7 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
     const [nx, ny, nz] = samplingDraft.profileId === profileId ? samplingDraft.axes : [defaults[0], defaults[1] ?? 128, defaults[2] ?? 32];
     const setSamples = (axis: number, value: number) => setSamplingDraft({ profileId, axes: [nx, ny, nz].map((n, i) => i === axis ? value : n) });
     const [sliceAxis, setSliceAxis] = useState(2), [sliceIndex, setSliceIndex] = useState(0);
+    const [showVolume, setShowVolume] = useState(false);
     const dimensions = profile?.dimension ?? 0;
     const selectionKey = coreParameters.model + ':' + profileId + ':' + nx + ':' + ny + ':' + nz;
     const latestSelection = useRef(selectionKey);
@@ -227,7 +230,7 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
                 const acceptedAt = performance.now();
                 setSaved({ result: accepted, text: start.text, selectionKey: startedSelection });
                 coreParameters.setSnapshot({ result: accepted, text: start.text });
-                setSelected(previous => previous !== null && previous < (accepted.core.data?.sampling.count ?? 0) ? previous : null);
+                setSelected(previous => retainInitSample(saved?.result, accepted, previous));
                 setMessage('Real Preview generated from the current Working Copy.');
                 requestAnimationFrame(() => requestAnimationFrame(() => {
                     if (ticket === generation.current && alive.current)
@@ -311,6 +314,14 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
     const sample = selected !== null && selected < (data?.sampling.count ?? 0) ? selected : null;
     const gridSample = sample === null ? null : grid?.globalIndices ? Array.from(grid.globalIndices).indexOf(sample) : sample;
     const rawCoordinates = result && sample !== null ? realSampleCoordinates(result, sample) : [];
+    const volumeField = data && volumeEligible(data, fieldKey) ? fields.find(f => f.key === fieldKey) : undefined;
+    const selectVolumeSample = (index: number, axis = sliceAxis) => {
+        if (!result) return;
+        setSliceAxis(axis);
+        setSliceIndex(realSampleCoordinates(result, index)[axis].index);
+        setSelected(index);
+        onSample();
+    };
     return <><section hidden={!active} className="real-init-workspace" aria-label="Real initial condition preview">
   <div className="preview-heading"><div><span className="demo-badge">REAL IC</span><h1>Real initial condition</h1></div><span>{busy ? (saved ? 'Parameters changed · updating…' : 'Preparing preview…') : current ? 'Preview: Current' : saved ? `Previous preview · ${staleConfig ? 'parameters changed' : staleBuild ? 'build changed or unverified' : 'retained'}` : 'No real preview generated'}</span></div>
   <p>{displayedModel} · CPU initialization · Working Copy{copy?.dirty ? ' (unsaved)' : ''}</p>
@@ -329,6 +340,12 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
         onSample();
     } }}/></label></>}
   {uniformState && <section aria-label="Uniform initial state"><h2>Uniform initial state</h2><p>Core reports a uniform-state representation. Values are initialized once; this is not a spatial profile or evolved burn trajectory.</p><dl>{fields.map(f => <div key={f.key}><dt>{f.displayName}</dt><dd>{f.values[0].toPrecision(8)} · {f.unit ?? 'Unit not provided'}</dd></div>)}</dl><button onClick={() => { setSelected(0); onSample(); }}>Inspect initial state</button></section>}
+  {dimensions === 3 && profile && <p className="section-note">Sampling budget · {nx * ny * nz} / {profile.maxSampleCount} points · up to {profile.maxPerAxis} per axis</p>}
+  {active && result && data && volumeField && <>
+    <button aria-expanded={showVolume} onClick={() => setShowVolume(value => !value)}>{showVolume ? 'Hide volume' : 'Show volume'}</button>
+    {showVolume && <InitVolume key={[result.identity.projectId, result.identity.caseId, fieldKey].join('/')}
+        data={data} field={volumeField} current={current} selected={sample} onSelect={selectVolumeSample}/>}
+  </>}
   {data?.dimension === 3 && <div className="real-preview-actions"><label>Fixed slice axis <select aria-label="Fixed slice axis" value={sliceAxis} onChange={e => { setSliceAxis(Number(e.target.value)); setSliceIndex(0); }}>{data.axes.map((a, i) => <option key={a.name} value={i}>{result ? axisLabel(result, i) : a.name}</option>)}</select></label><label>Slice sample <input aria-label="Slice sample index" type="number" min={0} max={data.axes[sliceAxis].values.length - 1} value={effectiveSlice} onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 0 && n < data.axes[sliceAxis].values.length) {
         setSliceIndex(n);
     } }}/></label><p>{result ? axisLabel(result, sliceAxis) : ''} = {data.axes[sliceAxis].values[effectiveSlice].toPrecision(8)} · {data.axes[sliceAxis].unit ?? 'Unit not provided'} · display only · full volume retained</p></div>}

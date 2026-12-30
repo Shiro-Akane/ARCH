@@ -13,7 +13,7 @@ export interface PlotfileSourceEvidence {
  speciesState:'unknown'|'recorded';speciesNames:string[];speciesProperties?:PlotfileSpeciesProperties;
  unknownIdentityReasons?:{effectiveConfigSha256:string;buildId:string;sourceGitHead:string};
  runId:string|null;runIdSource?:string|null;effectiveConfigSha256:string|null;buildId:string|null;sourceGitHead:string|null;eosUnitSystem:'cgs'|null;
- caseSourceSha256?:string;effectiveConfigVersion?:'arch-effective-configuration-1';effectiveConfigSource?:string;
+ caseSourceSha256?:string;effectiveConfigVersion?:'arch-effective-configuration-1'|'arch-effective-configuration-2';effectiveConfigSource?:string;
  buildIdentityVersion?:'arch-build-identity-1';buildIdentityScope?:'project-source-and-configured-compiler-profile';
  buildSource?:string;sourceManifestSha256?:string;buildProfileSha256?:string;
  sourceGitDirty?:'true'|'false'|'unknown';sourceGitSource?:'optional-build-time-annotation';
@@ -28,7 +28,7 @@ export function sourceEvidenceValid(v:unknown):v is PlotfileSourceEvidence {
  if(!object(v)||v.binaryScope!=='main-executable-only')return false;
  const formal=v.version==='arch-plot-identity-1';
  if(formal){
-  if(v.scope!=='resolved-runtime'||v.effectiveConfigVersion!=='arch-effective-configuration-1'||
+  if(v.scope!=='resolved-runtime'||(v.effectiveConfigVersion!=='arch-effective-configuration-1'&&v.effectiveConfigVersion!=='arch-effective-configuration-2')||
    v.effectiveConfigSource!=='immutable-runtime-config-and-resolved-plan'||
    v.buildIdentityVersion!=='arch-build-identity-1'||v.buildIdentityScope!=='project-source-and-configured-compiler-profile'||
    v.buildSource!=='CMake-embedded-project-source-and-compiler-profile'||

@@ -8,7 +8,7 @@ import {catalog} from './parameterCatalog.ts';
 export type CatalogRow=ReturnType<typeof catalog>[number];
 // Display order only. Schema remains the authority for membership and values.
 const runtimeSections=[
- ['Execution',['compute_backend','time_integrator','solver','hll_wave_speed','reconstruct','limiter','cfl']],
+ ['Execution',['hydro_model','compute_backend','time_integrator','solver','hll_wave_speed','reconstruct','limiter','cfl']],
  ['Termination',['tmax','max_steps']],
  ['Output',['out_dir','base_name','plt_variables','plt_dt','plt_dstep']],
  ['Checkpoint / Restart',['restart','restart_file','chk_dt','chk_dstep']],

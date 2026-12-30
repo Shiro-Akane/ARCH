@@ -729,6 +729,11 @@ ParseResult<ExecutionPlanRequest> resolve_execution_plan(
     std::size_t = 0)
 {
     ParseResult<ExecutionPlanRequest> result{};
+    result.value.hydro_model = config.physics.hydro_model;
+    if (!hydro_model_available(result.value.hydro_model)) {
+        result.error = hydro_model_error_message(result.value.hydro_model);
+        return result;
+    }
     const auto flux = parse_registered_policy<FluxPolicies>(config.numerics.solver_name);
     const auto reconstruction = parse_registered_policy<ReconstructionPolicies>(
         config.numerics.reconstruction);
@@ -796,6 +801,10 @@ inline ParseResult<ResolvedExecutionPlan> materialize_execution_plan(
     std::size_t species_count) noexcept
 {
     ParseResult<ResolvedExecutionPlan> result{};
+    if (!hydro_model_available(request.hydro_model)) {
+        result.error = hydro_model_error_message(request.hydro_model);
+        return result;
+    }
     if (backend == ComputeBackend::Auto) {
         result.error = "linear solver materialization requires a concrete backend";
         return result;
@@ -810,7 +819,8 @@ inline ParseResult<ResolvedExecutionPlan> materialize_execution_plan(
         request.network,
         request.ode_solver,
         LinearSolverId::None,
-        request.diffusion_integrator};
+        request.diffusion_integrator,
+        request.hydro_model};
 
     switch (request.linear_solver) {
     case LinearSolverRequest::None:
@@ -845,6 +855,10 @@ inline ParseResult<ExecutionRequirements> resolve_execution_requirements(
     const SimConfig& config, std::size_t species_count)
 {
     ParseResult<ExecutionRequirements> result{};
+    if (!hydro_model_available(config.physics.hydro_model)) {
+        result.error = hydro_model_error_message(config.physics.hydro_model);
+        return result;
+    }
     const auto geometry = parse_geometry(config.grid.geometry);
     const auto gravity = parse_gravity(config.physics.gravity.type);
     if (!geometry.ok) { result.error = geometry.error; return result; }
@@ -901,7 +915,8 @@ inline ParseResult<ExecutionRequirements> resolve_execution_requirements(
         species_count,
         ghost_depth,
         layout,
-        boundaries};
+        boundaries,
+        config.physics.hydro_model};
     result.ok = true;
     return result;
 }
