@@ -7,11 +7,10 @@
  * 3. Hand completed state and diagnostics to the next scheduled stage.
  */
 #pragma once
+#include <bit>
 #include <cmath>
 #include <optional>
-#ifdef _OPENMP
-#include <omp.h>
-#endif
+#include "core/ArchPortability.h"
 #include "driver/DriverUtils.h"
 #include "driver/dispatch/capability/BackendCapabilities.h"
 #include "driver/dispatch/capability/ResolvedExecutionPlan.h"
@@ -19,17 +18,21 @@
 #include "driver/runtime/DriverRuntime.h"
 #include "driver/schedule/DriverControl.h"
 #include "driver/stages/DriverBurn.h"
+#include "driver/stages/HostStageExecutor.h"
 
 #include "amr/AMRControl.h"
 #include "numerics/burnsolver/BurnerHandle.h"
 #include "numerics/diffusion/DiffusionAMRStages.h"
 #include "numerics/diffusion/DiffFunction.h"
 #include "numerics/integrator/IHydroSolver.h"
+#include "physics/boundary/PhysicalBoundaryHandler.h"
 #include "physics/gravity/IGravityPolicy.h"
-#if ARCH_CUDA_BUILD_ENABLED
-#include "cuda/common/CudaLaunchConfig.h"
-#include "cuda/runtime/CudaBackend.h"
-#endif
+
+struct IdealGas;
+class HelmEos;
+struct Tabular3DEOSHostView;
+struct Tabular4DEOSHostView;
+
 namespace arch::driver {
 using state::StateSlot;
 using scheduler::StageExecutionContext;
@@ -51,11 +54,46 @@ struct DriverStageWorkspace {
 struct TimestepCandidates {
     double hydro = 1e99, diffusion_forward_euler = 1e99, diffusion_sts = 1e99;
 };
+/** Reduce forward-Euler diffusion stability limits over active blocks under an explicit boundary context. */
+template<class EosPolicy>
+double evaluate_diffusion_forward_euler_dt(DriverRuntime& runtime,
+    DriverStageWorkspace& workspace, const EosPolicy& eos,
+    double eval_time)
+{
+    auto& amr_ctrl = runtime.control();
+    const auto& config = runtime.configuration();
+    const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
+    auto* compute_backend = runtime.backend();
+    // Face transport depends on the neighbouring rho/T/composition.
+    // Reuse backend-local exchange with explicit Diffusion purpose; CUDA does not materialize Host fields.
+    runtime.ensure_fluid_ghosts(StateSlot::Current, eval_time,
+                                arch::boundary::BoundaryPurpose::Diffusion);
+    workspace.diffusion_dt_candidates.clear();
+    workspace.diffusion_dt_candidates.reserve(active_blocks.size());
+    const auto block_diffusion_dt = compute_backend
+        ? compute_backend->compute_diffusion_dt_batch(workspace.current_accesses(runtime))
+        : host::compute_diffusion_dt_batch(amr_ctrl, eos, config);
+    if (block_diffusion_dt.size() != active_blocks.size())
+        throw std::logic_error("Diffusion batch lost a required block result");
+    for (std::size_t index = 0; index < active_blocks.size(); ++index) {
+        const amr::Block& block = amr_ctrl.pool->GetBlock(active_blocks[index]);
+        workspace.diffusion_dt_candidates.push_back({
+            block_diffusion_dt[index],
+            DriverReduction::make_block_reduction_key(
+                block.level, block.morton_code, block.logical_x1,
+                block.logical_x2, block.logical_x3,
+                DriverReduction::BlockReductionComponent::Diffusion),
+            true});
+    }
+    return DriverReduction::reduce_block_minimum(
+        1e99, workspace.diffusion_dt_candidates);
+}
 /** Reduce Hydro and diffusion stability limits over active blocks. */
 template<class EosPolicy>
 TimestepCandidates calculate_timestep_candidates(DriverRuntime& runtime,
     DriverStageWorkspace& workspace, const EosPolicy& eos,
-    std::optional<scheduler::RklMethod> method)
+    std::optional<scheduler::RklMethod> method,
+    std::optional<double> stage_time = std::nullopt)
 {
     auto& amr_ctrl = runtime.control();
     const auto& config = runtime.configuration();
@@ -66,9 +104,9 @@ TimestepCandidates calculate_timestep_candidates(DriverRuntime& runtime,
     if (stage_handles.size() != active_blocks.size())
         throw std::logic_error(
             "active topology and scheduler handles disagree");
-    workspace.hydro_dt_candidates.clear();
-    workspace.hydro_dt_candidates.reserve(active_blocks.size());
     if (compute_backend) {
+        workspace.hydro_dt_candidates.clear();
+        workspace.hydro_dt_candidates.reserve(active_blocks.size());
         auto& currents = workspace.hydro_currents;
         currents.clear();
         currents.reserve(active_blocks.size());
@@ -89,53 +127,8 @@ TimestepCandidates calculate_timestep_candidates(DriverRuntime& runtime,
                 true});
         }
     } else {
-        const auto candidate_for = [&](std::size_t index, bool parallel_rows) {
-            const amr::Block& b = amr_ctrl.pool->GetBlock(active_blocks[index]);
-            const auto scan = [&] {
-                return adaptive_dt(b.fluid_state, eos, b.grid, cfl, parallel_rows);
-            };
-            const double dt_b = [&] {
-                if constexpr (requires { typename EosPolicy::HostHydroScope; }) {
-                    // The block scan owns immutable input and one EOS. Inner
-                    // row teams retain their independent uncached fallback;
-                    // outer block workers can reuse exactly repeated states.
-                    typename EosPolicy::HostHydroScope inverse_workspace(eos);
-                    return scan();
-                } else return scan();
-            }();
-            return reduction::ReductionCandidate{
-                dt_b,
-                DriverReduction::make_block_reduction_key(
-                    b.level, b.morton_code, b.logical_x1, b.logical_x2,
-                    b.logical_x3,
-                    DriverReduction::BlockReductionComponent::Hydro),
-                true};
-        };
-        bool parallel_blocks = false;
-#ifdef _OPENMP
-        parallel_blocks = omp_get_max_threads() > 1
-            && active_blocks.size() >=
-                static_cast<std::size_t>(omp_get_max_threads());
-#endif
-        if (parallel_blocks) {
-            // Preserve the same ordered block reduction; only independent
-            // block scans move to workers. Small 1D patches otherwise launch
-            // an OpenMP team with one useful row for every block and step.
-            arch::state::HostFailure failure;
-            workspace.hydro_dt_candidates.resize(active_blocks.size());
-#pragma omp parallel for schedule(dynamic)
-            for (std::size_t index = 0; index < active_blocks.size(); ++index) {
-                try {
-                    workspace.hydro_dt_candidates[index] =
-                        candidate_for(index, false);
-                } catch (...) { failure.capture_current(); }
-            }
-            failure.rethrow();
-        } else {
-            for (std::size_t index = 0; index < active_blocks.size(); ++index)
-                workspace.hydro_dt_candidates.push_back(
-                    candidate_for(index, true));
-        }
+        host::compute_hydro_dt_candidates(
+            amr_ctrl, eos, cfl, workspace.hydro_dt_candidates);
     }
     double dt_hydro = DriverReduction::reduce_block_minimum(
         1e99, workspace.hydro_dt_candidates);
@@ -146,33 +139,17 @@ TimestepCandidates calculate_timestep_candidates(DriverRuntime& runtime,
     double dt_diff_fe = 1e99;
     double dt_diff_sts_limit = 1e99;
     if (method) {
-        // Face transport depends on the neighbouring rho/T/composition.
-        // Reuse backend-local exchange; CUDA does not materialize Host fields.
-        runtime.ensure_fluid_ghosts();
-        workspace.diffusion_dt_candidates.clear();
-        workspace.diffusion_dt_candidates.reserve(active_blocks.size());
-        const auto device_diffusion_dt = compute_backend
-            ? compute_backend->compute_diffusion_dt_batch(workspace.current_accesses(runtime))
-            : std::vector<double>{};
-        if (compute_backend && device_diffusion_dt.size() != active_blocks.size())
-            throw std::logic_error("Diffusion batch lost a required block result");
-        for (std::size_t index = 0; index < active_blocks.size(); ++index) {
-            const int block_id = active_blocks[index];
-            const amr::Block& block = amr_ctrl.pool->GetBlock(block_id);
-            const double block_dt = compute_backend
-                ? device_diffusion_dt[index]
-                : DiffFlux::adaptive_dt_diff(
-                    block.fluid_state, eos, block.grid, config, 1.0);
-            workspace.diffusion_dt_candidates.push_back({
-                block_dt,
-                DriverReduction::make_block_reduction_key(
-                    block.level, block.morton_code, block.logical_x1,
-                    block.logical_x2, block.logical_x3,
-                    DriverReduction::BlockReductionComponent::Diffusion),
-                true});
+        auto& bc_handler = runtime.boundaries();
+        const auto previous_stage = bc_handler.snapshot_stage_context();
+        const double eval_time = stage_time.value_or(previous_stage.time());
+        dt_diff_fe = evaluate_diffusion_forward_euler_dt(
+            runtime, workspace, eos, eval_time);
+        if (!compute_backend && bc_handler.has_user()
+            && (std::bit_cast<std::uint64_t>(eval_time) != std::bit_cast<std::uint64_t>(previous_stage.time())
+                || previous_stage.purpose() != arch::boundary::BoundaryPurpose::Diffusion)) {
+            runtime.ensure_fluid_ghosts(
+                StateSlot::Current, previous_stage.time(), previous_stage.purpose());
         }
-        dt_diff_fe = DriverReduction::reduce_block_minimum(
-            1e99, workspace.diffusion_dt_candidates);
         const auto rkl_order = Numerics::Diffusion::order_for(*method);
         const int usable_stages = DiffFunction::usable_max_stages(
             rkl_order, config.physics.diffusion.max_stages);
@@ -189,25 +166,16 @@ inline state::RepairBudget collect_stage_repairs(
     auto& control = runtime.control();
     const auto& active = control.tree->GetActiveBlocks();
     const auto& handles = runtime.handles();
-    state::RepairBudget report(runtime.species().count());
-    if (device_report) report = *device_report;
-    else for (std::size_t index = 0; index < active.size(); ++index) {
-        const auto& block = control.pool->GetBlock(active[index]);
-        const auto& output = slot == StateSlot::Current ? block.fluid_state
-            : slot == StateSlot::Next ? block.state_next : block.state_scratch;
-        auto block_report = output.stage_repairs;
-        block_report.block_uid = handles[index].uid.value;
-        report.combine(block_report);
-    }
-    if (report.values[0] > 0.0)
+    state::RepairBudget report = device_report
+        ? *device_report
+        : host::collect_host_stage_repairs(
+            control, handles, runtime.species().count(), slot);
+    if (report.has_events())
         for (std::size_t index = 0; index < handles.size(); ++index) {
             if (handles[index].uid.value != report.block_uid) continue;
             const auto& grid = control.pool->GetBlock(active[index]).grid;
-            const int cell = static_cast<int>(report.values[9]);
-            const int k = cell / grid.stride_z;
-            const int j = (cell - k * grid.stride_z) / grid.stride_y;
-            const auto point = grid.GetPhysicalCoords(
-                cell - k * grid.stride_z - j * grid.stride_y, j, k);
+            const auto point = grid.GetPhysicalCoordsFromLinearIndex(
+                report.first_trigger_cell());
             report.position[0] = point.x;
             report.position[1] = point.y;
             report.position[2] = point.z;
@@ -227,7 +195,6 @@ void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
     auto& amr_ctrl = runtime.control();
     auto& bc_handler = runtime.boundaries();
     const auto& config = runtime.configuration();
-    const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
     const auto& stage_handles = runtime.handles();
     auto* compute_backend = runtime.backend();
     if (!method || diffusion_dt <= 0.0) return;
@@ -334,24 +301,11 @@ void advance_diffusion(DriverRuntime& runtime, DriverStageWorkspace& workspace,
         runtime.trace_backend_operation(
             arch::backend::BackendOperation::DiffusionStage,
             StateSlot::Current, before);
-        record_completed_diffusion();
-        return;
-    }
-
-    if (active_blocks.size() > 1) {
-        if (!workspace.reported_composite_diffusion) {
-            std::cout << "[Diffusion] multi-block AMR uses composite "
-                      << (order == DiffFunction::RKLOrder::First ? "RKL1" : "RKL2")
-                      << " STS with stage ghost synchronization and reflux."
-                      << std::endl;
-            workspace.reported_composite_diffusion = true;
-        }
-        Numerics::Diffusion::advance_amr_rkl(
-            amr_ctrl, diffusion_dt, dt_diff_fe, bc_handler, eos, config, *method);
     } else {
-        auto& block = amr_ctrl.pool->GetBlock(active_blocks.front());
-        Numerics::Diffusion::advance_single_rkl(
-            block, eos, block.grid, config, diffusion_dt, dt_diff_fe, bc_handler, *method);
+        const scheduler::StageBinding stage_binding(stage_context, stage_handles);
+        host::execute_diffusion_stage(
+            amr_ctrl, bc_handler, eos, config, *method, diffusion_dt,
+            dt_diff_fe, stage_binding, workspace.reported_composite_diffusion);
     }
     record_completed_diffusion();
 }
@@ -364,24 +318,24 @@ state::CompletionToken execute_burn_half(DriverRuntime& runtime,
     double& dt_burn_global, state::CompletionToken token)
 {
     auto& amr_ctrl = runtime.control();
-    auto& bc_handler = runtime.boundaries();
     const auto& config = runtime.configuration();
     const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
     const auto& stage_handles = runtime.handles();
     auto* compute_backend = runtime.backend();
+    if (config.physics.burn.use_burn && config.physics.burn.use_shock_burn_limiter) {
+        runtime.ensure_fluid_ghosts(StateSlot::Current);
+    }
     const auto component = half == BurnHalf::First
         ? DriverReduction::BlockReductionComponent::BurnFirstHalf
         : DriverReduction::BlockReductionComponent::BurnSecondHalf;
+    std::vector<arch::reduction::ReductionCandidate> burn_dt_candidates;
+    burn_dt_candidates.reserve(active_blocks.size() + 1);
+    burn_dt_candidates.push_back({
+        dt_burn_global,
+        DriverReduction::make_accumulator_reduction_key(component),
+        true});
     if (compute_backend) {
         const auto before = compute_backend->counters();
-        std::vector<arch::reduction::ReductionCandidate>
-            burn_dt_candidates;
-        burn_dt_candidates.reserve(active_blocks.size() + 1);
-        burn_dt_candidates.push_back({
-            dt_burn_global,
-            DriverReduction::make_accumulator_reduction_key(
-                component),
-            true});
         const auto burn_results = compute_backend->execute_burn_batch(
             workspace.current_accesses(runtime), burn_dt, token);
         if (burn_results.size() != stage_handles.size())
@@ -413,30 +367,10 @@ state::CompletionToken execute_burn_half(DriverRuntime& runtime,
             StateSlot::Current, before);
         return token;
     }
-    std::vector<double> dt_burn_by_block(active_blocks.size(), 1e99);
-    std::vector<DriverBurn::HostBurnPatch> patches(active_blocks.size());
-    state::HostFailure failure;
-    #pragma omp parallel for schedule(dynamic, 1)
-    for (size_t i = 0; i < active_blocks.size(); ++i) {
-        amr::Block& b = amr_ctrl.pool->GetBlock(active_blocks[i]);
-        try {
-            bc_handler.apply(b.fluid_state, b.grid);
-            patches[i] = {&b.fluid_state, &b.grid};
-        } catch (...) { failure.capture_current(); }
-    }
-    failure.rethrow();
-    DriverBurn::execute_host_burn_batch(patches, burn_dt, eos, burn, config, dt_burn_by_block);
-    std::vector<arch::reduction::ReductionCandidate>
-        burn_dt_candidates;
-    burn_dt_candidates.reserve(active_blocks.size() + 1);
-    burn_dt_candidates.push_back({
-        dt_burn_global,
-        DriverReduction::make_accumulator_reduction_key(
-            component),
-        true});
-    for (size_t i = 0; i < dt_burn_by_block.size(); ++i) {
-        const amr::Block& block = amr_ctrl.pool->GetBlock(
-            active_blocks[i]);
+    const auto dt_burn_by_block = host::execute_burn_batch(
+        amr_ctrl, eos, burn, config, burn_dt);
+    for (std::size_t i = 0; i < dt_burn_by_block.size(); ++i) {
+        const amr::Block& block = amr_ctrl.pool->GetBlock(active_blocks[i]);
         burn_dt_candidates.push_back({
             dt_burn_by_block[i],
             DriverReduction::make_block_reduction_key(
@@ -446,11 +380,10 @@ state::CompletionToken execute_burn_half(DriverRuntime& runtime,
             true});
     }
     dt_burn_global = DriverReduction::reduce_block_minimum(
-        1e99, burn_dt_candidates);
+        DriverBurn::INACTIVE_LIMITER_CANDIDATE, burn_dt_candidates);
     return token;
 }
-using IntegratorSolve = void (*)(amr::AMRControl&, double, BCHandler&,
-    const Physical::Gravity::IGravityPolicy*, const Numerics::IHydroSolver*, const NumericsConfig&);
+using IntegratorSolve = host::IntegratorSolve;
 /** Advance Hydro with per-stage gravity preparation and state repair accounting.
  */
 inline void advance_hydro(DriverRuntime& runtime, DriverStageWorkspace& workspace,
@@ -464,31 +397,24 @@ inline void advance_hydro(DriverRuntime& runtime, DriverStageWorkspace& workspac
         throw std::logic_error("Hydro step size must be finite, positive and equal frozen context.step_dt");
     if(stage_context.hydro_acceptance)
         throw std::logic_error("Hydro acceptance already has another owner");
-    auto& amr_ctrl = runtime.control();
-    auto& bc_handler = runtime.boundaries();
-    const auto& config = runtime.configuration();
-    const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
     const auto& stage_handles = runtime.handles();
     auto* compute_backend = runtime.backend();
-    const auto& num_cfg = config.numerics;
     state::RepairBudget pending(runtime.species().count());
     stage_context.hydro_acceptance = [&](const scheduler::StageDescriptor& descriptor) {
         // Only the explicitly begun transaction composes atomic source receipts.
         // Production retains invalidate-before-collection, including collection failures.
         if(stage_context.hydro_preparation) {
-            stage_context.hydro_preparation->invalidate();
+            if (stage_context.hydro_preparation->macro_step_journal_active())
+                stage_context.hydro_preparation->accept(descriptor);
+            else
+                stage_context.hydro_preparation->invalidate();
         }
         auto stage = collect_stage_repairs(runtime, descriptor.output_slot,
             compute_backend ? &compute_backend->stage_repairs : nullptr);
-        if (stage.values[0] > 0.0) {
+        if (stage.has_events()) {
             stage.stage=descriptor.stage; stage.time=stage_context.step_start_time;
         }
-        double weight = 1.0;
-        if (resolved_plan->time_integrator == dispatch::TimeIntegratorId::Rk2 && descriptor.stage == 1) weight = 0.5;
-        if (resolved_plan->time_integrator == dispatch::TimeIntegratorId::Rk3)
-            weight = descriptor.stage == 1 ? 1.0/6.0 : descriptor.stage == 2 ? 2.0/3.0 : 1.0;
-        pending.combine(stage, weight);
-
+        pending.combine(stage, descriptor.repair_weight);
     };
     struct RestoreAcceptance {
         scheduler::StageExecutionContext& context;
@@ -496,6 +422,8 @@ inline void advance_hydro(DriverRuntime& runtime, DriverStageWorkspace& workspac
         ~RestoreAcceptance() noexcept { context.hydro_acceptance.swap(previous); }
     } restore{stage_context,{}};
     if (compute_backend) {
+        const auto method = scheduler::resolve_hydro_method(
+            resolved_plan->time_integrator);
         runtime.ensure_fluid_ghosts(StateSlot::Current);
         auto& currents = workspace.hydro_currents;
         currents.clear();
@@ -529,33 +457,15 @@ inline void advance_hydro(DriverRuntime& runtime, DriverStageWorkspace& workspac
             return compute_backend->execute_amr_reflux(
                 slot, dt, token);
         };
-        switch (resolved_plan->time_integrator) {
-        case arch::dispatch::TimeIntegratorId::Euler:
-            (void)arch::scheduler::execute_euler_lane(
-                stage_context, stage_handles, executor, boundary,
-                rotation, reflux);
-            break;
-        case arch::dispatch::TimeIntegratorId::Rk2:
-            (void)arch::scheduler::execute_rk2_lane(
-                stage_context, stage_handles, executor, boundary,
-                rotation, reflux);
-            break;
-        case arch::dispatch::TimeIntegratorId::Rk3:
-            (void)arch::scheduler::execute_rk3_lane(
-                stage_context, stage_handles, executor, boundary,
-                rotation, reflux);
-            break;
-        default:
-            throw std::logic_error(
-                "CUDA Hydro received an invalid time integrator");
-        }
+        (void)arch::scheduler::execute_hydro_lane(
+            stage_context, stage_handles, method, executor, boundary,
+            rotation, reflux);
         runtime.trace_backend_operation(
             arch::backend::BackendOperation::HydroStage,
             StateSlot::Current, before);
     } else {
-        runtime.ensure_fluid_ghosts();
-        integrator_solve(
-            amr_ctrl, dt, bc_handler, gravity, hydro, num_cfg);
+        host::execute_hydro_stage(
+            runtime, stage_context, dt, integrator_solve, gravity, hydro);
     }
 
     auto& accepted=runtime.repair_budget();
@@ -567,26 +477,16 @@ inline void advance_hydro(DriverRuntime& runtime, DriverStageWorkspace& workspac
     accepted.combine(reflux);
 }
 /** Instantiate and bind the selected backend after configuration validation. */
-template<class EosPolicy>
-void start_compute_backend(DriverRuntime& runtime, const EosPolicy& eos,
+void start_compute_backend(DriverRuntime& runtime, const IdealGas& eos,
     const dispatch::ResolvedExecutionPlan& plan,
-    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order)
-{
-    if (resolution.resolved_backend == dispatch::ComputeBackend::Cuda) {
-#if ARCH_CUDA_BUILD_ENABLED
-        const auto bindings = runtime.prepare_backend_bindings();
-        runtime.install_backend(cuda::make_cuda_backend(bindings, resolution.device.ordinal,
-            cuda::make_cuda_launch_config(plan, runtime.configuration()), runtime.species(), eos));
-        order.record(dispatch::StartupEvent::Constructed);
-        order.record(dispatch::StartupEvent::Allocated);
-        runtime.upload_initial_state();
-#else
-        throw std::logic_error("CUDA backend is unavailable");
-#endif
-    } else {
-        order.record(dispatch::StartupEvent::Constructed);
-        order.record(dispatch::StartupEvent::Allocated);
-    }
-    order.record(dispatch::StartupEvent::Running);
-}
+    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order);
+void start_compute_backend(DriverRuntime& runtime, const HelmEos& eos,
+    const dispatch::ResolvedExecutionPlan& plan,
+    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order);
+void start_compute_backend(DriverRuntime& runtime, const Tabular3DEOSHostView& eos,
+    const dispatch::ResolvedExecutionPlan& plan,
+    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order);
+void start_compute_backend(DriverRuntime& runtime, const Tabular4DEOSHostView& eos,
+    const dispatch::ResolvedExecutionPlan& plan,
+    const dispatch::BackendResolution& resolution, dispatch::StartupOrder& order);
 } // namespace arch::driver

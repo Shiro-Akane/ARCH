@@ -35,6 +35,11 @@ class GaussianPulse
     std::vector<double> default_X;
 
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        return {{arch::preview::all_dimensions, true}};
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution& inputs)
     {

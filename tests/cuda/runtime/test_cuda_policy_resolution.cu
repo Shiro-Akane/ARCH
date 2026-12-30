@@ -254,7 +254,8 @@ ARCH_INLINE double policy_witness(
         for (int field=0;field<tabular_eos::FieldCount;++field)
             view.free_energy_fields[field]=fields+field*extent;
         // F=100+2r+r*t-1.5t^2 gives P=rho*(2+t), hence 2 or 20 at T=1.
-        return view.get_pressure_from_rho_T(four?10.:1.,1.,nullptr);
+        const double fixed_x[1]{1.0};
+        return view.get_pressure_from_rho_T(four?10.:1.,1.,fixed_x);
     } else if constexpr (std::is_same_v<Binding, CudaAprox13Binding>) {
         return NetAprox13::binding_energy(1)
             + 0.001 * NetAprox13::NUM_SPECIES + 0.00001 * NetAprox13::ODE_NEQ;

@@ -449,41 +449,26 @@ void test_user_boundary_registry()
     }
 
     {
-        // 9. Valid selection binding and RAII restore of the previous selection.
-        require(CurrentUserBoundaries() == nullptr, "no selection is bound initially");
+        // 9. Explicit immutable UserBoundarySelection value construction without
+        //    ambient thread-local state.
         SimConfig outer_config;
         SpeciesManager outer_species;
         const ResolvedUserBoundaries outer_resolved = registry.Resolve(
             "PhysicalOnlyCase", "simulation/PhysicalOnlyCase/PhysicalOnlyCase.cpp", true, false);
-        {
-            ScopedUserBoundarySelection outer(outer_resolved, outer_config, outer_species);
-            require(CurrentUserBoundaries() == &outer.selection(), "scope publishes its selection");
-            require(CurrentUserBoundaries()->config == &outer_config,
-                    "scope binds the config reference");
-            require(CurrentUserBoundaries()->species == &outer_species,
-                    "scope binds the species reference");
-            require(CurrentUserBoundaries()->callbacks.identity == outer_resolved.identity,
-                    "published callbacks match the resolved set");
+        const UserBoundarySelection outer{outer_resolved, &outer_config, &outer_species};
+        require(outer.config == &outer_config, "selection binds the config reference");
+        require(outer.species == &outer_species, "selection binds the species reference");
+        require(outer.callbacks.identity == outer_resolved.identity,
+                "selection callbacks match the resolved set");
 
-            SimConfig inner_config;
-            SpeciesManager inner_species;
-            const auto error = require_rejected([&] {
-                ScopedUserBoundarySelection inner(
-                    registry.Resolve("GravityOnlyCase",
-                                     "simulation/GravityOnlyCase/GravityOnlyCase.cpp", false, true),
-                    inner_config, inner_species);
-                require(CurrentUserBoundaries() == &inner.selection(),
-                        "nested scope publishes its own selection");
-                require(CurrentUserBoundaries()->config == &inner_config,
-                        "nested scope binds its own config");
-                throw std::runtime_error("startup rejected");
-            }, "nested startup failure must propagate");
-            require(error == "startup rejected", "original startup failure survives unwinding");
-            require(CurrentUserBoundaries() == &outer.selection(),
-                    "failed startup restores the previous selection");
-        }
-        require(CurrentUserBoundaries() == nullptr,
-                "destruction restores the empty previous selection");
+        SimConfig inner_config;
+        SpeciesManager inner_species;
+        const UserBoundarySelection inner{
+            registry.Resolve("GravityOnlyCase",
+                             "simulation/GravityOnlyCase/GravityOnlyCase.cpp", false, true),
+            &inner_config, &inner_species};
+        require(inner.config == &inner_config && outer.config == &outer_config,
+                "independent explicit selections do not alias or overwrite each other");
     }
 
     {
@@ -501,5 +486,49 @@ void test_user_boundary_registry()
         require(generator->SourceSha256() == "case-digest", "identity carries the case digest");
         require(ProblemRegistry::Get().Create("RegistryBindingAbsentCase") == nullptr,
                 "unknown case still creates nothing");
+    }
+
+    {
+        // 11. Explicit named boundary policy reuse across cases and files
+        //     resolves cleanly while keeping digest/duplicate validation and
+        //     default same-case sibling enforcement intact.
+        registry.RegisterPhysical("SharedSubsonicInflow", CountingPhysicalCallback,
+                                  "simulation/common/shared_inflow_boundary.cpp",
+                                  kPhysicalOnlyDigest);
+        registry.RegisterGravity("SharedMultipoleOuter", CountingGravityCallback,
+                                 "simulation/common/shared_gravity_boundary.cpp",
+                                 kGravityOnlyDigest);
+        const ResolvedUserBoundaries reused = registry.Resolve(
+            "ConsumerCase", "simulation/ConsumerCase/ConsumerCase.cpp", true, true,
+            {"SharedSubsonicInflow", "SharedMultipoleOuter"});
+        require(static_cast<bool>(reused.physical) && static_cast<bool>(reused.gravity),
+                "explicit cross-case physical and gravity boundary policies must resolve");
+        require_contains(reused.identity,
+                         "physical:name=SharedSubsonicInflow,file=shared_inflow_boundary.cpp,sha="
+                             + std::string(kPhysicalOnlyDigest),
+                         "explicit physical policy identity records shared policy name and digest");
+        require_contains(reused.identity,
+                         "gravity:name=SharedMultipoleOuter,file=shared_gravity_boundary.cpp,sha="
+                             + std::string(kGravityOnlyDigest),
+                         "explicit gravity policy identity records shared policy name and digest");
+
+        const std::string missing_explicit = require_rejected(
+            [&] {
+                registry.Resolve("ConsumerCase", "simulation/ConsumerCase/ConsumerCase.cpp",
+                                 true, false, {"NoSuchSharedPolicy", ""});
+            },
+            "unknown explicit boundary policy must be rejected");
+        require_contains(missing_explicit, "NoSuchSharedPolicy",
+                         "diagnostic names the missing explicit boundary policy");
+
+        SimConfig consumer_config;
+        consumer_config.grid.dim = 1;
+        consumer_config.grid.x1l_boundary_type = "user";
+        consumer_config.grid.x1r_boundary_type = "outflow";
+        const ResolvedUserBoundaries config_reused = ResolveCaseBoundaries(
+            "ConsumerCase", "simulation/ConsumerCase/ConsumerCase.cpp", consumer_config,
+            {"SharedSubsonicInflow", ""});
+        require(static_cast<bool>(config_reused.physical) && !config_reused.gravity,
+                "ResolveCaseBoundaries forwards explicit named boundary reuse");
     }
 }

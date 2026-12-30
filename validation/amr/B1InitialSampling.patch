@@ -1,0 +1,20 @@
+diff --git a/simulation/Sedov/Sedov.cpp b/simulation/Sedov/Sedov.cpp
+index 4bde8f4dd..19882ede9 100644
+--- a/simulation/Sedov/Sedov.cpp
++++ b/simulation/Sedov/Sedov.cpp
+@@ -109,8 +109,14 @@ public:
+                   << ", deposited pressure=" << deposit_pressure_ << "\n";
+     }
+
+-    void Init(const PointCoords &point, PrimitiveData &out) const
++    void Init(const PointCoords &fine, PrimitiveData &out) const
+     {
++        // B1 reference only. Preserve the parent-cell samples of the 64x64
++        // root mesh while evolving all 512x512 cells with the stock solver.
++        if (dim_ != 2) throw std::logic_error("B1 reference requires two dimensions");
++        auto point = fine;
++        point.x = (std::floor(64. * fine.x) + 0.5) / 64.;
++        point.y = (std::floor(64. * fine.y) + 0.5) / 64.;
+         double distance2 = (point.x - center_x_) * (point.x - center_x_);
+         if (dim_ >= 2) {
+             distance2 += (point.y - center_y_) * (point.y - center_y_);

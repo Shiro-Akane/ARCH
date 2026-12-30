@@ -547,7 +547,7 @@ ARCH_HOST_DEVICE inline GridMetrics::GeometryView make_grid_geometry_view(
                 ? GridMetrics::Geometry::Spherical : GridMetrics::Geometry::Unsupported;
     return {kind, grid.dim, grid.ng, grid.stride_y, grid.stride_z,
             grid.total_size, grid.dx1, grid.dx2, grid.dx3,
-            grid.x1_min, grid.x2_min, grid.x3_min};
+            grid.x1_min, grid.x2_min, grid.x3_min, grid.x2_max, grid.je};
 }
 }
 """
@@ -671,7 +671,8 @@ def audit_header_dependencies(root: pathlib.Path, sources):
     gravity_declarations = {root / "src/physics/gravity" / name for name in
                             ("GravitySourceTypes.h", "IGravityPolicy.h")}
     for relative in ("numerics/integrator/TimeIntegratorHelper.h",
-                     "numerics/diffusion/DiffFlux.h"):
+                     "numerics/diffusion/DiffFlux.h",
+                     "numerics/diffusion/DiffFluxMath.h"):
         if any(path.is_relative_to(root / "src/physics/gravity")
                and path not in gravity_declarations
                for path in dependencies(relative)):
@@ -684,7 +685,7 @@ def audit_header_dependencies(root: pathlib.Path, sources):
            for path in dependencies("data/FluidState.h")):
         violations.append("shared fluid storage must not import boundary implementations: data/FluidState.h")
     parsers = {root / "src" / name for name in
-               ("core/config/RuntimeParams.h", "io/ConfigParser.h")}
+               ("core/config/RuntimeParams.h", "core/config/ConfigParser.h")}
     if dependencies("numerics/integrator/IHydroSolver.h") & parsers:
         violations.append("Hydro interface must not import configuration parsing: numerics/integrator/IHydroSolver.h")
 
@@ -711,6 +712,7 @@ def audit_header_dependencies(root: pathlib.Path, sources):
     for relative in (*interfaces, "numerics/diffusion/DiffusionTypes.h"):
         forbidden = {root / "src" / name for name in
                      ("grid/Grid.h", "numerics/diffusion/DiffFlux.h",
+                      "numerics/diffusion/DiffFluxMath.h",
                       "numerics/integrator/TimeIntegratorHelper.h")}
         if dependencies(relative) & forbidden:
             violations.append("launch/types declarations must not import grid or numerical operators: " + relative)
@@ -720,6 +722,31 @@ def audit_header_dependencies(root: pathlib.Path, sources):
                   "numerics/linalg/SparseWrap.h")}
     if dependencies(support) & providers:
         violations.append("duck-typed network support must not import parsing or linear providers: " + support)
+
+    interface_forbidden = {root / "src/amr/AMRControl.h", root / "src/physics/eos/IdealGas.h"}
+    for path in sorted(graph):
+        if path.is_relative_to(root / "src/core"):
+            relative = path.relative_to(root / "src").as_posix()
+            if any(dep.is_relative_to(root / "src/io")
+                   or dep.is_relative_to(root / "src/driver")
+                   or dep.is_relative_to(root / "src/cuda")
+                   for dep in dependencies(relative)):
+                violations.append("core headers must not import io, driver or cuda layers: " + relative)
+        if path.is_relative_to(root / "src/interface"):
+            relative = path.relative_to(root / "src").as_posix()
+            deps = dependencies(relative)
+            if (deps & interface_forbidden
+                    or any(dep.is_relative_to(root / "src/io")
+                           or dep.is_relative_to(root / "src/driver")
+                           or dep.is_relative_to(root / "src/cuda")
+                           for dep in deps)):
+                violations.append("case interface headers must not import AMR control, EOS implementations, io, driver or cuda: " + relative)
+    if dependencies("cuda/diffusion/DiffusionKernels.cuh") & {
+            root / "src/numerics/integrator/TimeIntegratorHelper.h",
+            root / "src/numerics/diffusion/DiffFlux.h"}:
+        violations.append("CUDA diffusion kernels must not import Host diffusion/integrator loops: cuda/diffusion/DiffusionKernels.cuh")
+    if root / "src/cuda/runtime/CudaBackend.h" in dependencies("driver/stages/DriverStages.h"):
+        violations.append("shared driver stage header must not import concrete CUDA runtime owner: driver/stages/DriverStages.h")
     return violations
 
 
@@ -729,7 +756,7 @@ def audit_tree(root: pathlib.Path):
     violations = []
     protected = {
         "src/physics/diffusionCoe/diffusion_math.hpp": "double vie = iec * zbar * ymas * cint;",
-        "src/io/ConfigParser.h": 'throw ConfigValueError(key, "INVALID_BOOLEAN",',
+        "src/core/config/ConfigParser.h": 'throw ConfigValueError(key, "INVALID_BOOLEAN",',
         "src/core/config/RuntimeParams.h": ("arch::config::AnalyzeConfigurationInput", "input.RequireDeclaredInputs();"),
         "src/driver/schedule/DriverControl.h": "1.0e-12",
         "src/main.cpp": "config.Get<std::string>(\"log_dir\", config.io.out_dir)",
@@ -1024,6 +1051,17 @@ def audit_tree(root: pathlib.Path):
                                      "-fno-fast-math", "-ffp-contract=off")):
                     violations.append(
                         "shared mathematics needs strict final-link semantics")
+            if any(cmd == "link_libraries" for cmd, _ in _cmake_commands(cmake_code, "link_libraries")):
+                violations.append("directory-wide link_libraries() is forbidden; declare target_link_libraries per target")
+            if re.search(r"target_include_directories\s*\(\s*arch_build_contract\b", cmake_code):
+                violations.append("arch_build_contract must not export global include directories")
+            if re.search(r"\$\{cmake_current_source_dir\}/cases\b", cmake_code):
+                violations.append("nonexistent cases/ include path is forbidden")
+            for _, inc_args in _cmake_commands(cmake_code, "target_include_directories"):
+                if inc_args and inc_args[0] == "arch_cases":
+                    paths = [arg for arg in inc_args[1:] if arg not in {"private", "public", "interface", "system"}]
+                    if not paths or any(not arg.rstrip('"/').endswith("/include") for arg in paths):
+                        violations.append("simulation target arch_cases must only include public include/")
             if re.search(r"\bif\s*\(\s*true\s*\)", cmake_code):
                 violations.append("CMake feature guards must not be unconditional")
             if re.search(
@@ -1049,7 +1087,7 @@ def audit_tree(root: pathlib.Path):
                 for object_target in re.findall(
                         r"\$<target_objects:([^>]+)>", " ".join(arguments)):
                     allowed_solver = (owner == "arch"
-                                      and object_target == "arch_solver_dispatch")
+                                      and object_target in {"arch_solver_dispatch", "arch_cases"})
                     allowed_backend = (owner == "arch_cuda_backend"
                                        and (object_target in allowed_backend_objects
                                             or object_target in generated_objects))

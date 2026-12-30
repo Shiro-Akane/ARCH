@@ -170,7 +170,9 @@ state::CompletionToken GravityStage::prepare(const scheduler::HydroStagePreparat
             expected_count_=scheduler::supported_hydro_time_plan(request.method).stages.size();
         }
         prepared_.emplace(PreparedFrame{request.method,request.descriptor,{},request.input_time,request.step_dt});
-        gravity_->begin_host_stage_consumption(request.step_dt);
+        if (!runtime_.backend()) {
+            gravity_->begin_host_stage_consumption(request.step_dt);
+        }
     }
     return solve(request.descriptor.input_slot,request.ledger,request.input_time,request.descriptor.stage);
 }
@@ -190,14 +192,26 @@ void GravityStage::prepare_current(double time, bool reset_solver_history) {
 }
 /** One journal qualifies the actual field side without granting public physical scope. */
 bool GravityStage::supports_macro_step_journal(state::ExecutionSide side) const noexcept {
-    return side==state::ExecutionSide::Host&&!runtime_.backend()&&gravity_;
+    if (!gravity_) return false;
+    if (runtime_.backend()) {
+        return side == state::ExecutionSide::Device
+            && runtime_.backend()->side() == state::ExecutionSide::Device;
+    }
+    return side == state::ExecutionSide::Host;
 }
-/** Copy accepted observer state before acquiring a fluid transaction. */
+/** Copy accepted observer state and solver warm-start before acquiring a fluid transaction. */
 void GravityStage::begin_macro_step() {
     const auto side=runtime_.backend()?runtime_.backend()->side():state::ExecutionSide::Host;
     if(!supports_macro_step_journal(side)||journal_active_||committed_count_)
         throw std::logic_error("Gravity macro-step journal is unavailable or already live/unflushed");
     auto next=boundary_snapshot_; // All fallible allocation precedes owner mutation.
+    const auto active_epoch = runtime_.handles().empty()
+        ? epoch_ : runtime_.handles().front().epoch;
+    if (runtime_.backend()) {
+        gravity_->set_execution(runtime_.backend()->gravity_execution());
+    }
+    gravity_->save_macro_step_state(active_epoch);
+    journal_saved_epoch_ = epoch_;
     pending_boundary_snapshot_=std::move(next);
     pending_boundary_exchange_=boundary_exchange_;pending_count_=0;expected_count_=0;
     journal_method_.reset();prepared_.reset();journal_active_=true;
@@ -223,9 +237,23 @@ void GravityStage::accept(const scheduler::StageDescriptor& descriptor) {
             {context.side,input.version,true,false});
     }
 
+    if (auto* backend = runtime_.backend()) {
+        std::vector<backend::BackendStateAccess> accesses;
+        accesses.reserve(runtime_.handles().size());
+        for (std::size_t b = 0; b < runtime_.handles().size(); ++b) {
+            accesses.push_back(runtime_.backend_access(b, descriptor.input_slot));
+        }
+        backend->require_device_gravity_stage_consumption(
+            accesses, descriptor.input_slot, descriptor.stage, prepared_->step_dt);
+    } else {
         gravity_->require_host_stage_consumption(source);
         gravity_->end_host_stage_consumption();
-    
+    }
+
+    // Hydro is the last consumer of the tentative Poisson workspace.
+    // Synchronize before accepting its final receipt, while a failure can
+    // still roll back the entire attempt and no diagnostic rows are public.
+    if (pending_count_ + 1 == expected_count_) gravity_->prepare_macro_step_commit();
     ++pending_count_;prepared_.reset();invalidate();
 }
 /** Move only bounded accepted observer records; physical publication was checked before this tail. */
@@ -240,13 +268,31 @@ void GravityStage::commit_macro_step() noexcept {
     committed_rows_.swap(pending_rows_);committed_count_=pending_count_;
     boundary_snapshot_.swap(pending_boundary_snapshot_);
     boundary_exchange_=pending_boundary_exchange_;
+    if (gravity_) gravity_->commit_macro_step_state();
     pending_count_=0;journal_method_.reset();journal_active_=false;
+}
+void GravityStage::rollback_macro_step_for_retry() {
+    if (!journal_active_)
+        throw std::logic_error("Gravity macro-step journal is not active for retry rollback");
+    if (gravity_) {
+        gravity_->rollback_macro_step_for_retry();
+        if (!gravity_->is_bound()) epoch_ = journal_saved_epoch_;
+    }
+    prepared_.reset();
+    journal_method_.reset();
+    pending_boundary_snapshot_.reset();
+    pending_count_ = 0;
+    journal_active_ = false;
+    invalidate();
 }
 /** A failed attempt keeps accepted physical boundary history and emits no prefix.
  */
 void GravityStage::discard_macro_step() noexcept {
     if(!journal_active_)return;
-    if(gravity_)gravity_->end_host_stage_consumption();
+    if(gravity_) {
+        gravity_->abort_macro_step_noexcept();
+        if (!gravity_->is_bound()) epoch_ = journal_saved_epoch_;
+    }
     prepared_.reset();journal_method_.reset();pending_boundary_snapshot_.reset();
     pending_count_=0;journal_active_=false;invalidate();
 }

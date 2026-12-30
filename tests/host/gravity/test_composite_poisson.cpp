@@ -212,6 +212,39 @@ void averaged_source_exactness() {
     }
 }
 void contract() {
+    // Subtracting and re-adding one polar cell width used to round a
+    // positive-area Dirichlet wall onto pi and silently change the gauge.
+    {
+        using K=elliptic::FaceBoundaryKind;
+        auto base=base_mesh(3,16);
+        base.geometry=elliptic::Geometry::Spherical;
+        const double upper=std::nextafter(pi,0.);
+        base.origin={1.,1.-(pi-upper),0.};
+        base.spacing={1./16,(upper-base.origin[1])/16,2*pi/16};
+        elliptic::CompositeBoundary wall;
+        wall.sides.fill(K::Neumann);
+        wall.sides[3]=K::Dirichlet;
+        wall.conditions.fill({K::Neumann,0.,1.});
+        wall.conditions[3]={K::Dirichlet,1.,0.};
+        const elliptic::CompositePoisson op(base,make_cells(base,false),wall);
+        int retained=0;
+        for(const auto& f:op.faces()) if(f.boundary_side==3) {
+            require(f.area>0. && f.center[1]==upper,"changed near-pole gravity wall");
+            ++retained;
+        }
+        require(retained==256 && !op.has_constant_nullspace(),"lost near-pole Dirichlet rows");
+        base.origin[1]=.95;
+        for(double end:{upper,pi}) {
+            base.polar_upper=end;
+            base.spacing[1]=(end-base.origin[1])/16;
+            const elliptic::CompositePoisson native(base,make_cells(base,false),wall);
+            const auto count=std::count_if(native.faces().begin(),native.faces().end(),
+                [end](const auto& f){return f.boundary_side==3 && f.center[1]==end && f.area>0.;});
+            require(count==(end==pi?0:256) && native.has_constant_nullspace()==(end==pi),
+                    "native polar endpoint and gravity gauge disagree");
+        }
+    }
+
     const auto base=base_mesh(2,16);
     auto cells=make_cells(base,true);
     multigrid::CompositeMultigrid solver(base,cells); const auto& op=solver.op();

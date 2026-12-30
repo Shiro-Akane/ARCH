@@ -101,6 +101,7 @@ backend::BoundaryCells CudaBackend::Impl::read_boundary_cells(backend::BackendSt
     std::vector<double> packed(indices.size() * stride);
     block.user_boundary_indices.reserve(indices.size());
     block.user_boundary_values.reserve(packed.size());
+    CudaQuiescenceGuard guard{*this};
     check_cuda(cudaMemcpyAsync(block.user_boundary_indices.get(), indices.data(), indices.size_bytes(),
         cudaMemcpyHostToDevice, stream.get()), "upload user boundary donors");
     boundary_slice<<<(indices.size() + 127) / 128, 128, 0, stream.get()>>>(state,
@@ -109,6 +110,7 @@ backend::BoundaryCells CudaBackend::Impl::read_boundary_cells(backend::BackendSt
     check_cuda(cudaMemcpyAsync(packed.data(), block.user_boundary_values.get(), packed.size() * sizeof(double),
         cudaMemcpyDeviceToHost, stream.get()), "download boundary slice");
     checked_quiesce("synchronize CUDA backend");
+    guard.completed = true;
     runtime_counters.bytes_h2d += indices.size_bytes();
     runtime_counters.bytes_d2h += packed.size() * sizeof(double);
     ++runtime_counters.kernel_count;
@@ -127,7 +129,7 @@ backend::BoundaryCells CudaBackend::Impl::read_boundary_cells(backend::BackendSt
 void CudaBackend::write_boundary_cells(backend::BackendStateAccess access, std::span<const int> indices,
     const backend::BoundaryCells& values, const boundary::DiffusionBoundaryStorage& controls)
 {
-    impl_->write_boundary_cells(access, indices, values, controls,
+    impl_->write_boundary_cells(access, indices, values, &controls,
         [&](backend::BackendStateAccess access) -> CudaBlockRuntime& {
             return impl_->require_block(access);
         });
@@ -139,7 +141,31 @@ void CudaBackend::write_boundary_cells(
     const backend::BoundaryCells& values, const boundary::DiffusionBoundaryStorage& controls)
 {
     auto& staged = require_staged_boundary_transaction(transaction);
-    impl_->write_boundary_cells(access, indices, values, controls,
+    impl_->write_boundary_cells(access, indices, values, &controls,
+        [&](backend::BackendStateAccess access) -> CudaBlockRuntime& {
+            if (access.slot != state::StateSlot::Current)
+                throw std::invalid_argument("staged boundary requires Current");
+            return resolve_staged_block(staged, access);
+        });
+}
+
+void CudaBackend::write_boundary_ghost_cells(
+    backend::BackendStateAccess access, std::span<const int> indices,
+    const backend::BoundaryCells& values)
+{
+    impl_->write_boundary_cells(access, indices, values, nullptr,
+        [&](backend::BackendStateAccess access) -> CudaBlockRuntime& {
+            return impl_->require_block(access);
+        });
+}
+
+void CudaBackend::write_boundary_ghost_cells(
+    backend::BackendTopologyStoreTransaction& transaction,
+    backend::BackendStateAccess access, std::span<const int> indices,
+    const backend::BoundaryCells& values)
+{
+    auto& staged = require_staged_boundary_transaction(transaction);
+    impl_->write_boundary_cells(access, indices, values, nullptr,
         [&](backend::BackendStateAccess access) -> CudaBlockRuntime& {
             if (access.slot != state::StateSlot::Current)
                 throw std::invalid_argument("staged boundary requires Current");
@@ -148,7 +174,7 @@ void CudaBackend::write_boundary_cells(
 }
 
 void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access, std::span<const int> indices,
-    const backend::BoundaryCells& values, const boundary::DiffusionBoundaryStorage& controls,
+    const backend::BoundaryCells& values, const boundary::DiffusionBoundaryStorage* controls,
     const BlockResolver& resolve)
 {
     auto& block = resolve(access);
@@ -161,12 +187,14 @@ void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access,
     // Preflight every actual control plane before any ghost transfer or write.
     // Non-null DiffusionBoundaryView records use a fixed actual physical-face
     // shape. Stage values and null/non-null bindings follow each state owner.
-    for (int face = 0; face < 6; ++face) {
-        const auto& source = controls.faces[face];
-        const std::size_t expected = static_cast<std::size_t>(physical_face_cells(block.grid, face))
-            * static_cast<std::size_t>(4 + state.n_species);
-        if (!source.empty() && source.size() != expected)
-            throw std::invalid_argument("Diffusion boundary controls do not match the actual face shape");
+    if (controls != nullptr) {
+        for (int face = 0; face < 6; ++face) {
+            const auto& source = controls->faces[face];
+            const std::size_t expected = static_cast<std::size_t>(physical_face_cells(block.grid, face))
+                * static_cast<std::size_t>(4 + state.n_species);
+            if (!source.empty() && source.size() != expected)
+                throw std::invalid_argument("Diffusion boundary controls do not match the actual face shape");
+        }
     }
     validate_indices(state, indices, true, block.grid);
     if (values.species_count != static_cast<std::size_t>(state.n_species) || values.conserved.size() != indices.size()
@@ -185,6 +213,7 @@ void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access,
     }
     select_device();
     block.user_boundary_indices.reserve(destinations.size()); block.user_boundary_values.reserve(packed.size());
+    CudaQuiescenceGuard guard{*this};
     check_cuda(cudaMemcpyAsync(block.user_boundary_indices.get(), destinations.data(), destinations.size() * sizeof(int),
         cudaMemcpyHostToDevice, stream.get()), "upload user ghost offsets");
     check_cuda(cudaMemcpyAsync(block.user_boundary_values.get(), packed.data(), packed.size() * sizeof(double),
@@ -193,20 +222,23 @@ void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access,
         block.user_boundary_indices.get(), block.user_boundary_values.get(), static_cast<int>(destinations.size()), true);
     check_cuda(cudaGetLastError(), "scatter user ghost slice");
     std::size_t bytes = 0;
-    auto& slot = block.slots[slot_index(access.slot)];
-    // Slot views rotate, allocations do not. Controls follow the physical
-    // state owner, so filling Yprev cannot overwrite cached Y0 controls.
-    for (int face = 0; face < 6; ++face) {
-        const auto& source = controls.faces[face];
-        auto& destination = block.user_boundary_controls[owner][face];
-        if (source.empty()) { slot.diffusion_boundary.faces[face] = nullptr; continue; }
-        destination.reserve(source.size());
-        check_cuda(cudaMemcpyAsync(destination.get(), source.data(), source.size() * sizeof(source[0]),
-            cudaMemcpyHostToDevice, stream.get()), "upload diffusion boundary controls");
-        slot.diffusion_boundary.faces[face] = destination.get();
-        bytes += source.size() * sizeof(source[0]);
+    if (controls != nullptr) {
+        auto& slot = block.slots[slot_index(access.slot)];
+        // Slot views rotate, allocations do not. Controls follow the physical
+        // state owner, so filling Yprev cannot overwrite cached Y0 controls.
+        for (int face = 0; face < 6; ++face) {
+            const auto& source = controls->faces[face];
+            auto& destination = block.user_boundary_controls[owner][face];
+            if (source.empty()) { slot.diffusion_boundary.faces[face] = nullptr; continue; }
+            destination.reserve(source.size());
+            check_cuda(cudaMemcpyAsync(destination.get(), source.data(), source.size() * sizeof(source[0]),
+                cudaMemcpyHostToDevice, stream.get()), "upload diffusion boundary controls");
+            slot.diffusion_boundary.faces[face] = destination.get();
+            bytes += source.size() * sizeof(source[0]);
+        }
     }
     checked_quiesce("synchronize CUDA backend");
+    guard.completed = true;
     runtime_counters.bytes_h2d += destinations.size() * sizeof(int) + packed.size() * sizeof(double) + bytes;
     ++runtime_counters.kernel_count;
 }
@@ -262,6 +294,7 @@ CudaBackend::download_boundary_flux_capture() {
     std::vector<backend::BoundaryFluxPlanes> result;
     // Arena-slot order is stable, so block order is reproducible on Host.
     std::size_t bytes = 0;
+    CudaQuiescenceGuard guard{*impl_};
     for (auto& entry : impl_->active_resources) {
         CudaBlockRuntime& runtime = *entry.second;
         const auto& observer = runtime.boundary_flux_observer;
@@ -283,6 +316,7 @@ CudaBackend::download_boundary_flux_capture() {
         result.push_back(std::move(planes));
     }
     if (bytes != 0) quiesce();
+    guard.completed = true;
     impl_->runtime_counters.bytes_d2h += bytes;
     return result;
 }

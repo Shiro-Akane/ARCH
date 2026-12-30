@@ -173,12 +173,24 @@ void run(int extent)
     check(cudaMemcpyAsync(device_values.value, values.data(), values.size() * sizeof(double),
                           cudaMemcpyHostToDevice, stream.value));
     require_result(solver.factorize(device_values.value, 4));
-    std::vector<double> tiny_rhs(extent, 0.0);
+    std::vector<double> tiny_rhs(extent, 0.0), tiny_solution(extent, 1.0);
     tiny_rhs[0] = std::numeric_limits<double>::denorm_min();
     check(cudaMemcpyAsync(device_rhs.value, tiny_rhs.data(), tiny_rhs.size() * sizeof(double),
                           cudaMemcpyHostToDevice, stream.value));
+    require_result(solver.solve(device_rhs.value, device_solution.value, 4));
+    check(cudaMemcpyAsync(tiny_solution.data(), device_solution.value,
+                          tiny_solution.size() * sizeof(double),
+                          cudaMemcpyDeviceToHost, stream.value));
+    check(cudaStreamSynchronize(stream.value));
+    require(std::all_of(tiny_solution.begin(), tiny_solution.end(),
+                        [](double value) { return std::isfinite(value) && std::abs(value) <= 1.0e-300; }),
+            "Device subnormal RHS underflow rejected a backward-accurate zero solution");
+    std::vector<double> nan_rhs(extent, 0.0);
+    nan_rhs[0] = std::numeric_limits<double>::quiet_NaN();
+    check(cudaMemcpyAsync(device_rhs.value, nan_rhs.data(), nan_rhs.size() * sizeof(double),
+                          cudaMemcpyHostToDevice, stream.value));
     require(!solver.solve(device_rhs.value, device_solution.value, 4).success(),
-            "Device RHS normalization silently erased a nonzero forcing");
+            "Device RHS normalization accepted a nonfinite forcing");
     rejected = false;
     try { solver.solve(device_rhs.value, device_solution.value, 4); }
     catch (const std::logic_error&) { rejected = true; }

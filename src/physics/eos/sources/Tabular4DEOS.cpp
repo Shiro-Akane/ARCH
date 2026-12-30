@@ -65,13 +65,14 @@ Tabular4DEOS::Tabular4DEOS(const std::string& h5_filename,
     tabular_eos::loader::warn_if_coarse_spacing(
         "Tabular4DEOS", view.dlog_rho, view.dlog_T);
 
+    const int composition_count =
+        tabular_eos::loader::checked_composition_product(view.n_A, view.n_Z);
     const std::vector<std::size_t> shape{
         static_cast<std::size_t>(view.n_rho),
         static_cast<std::size_t>(view.n_T),
         static_cast<std::size_t>(view.n_A),
         static_cast<std::size_t>(view.n_Z)
     };
-    const int composition_count = view.n_A * view.n_Z;
     // inspect_tabular_source validated the sole normalized representation.
     {
         if (view.n_rho < 5 || view.n_T < 5) {
@@ -90,9 +91,9 @@ Tabular4DEOS::Tabular4DEOS(const std::string& h5_filename,
                 throw std::runtime_error("Component-completed EOS requires species metadata");
             const auto a=tabular_eos::uniform_axis(view.n_A,view.A_min,view.A_max);
             const auto z=tabular_eos::uniform_axis(view.n_Z,view.Z_min,view.Z_max);
-            std::vector<double> ye(composition_count);
+            std::vector<double> ye(static_cast<std::size_t>(composition_count));
             for (int ia=0;ia<view.n_A;++ia) for (int iz=0;iz<view.n_Z;++iz)
-                ye[ia*view.n_Z+iz]=z[iz]/a[ia];
+                ye[static_cast<std::size_t>(ia)*static_cast<std::size_t>(view.n_Z)+static_cast<std::size_t>(iz)]=z[iz]/a[ia];
             tabular_eos::complete_free_energy(free_energy,h_table_valid,
                 tabular_eos::uniform_axis(view.n_rho,view.log_rho_min,view.log_rho_max),
                 tabular_eos::uniform_axis(view.n_T,view.log_T_min,view.log_T_max),

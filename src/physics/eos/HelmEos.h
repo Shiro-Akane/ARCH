@@ -145,10 +145,12 @@ struct BasicHelmEosView {
     /** Ordered composition sums shared by the memo key and every EOS path. */
     ARCH_INLINE void prepare_composition(const double* X, CompositionState& state) const
     {
-        for (int k = 0; k < specs.count; ++k) {
-            const double inverse_a = 1.0 / specs.get_A(k);
-            state.ytot += X[k] * inverse_a;
-            state.ye += X[k] * specs.get_Z(k) * inverse_a;
+        if (X != nullptr) {
+            for (int k = 0; k < specs.count; ++k) {
+                const double inverse_a = 1.0 / specs.get_A(k);
+                state.ytot += X[k] * inverse_a;
+                state.ye += X[k] * specs.get_Z(k) * inverse_a;
+            }
         }
         // Numerical lower bound on dimensionless Ye for the rho*Ye table axis.
         // Keep whether the actual charge exceeded that guard for derivatives;
@@ -419,6 +421,18 @@ struct BasicHelmEosView {
                              ThermodynamicDerivatives* derivatives = nullptr,
                              const FixedDensityState* fixed = nullptr,
                              JetRequest request = JetRequest::Full) const {
+        if (fixed == nullptr && specs.count > 0 && X == nullptr) {
+            const double invalid = arch::state::invalid();
+            P = E = invalid;
+            if (cv != nullptr) *cv = invalid;
+            if (derivatives != nullptr) {
+                *derivatives = {
+                    invalid, invalid, invalid, invalid,
+                    invalid, invalid, invalid,
+                    invalid, invalid, invalid, false};
+            }
+            return;
+        }
         // Timmes variables: ytot = sum(X/A), Abar = 1/ytot,
         // Zbar = sum(X Z/A)/ytot, and Ye = Zbar/Abar = sum(X Z/A).
         FixedDensityState local{};
@@ -562,6 +576,7 @@ struct BasicHelmEosView {
     // --- EOS Interface Implementation ---
 
     ARCH_INLINE double get_eta(double rho, double T, const double* Xi) const {
+        if (specs.count > 0 && Xi == nullptr) return arch::state::invalid();
         double ytot = 0.0;
         double ye = 0.0;
         for (int k = 0; k < specs.count; ++k) {
@@ -1169,6 +1184,12 @@ struct BasicHelmEosView {
 
     // Pipeline: evaluate_state
     ARCH_INLINE void evaluate_state(eos_state_t& state) const {
+        if (specs.count > 0 && state.Xi == nullptr) {
+            const double invalid = arch::state::invalid();
+            state.P = state.E = state.cv = state.dp_drho = state.dp_dT =
+                state.sound_speed = state.eta = state.pele = state.xne = invalid;
+            return;
+        }
         // 1. Core Thermodynamics (P, E, cv)
         double P, E, cv;
         ThermodynamicDerivatives d;

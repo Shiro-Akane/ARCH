@@ -37,7 +37,9 @@
 
 namespace Physical::Gravity {
 /** Validate gravity boundary kind and convergence controls once. */
-SelfGravity::SelfGravity(GravityConfig config):config_(std::move(config)) {
+SelfGravity::SelfGravity(GravityConfig config,
+                         const arch::boundary::UserBoundarySelection* selection)
+    : config_(std::move(config)) {
     const bool known=config_.boundary=="periodic" || config_.boundary=="isolated"
         || config_.boundary=="dirichlet" || config_.boundary=="neumann" || config_.boundary=="user";
     if (!known
@@ -45,9 +47,8 @@ SelfGravity::SelfGravity(GravityConfig config):config_(std::move(config)) {
         || !std::isfinite(config_.absolute_tolerance) || config_.absolute_tolerance<0. || config_.max_cycles<1)
         throw std::invalid_argument("Invalid self-gravity physical or convergence controls");
     if (config_.boundary=="user") {
-        // Capture the immutable selection once; the copied callback and the
-        // borrowed config/species stay live for every later run.
-        const auto* selection=arch::boundary::CurrentUserBoundaries();
+        // Capture the immutable selection explicitly; the copied callback and
+        // the borrowed config/species stay live for every later run.
         if (!selection || !selection->callbacks.gravity || !selection->config || !selection->species)
             throw std::invalid_argument("User self-gravity boundary requires an active resolved gravity callback");
         user_callback_=selection->callbacks.gravity;
@@ -108,8 +109,12 @@ void SelfGravity::bind(amr::EllipticMeshBinding binding,double time) const {
     if(explicit_policy) for(int axis=0;axis<binding.base.dimension;++axis)
         if((boundary.sides[2*axis]==arch::elliptic::FaceBoundaryKind::Periodic)!=binding.periodic[axis])
             throw std::invalid_argument("Self-gravity periodicity disagrees with the AMR topology");
+    const std::uint64_t prior_gen = work_ ? std::max(work_->generation, high_water_generation_)
+                                          : high_water_generation_;
     work_=std::make_unique<Workspace>(std::move(binding),kind,std::move(boundary),
         execution_?execution_:(execution_=make_host_gravity_execution()));
+    work_->generation = prior_gen;
+    high_water_generation_ = prior_gen;
     work_->boundary_time=time;
 }
 /** Retire a prior gravity publication whenever its density lease changes. */
@@ -127,23 +132,125 @@ arch::elliptic::CompositeBoundary SelfGravity::current_boundary(const Workspace&
 /** Rebuild the topology-bound operator after a side structure/a/b change. */
 void SelfGravity::rebuild_boundary(arch::elliptic::CompositeBoundary boundary) const {
     auto& bound=*work_;
-    auto binding=std::move(bound.binding);
     auto runner=bound.execution;
     // The publication counter and boundary time belong to the topology epoch,
     // not to one operator instance; a rebuild must not restart either.
-    const std::uint64_t generation=bound.generation;
+    const std::uint64_t generation=std::max(bound.generation, high_water_generation_);
     const double time=bound.boundary_time;
     bound.solver.execution().fence();
-    work_=std::make_unique<Workspace>(std::move(binding),arch::elliptic::BoundaryKind::User,
-        std::move(boundary),std::move(runner));
-    work_->generation=generation;
-    work_->boundary_time=time;
+    const bool preserve_pre_step_work =
+        macro_savepoint_active_ && macro_had_bound_epoch_ && !macro_pre_rebuild_work_;
+    auto binding_for_next = preserve_pre_step_work ? bound.binding : std::move(bound.binding);
+    auto replacement = std::make_unique<Workspace>(
+        std::move(binding_for_next), arch::elliptic::BoundaryKind::User,
+        std::move(boundary), std::move(runner));
+    replacement->generation = generation;
+    replacement->boundary_time = time;
+    high_water_generation_ = generation;
+    if (preserve_pre_step_work) {
+        macro_pre_rebuild_work_ = std::move(work_);
+    }
+    work_ = std::move(replacement);
 }
 /** Restart and uninterrupted runs must start each macro-step solve identically. */
 void SelfGravity::clear_solver_initial_guess() const noexcept {
     if(work_) {
         work_->solver.clear_initial_guess();
     }
+}
+void SelfGravity::save_macro_step_state(amr::TopologyEpoch active_epoch) const {
+    if (macro_savepoint_active_)
+        throw std::logic_error("Self-gravity macro-step savepoint is already active");
+    macro_pre_rebuild_work_.reset();
+    macro_saved_epoch_ = active_epoch;
+    macro_had_bound_epoch_ = work_ && !work_->binding.handles.empty()
+        && work_->binding.handles.front().epoch == active_epoch;
+    if (macro_had_bound_epoch_) {
+        high_water_generation_ = std::max(high_water_generation_, work_->generation);
+        macro_saved_boundary_time_ = work_->boundary_time;
+        work_->solver.save_macro_step_initial_guess();
+    } else {
+        macro_saved_boundary_time_ = 0.;
+    }
+    macro_savepoint_active_ = true;
+}
+void SelfGravity::rollback_macro_step_for_retry() const {
+    if (!macro_savepoint_active_)
+        throw std::logic_error("Self-gravity has no active macro-step savepoint");
+    end_host_stage_consumption();
+    if (work_) {
+        high_water_generation_ = std::max(high_water_generation_, work_->generation);
+        work_->solver.execution().fence();
+    }
+    if (!macro_had_bound_epoch_) {
+        work_.reset();
+        macro_pre_rebuild_work_.reset();
+        macro_savepoint_active_ = false;
+        return;
+    }
+    const bool reverted_boundary = static_cast<bool>(macro_pre_rebuild_work_);
+    if (reverted_boundary) {
+        high_water_generation_ = std::max(
+            high_water_generation_, macro_pre_rebuild_work_->generation);
+        work_ = std::move(macro_pre_rebuild_work_);
+    }
+    if (!work_)
+        throw std::logic_error("Self-gravity bound workspace was lost during retry rollback");
+    work_->generation = std::max(work_->generation, high_water_generation_);
+    high_water_generation_ = work_->generation;
+    invalidate();
+    work_->boundary_time = macro_saved_boundary_time_;
+    work_->solver.restore_macro_step_initial_guess();
+    work_->solver.release_macro_step_initial_guess();
+    if (reverted_boundary) ++reverted_boundary_rebuilds_;
+    macro_savepoint_active_ = false;
+}
+void SelfGravity::prepare_macro_step_commit() const {
+    if (macro_savepoint_active_ && macro_pre_rebuild_work_ && work_)
+        work_->solver.execution().fence();
+}
+void SelfGravity::commit_macro_step_state() const noexcept {
+    if (!macro_savepoint_active_) return;
+    if (work_) {
+        high_water_generation_ = std::max(high_water_generation_, work_->generation);
+        work_->solver.release_macro_step_initial_guess();
+    }
+    macro_pre_rebuild_work_.reset();
+    macro_savepoint_active_ = false;
+}
+void SelfGravity::abort_macro_step_noexcept() const noexcept {
+    end_host_stage_consumption();
+    if (!macro_savepoint_active_) {
+        invalidate();
+        return;
+    }
+    try {
+        if (work_) {
+            high_water_generation_ = std::max(high_water_generation_, work_->generation);
+            work_->solver.execution().fence();
+        }
+    } catch (...) {
+        std::terminate();
+    }
+    if (!macro_had_bound_epoch_) {
+        work_.reset();
+        macro_pre_rebuild_work_.reset();
+        macro_savepoint_active_ = false;
+        return;
+    }
+    if (macro_pre_rebuild_work_) {
+        high_water_generation_ = std::max(
+            high_water_generation_, macro_pre_rebuild_work_->generation);
+        work_ = std::move(macro_pre_rebuild_work_);
+    }
+    if (work_) {
+        work_->generation = std::max(work_->generation, high_water_generation_);
+        work_->boundary_time = macro_saved_boundary_time_;
+        work_->solver.release_macro_step_initial_guess();
+    }
+    invalidate();
+    clear_solver_initial_guess();
+    macro_savepoint_active_ = false;
 }
 /** Gather current density, solve A phi = -4 pi G rho_source, and publish force. */
 arch::state::CompletionToken SelfGravity::prepare(const GravitySolveRequest& request) const {
@@ -192,6 +299,16 @@ arch::state::CompletionToken SelfGravity::prepare(const GravitySolveRequest& req
     const double factor=-4.*arch::constants::math::pi*arch::constants::gravity::cgs::gravitational_constant;
     if(op.periodic_boundary())e.difference_scale(w.rhs,w.density,w.mean,factor);
     else e.linear(w.rhs,factor,w.density);
+    double isolated_outer_value = 0.0;
+    struct SourceFenceGuard {
+        arch::multigrid::CompositeExecution& execution;
+        bool completed = false;
+        ~SourceFenceGuard() noexcept {
+            if (completed) return;
+            try { execution.fence(); }
+            catch (...) { std::terminate(); }
+        }
+    } source_fence{e};
     if(w.explicit_boundary){
         // Evaluate the position/time datum c at the actual physical face
         // centers and scatter only O(surface) values onto the shared plan.
@@ -241,10 +358,10 @@ arch::state::CompletionToken SelfGravity::prepare(const GravitySolveRequest& req
             const double unit_mass=e.reduce({w.density.data,nullptr,w.volumes.data,
                 op.size(),arch::multigrid::ReductionKind::Product});
             const double outer=op.base().origin[0]+op.base().cells[0]*op.base().spacing[0];
-            const double value=-4.*arch::constants::math::pi*arch::constants::gravity::cgs::gravitational_constant*unit_mass/outer;
+            isolated_outer_value=-4.*arch::constants::math::pi*arch::constants::gravity::cgs::gravitational_constant*unit_mass/outer;
             for(std::size_t f=0;f<op.faces().size();++f)
                 if(op.faces()[f].boundary_side==1)
-                    e.copy(w.boundary_values.data+f,&value,sizeof(value),arch::multigrid::Transfer::Upload);
+                    e.copy(w.boundary_values.data+f,&isolated_outer_value,sizeof(isolated_outer_value),arch::multigrid::Transfer::Upload);
         }
         w.solver.boundary_rhs(w.rhs,w.boundary_values);
     }
@@ -253,6 +370,7 @@ arch::state::CompletionToken SelfGravity::prepare(const GravitySolveRequest& req
     // Gauss-law compatibility check can reject an unbalanced mass.
     if(op.periodic_boundary()) w.solver.project(w.rhs);
     e.fence();
+    source_fence.completed = true;
     const auto source_ready=Clock::now();
     w.report=w.solver.solve(w.rhs,{config_.relative_tolerance,config_.absolute_tolerance,config_.max_cycles});
     if(w.report.status!=arch::multigrid::SolveStatus::Converged){
@@ -280,6 +398,7 @@ arch::state::CompletionToken SelfGravity::prepare(const GravitySolveRequest& req
         std::chrono::duration<double>(Clock::now()-poisson_ready).count()};
     for(std::size_t b=0;b<w.patches.size();++b)w.patches[b].density=pointers[b];
     if (++w.generation==0) throw std::overflow_error("Self-gravity publication counter exhausted");
+    high_water_generation_ = std::max(high_water_generation_, w.generation);
     w.source=identity;
     arch::state::CompletionToken token{w.generation,arch::state::CompletionState::Complete};
     if(host_consumption_requested_)w.begin_host_consumption(host_consumption_dt_);

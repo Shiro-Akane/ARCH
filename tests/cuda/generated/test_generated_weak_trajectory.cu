@@ -1,6 +1,7 @@
 // A real generated weak network with constant-cv and Helmholtz thermal controls.
 // Both use the same trajectory driver/ODEs and actual table ownership.
-// Select the package with -include and ARCH_TEST_NETWORK_TYPE, never an ID switch.
+// Select the package with ARCH_TEST_NETWORK_HEADER and ARCH_TEST_NETWORK_TYPE, never an ID switch.
+#include ARCH_TEST_NETWORK_HEADER
 #include "cuda/microphysics/network/device_network_owner.h"
 #include "numerics/burnsolver/ode/ode_be-nr.h"
 #include "numerics/burnsolver/ode/ode_bd.h"

@@ -126,6 +126,7 @@ void CudaBackend::Impl::execute_coordinate_seam_exchange(
     device_blocks.reserve(blocks.size());
     device_transfers.reserve(lowered.size());
     device_status.reserve(1);
+    int status = 0;
     CudaQuiescenceGuard guard{*this};
     enqueue_cuda_metadata_upload(device_blocks.get(), blocks.data(),
         blocks.size() * sizeof(DeviceExchangeBlock), stream.get(),
@@ -136,7 +137,6 @@ void CudaBackend::Impl::execute_coordinate_seam_exchange(
     check_cuda(launch_cuda_backend_coordinate_seam(device_blocks.get(),
         device_transfers.get(), static_cast<int>(lowered.size()),
         device_status.get(), stream.get()), "launch CUDA coordinate seam");
-    int status = 0;
     check_cuda(cudaMemcpyAsync(&status, device_status.get(), sizeof(status),
         cudaMemcpyDeviceToHost, stream.get()),
         "download CUDA coordinate seam status");

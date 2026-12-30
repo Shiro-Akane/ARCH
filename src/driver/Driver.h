@@ -24,12 +24,13 @@
 #include "driver/stages/GravityStage.h"
 #include "driver/io/DriverIO.h"
 #include "amr/refinement/RefinementThermodynamics.h"
+#include "driver/schedule/StageScheduler.h"
 #include "numerics/curvilinear/GridMetrics.h"
-#include "numerics/diffusion/DiffDispatch.h"
 #include "numerics/state/StateAdmissibility.h"
 #include <iostream>
 #include <limits>
-#ifdef _OPENMP
+#include "core/ArchPortability.h"
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 
@@ -44,13 +45,14 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                     const Physical::Gravity::IGravityPolicy* gravity,
                     const BurnerHandle<EosPolicy> &burn,
                     const Numerics::IHydroSolver* hydro,
-                    void (*integrator_solve)(amr::AMRControl&, double, BCHandler&, const Physical::Gravity::IGravityPolicy*, const Numerics::IHydroSolver*, const NumericsConfig&),
+                    void (*integrator_solve)(amr::AMRControl&, double, BCHandler&, const arch::scheduler::StageBinding&, const Physical::Gravity::IGravityPolicy*, const Numerics::IHydroSolver*, const NumericsConfig&),
                     const std::string& integrator_name,
                     const arch::config::RuntimeConfiguration &runtime_config,
                     const RunState &start_state,
                     const io::CheckpointProvenance &checkpoint_provenance,
                     const arch::dispatch::ExecutionPreflight& preflight,
-                    arch::dispatch::StartupOrder& startup_order)
+                    arch::dispatch::StartupOrder& startup_order,
+                    const arch::boundary::ResolvedUserBoundaries& user_boundaries = {})
 {
     const auto& config = runtime_config.config();
     const auto& specs = runtime_config.species();
@@ -64,15 +66,15 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
 #endif
     arch::config::ValidateControls(config, specs.count());
     using namespace arch::driver;
-    using arch::scheduler::ScopedStageBinding;
+    using arch::scheduler::StageBinding;
     SimulationController ctrl(config, start_state);
-    BCHandler bc_handler{config};
+    BCHandler bc_handler{config, user_boundaries};
     bc_handler.bind(eos, specs);
     bc_handler.configure_stage(ctrl.t_current, arch::boundary::BoundaryPurpose::Hydro);
     // Runtime binds the receipt measure before initial budgets are combined.
     // Construction publishes no topology; the real bound EOS/BC initialization
     // below remains the sole authority for completed Native ghosts.
-    DriverRuntime runtime(amr_ctrl, bc_handler, config, specs, ctrl);
+    DriverRuntime runtime(amr_ctrl, bc_handler, config, specs, ctrl, user_boundaries);
     if (!config.io.restart)
         for (int id : amr_ctrl.tree->GetActiveBlocks()) ctrl.repairs.combine(amr_ctrl.pool->GetBlock(id).fluid_state.stage_repairs);
     amr::BindRefinementThermodynamics(*amr_ctrl.tree, eos);
@@ -121,7 +123,7 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
 
     std::cout << ">>> Simulation Started | Solver: " << integrator_name
               << " | Entropy Fix Coeff: " << config.numerics.entropy_fix_coeff;
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
     std::cout << " | OpenMP: ON (max threads=" << omp_get_max_threads() << ")";
 #else
     std::cout << " | OpenMP: OFF";
@@ -135,15 +137,11 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
     bool has_burn = config.physics.burn.use_burn;
     bool has_diff = config.physics.diffusion.use_diffusion;
 
-    // JENS startup workflow: the CPU consumes accepted Host Current before
-    // backend construction; CUDA first uploads and publishes resident Current,
-    // then the same Runtime owner acquires its accepted Device lease. Neither
-    // route borrows stale Host storage after a device publication.
-    if (backend.resolved_backend == arch::dispatch::ComputeBackend::Cpu)
-        runtime.ensure_jeans_resolution(ctrl.step_count, ctrl.t_current);
+    // JENS startup workflow: once the selected backend has started (uploading
+    // resident Current on CUDA or retaining accepted Host Current on CPU), the
+    // unified Runtime owner qualifies Jeans resolution against active storage.
     start_compute_backend(runtime, eos, plan, backend, startup_order);
-    if (backend.resolved_backend == arch::dispatch::ComputeBackend::Cuda)
-        runtime.ensure_jeans_resolution(ctrl.step_count, ctrl.t_current);
+    runtime.ensure_jeans_resolution(ctrl.step_count, ctrl.t_current);
     GravityStage gravity_stage(runtime, gravity);
     {
         CpuStageTimer timed(cpu_stages, CpuStage::Gravity, time_cpu_stages);
@@ -187,13 +185,14 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
 
         const auto candidates = [&] {
             CpuStageTimer timed(cpu_stages, CpuStage::Timestep, time_cpu_stages);
-            return calculate_timestep_candidates(runtime, workspace, eos, diffusion_method);
+            return calculate_timestep_candidates(runtime, workspace, eos, diffusion_method, ctrl.t_current);
         }();
         // Freeze scalar caps from this accepted entry before any rejected
         // macro invalidates gravity. Regrid/output above are not replayed.
         const double accepted_dt_cap=std::min({candidates.hydro,candidates.diffusion_sts,gravity_stage.timestep()});
         const double dt=execute_driver_macro_attempts(runtime,ctrl,dt_burn_global,accepted_dt_cap,
             [&](double dt,std::uint64_t attempt_index) {
+            (void)attempt_index;
             bc_handler.configure_stage(ctrl.t_current, arch::boundary::BoundaryPurpose::Hydro);
             auto stage_context = runtime.stage_context();
             stage_context.hydro_preparation = gravity_stage.active() ? &gravity_stage : nullptr;
@@ -210,17 +209,28 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                 stage_context.physical_boundary_preparation = [&](arch::state::StateSlot slot, double time,
                     arch::boundary::BoundaryPurpose purpose) {
                     stage_context.configure_boundary_context(time, purpose);
-                    runtime.ensure_fluid_ghosts(slot);
+                    runtime.ensure_fluid_ghosts(slot, time, purpose);
                 };
             runtime.bind_boundary_accounting(stage_context);
-            ScopedStageBinding stage_binding(stage_context, runtime.handles());
-            execute_driver_macro_step(runtime,stage_context,hydro,has_burn,
+            const StageBinding stage_binding(stage_context, runtime.handles());
+            (void)stage_binding;
+            bool second_diffusion_half = false;
+            return execute_driver_macro_step(runtime,stage_context,hydro,has_burn,
                 [&](BurnHalf half,double half_dt,arch::state::CompletionToken token) {
                     return execute_burn_half(runtime,workspace,eos,burn,half,half_dt,dt_burn_global,token);
                 },
                 [&](double half_dt) {
+                    double effective_dt_diff_fe = candidates.diffusion_forward_euler;
+                    if (second_diffusion_half && diffusion_method && bc_handler.has_user()) {
+                        effective_dt_diff_fe = std::min(
+                            effective_dt_diff_fe,
+                            evaluate_diffusion_forward_euler_dt(
+                                runtime, workspace, eos,
+                                stage_context.boundary_start_time));
+                    }
+                    second_diffusion_half = true;
                     advance_diffusion(runtime,workspace,stage_context,eos,diffusion_method,
-                        ctrl.step_count,half_dt,candidates.diffusion_forward_euler);
+                        ctrl.step_count,half_dt,effective_dt_diff_fe);
                 },
                 [&](double hydro_dt) {
                     advance_hydro(runtime,workspace,stage_context,&plan,hydro_dt,
@@ -228,8 +238,11 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
                 },
                 [&](CpuStage stage,auto&& execute) {
                     CpuStageTimer timed(cpu_stages,stage,time_cpu_stages);execute();
-                });
-            });
+                },
+                &dt_burn_global);
+            },
+            &workspace,
+            gravity_stage.active() ? static_cast<arch::scheduler::HydroStagePreparation*>(&gravity_stage) : nullptr);
         gravity_stage.invalidate();
         ctrl.advance(dt);
         // Numerical state/time are already accepted. Durable diagnostics are

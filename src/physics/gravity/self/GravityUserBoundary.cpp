@@ -77,7 +77,7 @@ std::array<double, 3> side_center(const arch::elliptic::EllipticMesh& mesh, int 
     std::array<double, 3> native{};
     for (int a = 0; a < mesh.dimension; ++a)
         native[a] = mesh.origin[a] + 0.5 * mesh.cells[a] * mesh.spacing[a];
-    native[axis] = mesh.origin[axis] + (side ? mesh.cells[axis] * mesh.spacing[axis] : 0.);
+    native[axis] = mesh.endpoint(axis,side);
     return native;
 }
 
@@ -114,7 +114,7 @@ void validate_conditions(const arch::elliptic::FaceBoundaryCondition& condition,
 
 bool gravity_regular_side(const arch::elliptic::EllipticMesh& mesh, int index) {
     const int axis = index / 2, side = index & 1;
-    const double coordinate=mesh.origin[axis]+(side ? mesh.cells[axis]*mesh.spacing[axis] : 0.);
+    const double coordinate=mesh.endpoint(axis,side);
     return GridMetrics::IsCoordinateJoin(mesh.geometry,mesh.dimension,axis,coordinate);
 }
 

@@ -26,15 +26,81 @@
 #include "amr/exchange/CoarseFineCellPlan.h"
 #include "amr/exchange/CoordinateSeamPlan.h"
 #include "amr/exchange/ExchangePlan.h"
+#include "amr/exchange/HostBoundaryPlan.h"
 #include "amr/storage/Block.h"
 #include "amr/topology/AmrTree.h"
 #include "amr/transfer/AmrTransferPlans.h"
 #include "amr/transfer/ConservativeRestriction.h"
 #include "amr/transfer/LimitedLinearProlongation.h"
 #include "amr/transfer/RegridTransferMath.h"
+#include "core/policy/PolicyIds.h"
 #include "data/GlobalDefs.h"
 
 namespace amr {
+
+inline arch::boundary::BoundaryType builtin_boundary_type_for_token(
+    std::string_view token)
+{
+    using arch::boundary::BoundaryType;
+    if (token == "user" || token == "inflow" || token == "dirichlet" || token == "neumann")
+        return BoundaryType::Outflow;
+    const auto parsed = arch::dispatch::parse_boundary(token);
+    if (!parsed.ok)
+        throw std::invalid_argument("Unknown physical boundary type: " + std::string(token));
+    if (parsed.value == arch::dispatch::BoundaryFeature::Periodic)
+        return BoundaryType::Periodic;
+    if (parsed.value == arch::dispatch::BoundaryFeature::Reflecting)
+        return BoundaryType::Reflecting;
+    return BoundaryType::Outflow;
+}
+
+inline arch::boundary::BoundaryPlanInput make_builtin_boundary_plan_input(
+    int dim, const std::array<std::string, 6>& face_tokens)
+{
+    arch::boundary::BoundaryPlanInput input{};
+    input.dimension = dim;
+    input.active_extent = {BLOCK_NX, dim >= 2 ? BLOCK_NY : 1, dim == 3 ? BLOCK_NZ : 1};
+    input.ghost_depth = MAX_NG;
+    input.faces.fill(arch::boundary::BoundaryType::Inactive);
+    for (int face = 0; face < 2 * dim; ++face)
+        input.faces[static_cast<std::size_t>(face)] =
+            builtin_boundary_type_for_token(face_tokens[static_cast<std::size_t>(face)]);
+    return input;
+}
+
+inline std::uint8_t compute_block_physical_wall_mask(
+    const Block& block, const arch::boundary::BoundaryPlanInput& input,
+    const std::array<bool, 6>& mapped_faces)
+{
+    if (block.level < 0 || block.level >= 60) return 0U;
+    const Grid& grid = block.grid;
+    const std::array<int, 3> root_counts{
+        std::max(1, grid.nblockx1),
+        std::max(1, grid.nblockx2),
+        std::max(1, grid.nblockx3)};
+    const std::array<std::uint32_t, 3> logical{
+        block.logical_x1, block.logical_x2, block.logical_x3};
+    std::uint8_t mask = 0U;
+    for (int axis = 0; axis < input.dimension; ++axis) {
+        const std::uint64_t extent =
+            static_cast<std::uint64_t>(root_counts[axis]) << block.level;
+        for (int side = 0; side < 2; ++side) {
+            const int face = 2 * axis + side;
+            const auto ftype = input.faces[static_cast<std::size_t>(face)];
+            if (ftype == arch::boundary::BoundaryType::Periodic
+                || ftype == arch::boundary::BoundaryType::Inactive)
+                continue;
+            const bool root_outer = side == 0
+                ? (logical[axis] == 0U)
+                : (static_cast<std::uint64_t>(logical[axis]) + 1ULL == extent);
+            if (!root_outer) continue;
+            if (block.face_neighbors[face].count > 0) continue;
+            if (mapped_faces[face]) continue;
+            mask |= static_cast<std::uint8_t>(1U << face);
+        }
+    }
+    return mask;
+}
 
 class GhostExchange {
 public:
@@ -44,9 +110,92 @@ public:
         std::vector<SameLevelExchangePlan> same_level;
         std::vector<SameLevelExchangePlan> same_level_corners;
         CoarseFineTransferPlan coarse_fine;
+        CoordinateSeamPlan coordinate_seam_pre;
+        CoordinateSeamPlan coordinate_seam_post;
         CoordinateSeamPlan coordinate_seam;
         std::vector<std::vector<std::size_t>> level_indices;
+        std::optional<arch::boundary::BoundaryPlanInput> builtin_boundary_input;
+        std::vector<std::uint8_t> physical_wall_masks;
     };
+
+    /** Construct the complete shared logical exchange plan set without
+     * mutating the committed topology cache. Both regular exchange and staged
+     * CUDA regrid consume this single plan authority.
+     */
+    CachedPlans BuildPlans(
+        const std::shared_ptr<MemoryPool>& pool,
+        const std::shared_ptr<AmrTree>& tree, int dim,
+        std::span<const BlockHandle> handles) const
+    {
+        if (!pool || !tree || dim < 1 || dim > 3)
+            throw std::invalid_argument("invalid exchange plan construction context");
+        const auto& active = tree->GetActiveBlocks();
+        if (active.empty() || handles.size() != active.size())
+            throw std::invalid_argument("exchange plans require committed handles");
+
+        CachedPlans result;
+        const auto periodic = resolve_periodic_axes(pool, tree, dim);
+        result.same_level = BuildSameLevelPlans(pool, tree, dim, handles);
+        for (const auto& plan : result.same_level)
+            validate_same_level_phase_unique_writers(plan);
+        result.coarse_fine = BuildCoarseFinePlan(pool, tree, dim, handles);
+        if (dim >= 2) {
+            const bool needs_corners = !result.coarse_fine.operations.empty()
+                || std::any_of(result.same_level.begin(), result.same_level.end(),
+                    [dim](const SameLevelExchangePlan& faces) {
+                        return !faces.operations.empty()
+                            && faces.operations.size()
+                                < faces.blocks.size() * static_cast<std::size_t>(2 * dim);
+                    });
+            if (needs_corners) {
+                for (const auto& faces : result.same_level) {
+                    const int level = faces.blocks.empty()
+                        ? 0 : faces.blocks.front().logical.level;
+                    result.same_level_corners.push_back(
+                        make_same_level_corner_completion_plan(
+                            faces, periodic_level_extents(tree, level, dim, periodic)));
+                }
+            }
+        }
+        auto split_seam = make_split_coordinate_seam_plan(pool, active, dim, periodic);
+        result.coordinate_seam_pre = std::move(split_seam.pre_exchange_faces);
+        result.coordinate_seam_post = std::move(split_seam.post_exchange_corners);
+        result.coordinate_seam = std::move(split_seam.combined);
+
+        if (tree->HasBoundaryMetadata()) {
+            const auto& names = tree->OuterBoundaryNames();
+            bool valid_names = true;
+            for (int f = 0; f < 2 * dim; ++f) {
+                if (names[static_cast<std::size_t>(f)].empty()) {
+                    valid_names = false;
+                    break;
+                }
+            }
+            if (valid_names) {
+                result.builtin_boundary_input =
+                    make_builtin_boundary_plan_input(dim, names);
+                result.physical_wall_masks.reserve(active.size());
+                for (const int id : active) {
+                    result.physical_wall_masks.push_back(
+                        compute_block_physical_wall_mask(
+                            pool->GetBlock(id), *result.builtin_boundary_input,
+                            split_seam.mapped_faces));
+                }
+            }
+        }
+
+        std::map<BlockHandle, std::size_t> indices;
+        for (std::size_t i = 0; i < handles.size(); ++i)
+            if (!indices.emplace(handles[i], i).second)
+                throw std::invalid_argument("exchange cache has duplicate handles");
+        for (const auto& plan : result.same_level) {
+            auto& level = result.level_indices.emplace_back();
+            level.reserve(plan.blocks.size());
+            for (const auto& endpoint : plan.blocks)
+                level.push_back(indices.at(endpoint.handle));
+        }
+        return result;
+    }
 
     // One entry per exchange owner, not one entry per historical topology.
     // Logical plans contain no storage/view pointers. Slots, generations,
@@ -104,32 +253,26 @@ public:
                     key.push_back(static_cast<std::uint64_t>(id));
             }
         }
+        key.push_back(static_cast<std::uint64_t>(tree->HasBoundaryMetadata() ? 1 : 0));
+        if (tree->HasBoundaryMetadata()) {
+            for (bool p : tree->PeriodicAxes())
+                key.push_back(static_cast<std::uint64_t>(p ? 1 : 0));
+            for (const auto& name : tree->OuterBoundaryNames()) {
+                key.push_back(name.size());
+                for (unsigned char byte : name) key.push_back(byte);
+            }
+        }
         // Exact equality avoids a fingerprint collision becoming a cache hit.
         if (cached_plans_ && key == cached_key_) {
             ++cache_hits_;
             return *cached_plans_;
         }
-        auto candidate = std::make_unique<CachedPlans>();
-        candidate->same_level = BuildSameLevelPlans(pool, tree, dim, handles);
-        candidate->coarse_fine = BuildCoarseFinePlan(pool, tree, dim, handles);
-        if(dim==2&&!candidate->coarse_fine.operations.empty())
-            for(const auto& faces:candidate->same_level)
-                candidate->same_level_corners.push_back(make_same_level_corner_completion_plan(faces));
-        candidate->coordinate_seam = make_coordinate_seam_plan(
-            pool, active, dim);
-        std::map<BlockHandle, std::size_t> indices;
-        for (std::size_t i = 0; i < handles.size(); ++i)
-            if (!indices.emplace(handles[i], i).second)
-                throw std::invalid_argument("exchange cache has duplicate handles");
-        for (const auto& plan : candidate->same_level) {
-            auto& level = candidate->level_indices.emplace_back();
-            level.reserve(plan.blocks.size());
-            for (const auto& endpoint : plan.blocks)
-                level.push_back(indices.at(endpoint.handle));
-        }
+        auto candidate = std::make_unique<CachedPlans>(
+            BuildPlans(pool, tree, dim, handles));
         cached_key_.swap(key);
         cached_plans_.swap(candidate);
         host_compiled_.clear();
+        host_post_wall_compiled_.clear();
         ++cache_builds_;
         return *cached_plans_;
     }
@@ -329,6 +472,109 @@ public:
                 } else {
                     throw std::invalid_argument(
                         "coarse-fine neighbor level difference is invalid");
+                }
+            }
+        }
+
+        if (dim >= 2) {
+            const auto periodic = resolve_periodic_axes(pool, tree, dim);
+            const auto root_ext = root_block_extents(tree);
+            const int max_oz = dim == 3 ? 1 : 0;
+            for (std::size_t destination_index = 0;
+                 destination_index < active_blocks.size(); ++destination_index) {
+                const Block& destination = pool->GetBlock(
+                    active_blocks[destination_index]);
+                const std::array<int, 3> extents{
+                    root_ext[0] << destination.level,
+                    root_ext[1] << destination.level,
+                    root_ext[2] << destination.level};
+                for (int oz = -max_oz; oz <= max_oz; ++oz) {
+                    for (int oy = -1; oy <= 1; ++oy) {
+                        for (int ox = -1; ox <= 1; ++ox) {
+                            const int rank = (ox != 0) + (oy != 0) + (oz != 0);
+                            if (rank < 2) continue;
+                            const std::array<int, 3> offset{ox, oy, oz};
+                            int nx = static_cast<int>(destination.logical_x1) + ox;
+                            int ny = static_cast<int>(destination.logical_x2) + oy;
+                            int nz = static_cast<int>(destination.logical_x3) + oz;
+                            if (!wrap_logical_coordinate(nx, extents[0], periodic[0], nx)
+                                || !wrap_logical_coordinate(ny, extents[1], periodic[1], ny)
+                                || (dim == 3 && !wrap_logical_coordinate(nz, extents[2], periodic[2], nz))) {
+                                continue;
+                            }
+                            if (tree->FindBlock(destination.level, nx, ny, nz) != -1) {
+                                continue;
+                            }
+                            int primary_face = 0;
+                            for (int a = 0; a < dim; ++a) {
+                                if (offset[a] != 0) {
+                                    primary_face = 2 * a + (offset[a] > 0 ? 1 : 0);
+                                    break;
+                                }
+                            }
+                            if (destination.level >= 1) {
+                                const int cid = tree->FindBlock(
+                                    destination.level - 1, nx >> 1, ny >> 1, nz >> 1);
+                                if (cid != -1) {
+                                    const auto found = active_index.find(cid);
+                                    if (found == active_index.end())
+                                        throw std::invalid_argument(
+                                            "coarse diagonal ghost source is not active");
+                                    const Block& source = pool->GetBlock(cid);
+                                    const auto boxes = coarse_offset_injection_boxes(
+                                        offset,
+                                        {static_cast<std::uint32_t>(nx),
+                                         static_cast<std::uint32_t>(ny),
+                                         static_cast<std::uint32_t>(nz)},
+                                        dim);
+                                    append_fields(
+                                        source, destination, found->second,
+                                        destination_index, primary_face,
+                                        RefinementRule::CoarseGhostInjection,
+                                        boxes.first, boxes.second);
+                                    continue;
+                                }
+                            }
+
+                            const int fx = nx << 1;
+                            const int fy = ny << 1;
+                            const int fz = nz << 1;
+                            const int dx_start = ox < 0 ? 1 : 0;
+                            const int dy_start = oy < 0 ? 1 : 0;
+                            const int dz_start = oz < 0 ? 1 : 0;
+                            const int len_x = ox == 0 ? 2 : 1;
+                            const int len_y = oy == 0 ? 2 : 1;
+                            const int len_z = (dim == 3 && oz == 0) ? 2 : 1;
+                            int found_fine = 0;
+                            for (int dz = dz_start; dz < dz_start + len_z; ++dz) {
+                                for (int dy = dy_start; dy < dy_start + len_y; ++dy) {
+                                    for (int dx = dx_start; dx < dx_start + len_x; ++dx) {
+                                        const int fid = tree->FindBlock(
+                                            destination.level + 1,
+                                            fx + dx, fy + dy, fz + dz);
+                                        if (fid == -1) continue;
+                                        const auto found = active_index.find(fid);
+                                        if (found == active_index.end())
+                                            throw std::invalid_argument(
+                                                "fine diagonal ghost source is not active");
+                                        const Block& source = pool->GetBlock(fid);
+                                        const auto boxes = fine_offset_average_boxes(
+                                            source, offset, dim);
+                                        append_fields(
+                                            source, destination, found->second,
+                                            destination_index, primary_face,
+                                            RefinementRule::FineGhostAverage,
+                                            boxes.first, boxes.second);
+                                        ++found_fine;
+                                    }
+                                }
+                            }
+                            if (found_fine != len_x * len_y * len_z) {
+                                throw std::invalid_argument(
+                                    "coarse-fine diagonal neighbor violates 2:1 proper nesting");
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -683,6 +929,7 @@ public:
             exchange_detail::execute_prevalidated_host_exchange_plan(
                 *compiled, level_views, host_workspace_);
         };
+        execute_coordinate_seam_plan(plans.coordinate_seam_pre, pool, state_ptr);
         for(std::size_t group=0;group<plans.same_level.size();++group)
             execute_level(plans.same_level[group],group,group);
         ExecuteCoarseFinePlan(
@@ -690,7 +937,242 @@ public:
         for(std::size_t group=0;group<plans.same_level_corners.size();++group)
             execute_level(plans.same_level_corners[group],group,plans.same_level.size()+group);
 
-        execute_coordinate_seam_plan(plans.coordinate_seam, pool, state_ptr);
+        execute_coordinate_seam_plan(plans.coordinate_seam_post, pool, state_ptr);
+        if (plans.builtin_boundary_input && dim >= 2
+            && plans.physical_wall_masks.size() == active_blocks.size()) {
+            const auto canonical = arch::boundary::host::make_canonical_layout(dim);
+            for (std::size_t idx = 0; idx < active_blocks.size(); ++idx) {
+                const std::uint8_t mask = plans.physical_wall_masks[idx];
+                if (mask == 0U) continue;
+                auto& compiled = host_post_wall_compiled_[mask];
+                if (!compiled.has_value()) {
+                    const auto logical = arch::boundary::make_post_exchange_boundary_plan(
+                        *plans.builtin_boundary_input, mask);
+                    compiled = arch::boundary::host::compile(logical, canonical);
+                }
+                if (!compiled->transfers.empty()) {
+                    Block& block = pool->GetBlock(active_blocks[idx]);
+                    arch::boundary::host::execute(*compiled, block.*state_ptr);
+                }
+            }
+        }
+    }
+
+    /** Deterministically verify phase-level single-writer disjointness and
+     * full ghost-halo cell coverage across the complete pre-boundary +
+     * coordinate-seam + same-level + coarse-fine + corner + post-wall pipeline.
+     */
+    static void ValidateDomainGhostCoverage(
+        const CachedPlans& plans,
+        const std::shared_ptr<MemoryPool>& pool,
+        const std::shared_ptr<AmrTree>& tree,
+        int dim,
+        std::span<const BlockHandle> handles)
+    {
+        if (!pool || !tree || dim < 1 || dim > 3)
+            throw std::invalid_argument("invalid ghost coverage validation domain");
+        const auto& active = tree->GetActiveBlocks();
+        if (active.empty() || handles.size() != active.size())
+            throw std::invalid_argument("ghost coverage requires committed handles");
+
+        for (const auto& sl : plans.same_level)
+            validate_same_level_phase_unique_writers(sl);
+        for (const auto& slc : plans.same_level_corners)
+            validate_same_level_phase_unique_writers(slc);
+
+        std::map<BlockHandle, std::size_t> by_handle;
+        std::map<int, std::size_t> by_id;
+        for (std::size_t i = 0; i < active.size(); ++i) {
+            by_handle.emplace(handles[i], i);
+            by_id.emplace(active[i], i);
+        }
+
+        // Track whether each cell holds valid interior/neighbor/true-wall data
+        // (false = uninitialized or fake pre-fill from a non-outer face).
+        std::vector<std::vector<unsigned char>> authentic(active.size());
+        const auto mark_logical = [&](std::size_t block_idx,
+                                      int li, int lj, int lk, unsigned char val) {
+            const Grid& g = pool->GetBlock(active[block_idx]).grid;
+            const int i = g.Is() + li;
+            const int j = (dim >= 2 ? g.Js() : 0) + lj;
+            const int k = (dim == 3 ? g.Ks() : 0) + lk;
+            authentic[block_idx][static_cast<std::size_t>(g.GetIndex(i, j, k))] = val;
+        };
+        const auto read_logical = [&](std::size_t block_idx,
+                                      int li, int lj, int lk) -> unsigned char {
+            const Grid& g = pool->GetBlock(active[block_idx]).grid;
+            const int i = g.Is() + li;
+            const int j = (dim >= 2 ? g.Js() : 0) + lj;
+            const int k = (dim == 3 ? g.Ks() : 0) + lk;
+            return authentic[block_idx][static_cast<std::size_t>(g.GetIndex(i, j, k))];
+        };
+
+        for (std::size_t b = 0; b < active.size(); ++b) {
+            const Block& block = pool->GetBlock(active[b]);
+            const Grid& g = block.grid;
+            authentic[b].assign(static_cast<std::size_t>(g.GetTotalSize()), 0U);
+            for (int k = 0; k < (dim == 3 ? BLOCK_NZ : 1); ++k)
+                for (int j = 0; j < (dim >= 2 ? BLOCK_NY : 1); ++j)
+                    for (int i = 0; i < BLOCK_NX; ++i)
+                        mark_logical(b, i, j, k, 1U);
+
+            if (plans.builtin_boundary_input && plans.physical_wall_masks.size() == active.size()) {
+                const std::uint8_t mask = plans.physical_wall_masks[b];
+                const auto pre_plan = arch::boundary::make_boundary_plan(*plans.builtin_boundary_input);
+                for (std::size_t p = 0; p < pre_plan.phases().size(); ++p) {
+                    const auto phase = pre_plan.phases()[p];
+                    for (std::size_t idx = phase.first; idx < phase.first + phase.count; ++idx) {
+                        const auto& op = pre_plan.operations()[idx];
+                        const int f = 2 * static_cast<int>(op.axis) + static_cast<int>(op.side);
+                        const bool true_wall = (mask & static_cast<std::uint8_t>(1U << f)) != 0U;
+                        const unsigned char src_ok = read_logical(
+                            b, op.source.i, op.source.j, op.source.k);
+                        mark_logical(b, op.destination.i, op.destination.j, op.destination.k,
+                                     (true_wall && src_ok) ? 1U : 0U);
+                    }
+                }
+            }
+        }
+
+        const auto apply_seam = [&](const CoordinateSeamPlan& seam) {
+            std::set<std::pair<int, int>> seam_dests;
+            for (const auto& tr : seam.transfers) {
+                if (!seam_dests.emplace(tr.destination_id, tr.destination_cell).second)
+                    throw std::invalid_argument("coordinate seam has duplicate destination writer");
+                const std::size_t dst_b = by_id.at(tr.destination_id);
+                const std::size_t src_b = by_id.at(tr.source_id);
+                if (!authentic[src_b][static_cast<std::size_t>(tr.source_center)])
+                    throw std::invalid_argument("coordinate seam reads unauthenticated donor");
+                authentic[dst_b][static_cast<std::size_t>(tr.destination_cell)] = 1U;
+            }
+        };
+        const auto apply_same_level = [&](const SameLevelExchangePlan& sl) {
+            for (const auto& phase : sl.phases) {
+                struct PendingWrite { std::size_t b; int i, j, k; unsigned char ok; };
+                std::vector<PendingWrite> writes;
+                for (std::size_t idx = phase.first; idx < phase.first + phase.count; ++idx) {
+                    const auto& op = sl.operations[idx];
+                    const std::size_t src_b = by_handle.at(op.source.handle);
+                    const std::size_t dst_b = by_handle.at(op.destination.handle);
+                    const int ez = dim == 3 ? static_cast<int>(op.destination_box.extent[2]) : 1;
+                    const int ey = dim >= 2 ? static_cast<int>(op.destination_box.extent[1]) : 1;
+                    const int ex = static_cast<int>(op.destination_box.extent[0]);
+                    for (int dz = 0; dz < ez; ++dz)
+                        for (int dy = 0; dy < ey; ++dy)
+                            for (int dx = 0; dx < ex; ++dx) {
+                                const unsigned char ok = read_logical(
+                                    src_b,
+                                    op.source_box.first[0] + dx,
+                                    dim >= 2 ? op.source_box.first[1] + dy : 0,
+                                    dim == 3 ? op.source_box.first[2] + dz : 0);
+                                writes.push_back({
+                                    dst_b,
+                                    op.destination_box.first[0] + dx,
+                                    dim >= 2 ? op.destination_box.first[1] + dy : 0,
+                                    dim == 3 ? op.destination_box.first[2] + dz : 0,
+                                    ok});
+                            }
+                }
+                for (const auto& w : writes) mark_logical(w.b, w.i, w.j, w.k, w.ok);
+            }
+        };
+
+        apply_seam(plans.coordinate_seam_pre);
+        for (const auto& sl : plans.same_level) apply_same_level(sl);
+
+        if (!plans.coarse_fine.operations.empty()) {
+            const int sp = pool->GetBlock(active.front()).fluid_state.GetNumSpecies();
+            const auto cell_plan = compile_coarse_fine_cell_plan(plans.coarse_fine, sp);
+            std::set<std::tuple<std::size_t, int, int, int>> cf_dests;
+            struct PendingCf { std::size_t b; int i, j, k; unsigned char ok; };
+            std::vector<PendingCf> cf_writes;
+            cf_writes.reserve(cell_plan.transfers.size());
+            for (const auto& tr : cell_plan.transfers) {
+                const std::size_t src_b = by_handle.at(tr.source.handle);
+                const std::size_t dst_b = by_handle.at(tr.destination.handle);
+                if (!cf_dests.emplace(dst_b, tr.destination_cell[0],
+                                      tr.destination_cell[1], tr.destination_cell[2]).second) {
+                    throw std::invalid_argument(
+                        "coarse-fine exchange phase has duplicate destination writer");
+                }
+                unsigned char ok = 1U;
+                for (std::size_t c = 0; c < tr.source_count; ++c) {
+                    ok = ok && read_logical(src_b, tr.source_cells[c][0],
+                                            tr.source_cells[c][1], tr.source_cells[c][2]);
+                }
+                if (tr.rule == RefinementRule::CoarseGhostInjection) {
+                    const Block& src_block = pool->GetBlock(active[src_b]);
+                    const auto check_slope_cell = [&](const LogicalAmrCell& sc) -> bool {
+                        if (read_logical(src_b, sc[0], sc[1], sc[2])) return true;
+                        // Simultaneous coarse-fine gather reads Stage 1 interior
+                        // seed only on a reciprocal fine-facing face before scatter
+                        // overwrites it with FineGhostAverage; seams, same-level
+                        // neighbors, and physical outer walls MUST already be authentic.
+                        const int active_ext[3]{BLOCK_NX, dim >= 2 ? BLOCK_NY : 1, dim == 3 ? BLOCK_NZ : 1};
+                        int out_count = 0, out_face = -1;
+                        for (int axis = 0; axis < dim; ++axis) {
+                            if (sc[axis] < 0) { ++out_count; out_face = 2 * axis; }
+                            else if (sc[axis] >= active_ext[axis]) { ++out_count; out_face = 2 * axis + 1; }
+                        }
+                        return out_count == 1 && out_face >= 0
+                            && src_block.face_neighbors[out_face].count > 0
+                            && src_block.face_neighbors[out_face].level_diff == 1;
+                    };
+                    for (int a = 0; a < dim; ++a) {
+                        ok = ok && check_slope_cell(tr.slope_cells[2 * a]);
+                        ok = ok && check_slope_cell(tr.slope_cells[2 * a + 1]);
+                    }
+                }
+                cf_writes.push_back({dst_b, tr.destination_cell[0],
+                                     tr.destination_cell[1], tr.destination_cell[2], ok});
+            }
+            for (const auto& w : cf_writes) mark_logical(w.b, w.i, w.j, w.k, w.ok);
+        }
+
+        for (const auto& slc : plans.same_level_corners) apply_same_level(slc);
+        apply_seam(plans.coordinate_seam_post);
+
+        if (plans.builtin_boundary_input && dim >= 2
+            && plans.physical_wall_masks.size() == active.size()) {
+            for (std::size_t b = 0; b < active.size(); ++b) {
+                const std::uint8_t mask = plans.physical_wall_masks[b];
+                if (mask == 0U) continue;
+                const auto post = arch::boundary::make_post_exchange_boundary_plan(
+                    *plans.builtin_boundary_input, mask);
+                for (const auto& phase : post.phases()) {
+                    std::set<std::tuple<int, int, int>> phase_dests;
+                    for (std::size_t idx = phase.first; idx < phase.first + phase.count; ++idx) {
+                        const auto& op = post.operations()[idx];
+                        if (!phase_dests.emplace(op.destination.i, op.destination.j, op.destination.k).second)
+                            throw std::invalid_argument("post-exchange boundary phase has duplicate writer");
+                        const unsigned char ok = read_logical(b, op.source.i, op.source.j, op.source.k);
+                        if (!ok)
+                            throw std::invalid_argument("post-exchange boundary reads unauthenticated ghost donor");
+                        mark_logical(b, op.destination.i, op.destination.j, op.destination.k, 1U);
+                    }
+                }
+            }
+        }
+
+        const int k_lo = dim == 3 ? -MAX_NG : 0;
+        const int k_hi = dim == 3 ? BLOCK_NZ + MAX_NG : 1;
+        const int j_lo = dim >= 2 ? -MAX_NG : 0;
+        const int j_hi = dim >= 2 ? BLOCK_NY + MAX_NG : 1;
+        for (std::size_t b = 0; b < active.size(); ++b) {
+            for (int lk = k_lo; lk < k_hi; ++lk) {
+                for (int lj = j_lo; lj < j_hi; ++lj) {
+                    for (int li = -MAX_NG; li < BLOCK_NX + MAX_NG; ++li) {
+                        if (!read_logical(b, li, lj, lk)) {
+                            throw std::invalid_argument(
+                                "AMR ghost coverage gap detected at block "
+                                + std::to_string(active[b]) + " cell ("
+                                + std::to_string(li) + "," + std::to_string(lj)
+                                + "," + std::to_string(lk) + ")");
+                        }
+                    }
+                }
+            }
+        }
     }
 
 private:
@@ -699,8 +1181,18 @@ private:
     mutable std::unique_ptr<CachedPlans> cached_plans_;
     mutable std::size_t cache_builds_ = 0, cache_hits_ = 0;
     mutable std::vector<std::optional<HostCompiledSameLevelExchangePlan>> host_compiled_;
+    mutable std::map<std::uint8_t, std::optional<arch::boundary::host::HostCompiledBoundaryPlan>>
+        host_post_wall_compiled_;
     std::size_t host_cache_builds_ = 0;
     HostExchangeWorkspace host_workspace_;
+
+    static std::array<bool, 3> resolve_periodic_axes(
+        const std::shared_ptr<MemoryPool>& pool,
+        const std::shared_ptr<AmrTree>& tree, int dim)
+    {
+        if (tree->HasBoundaryMetadata()) return tree->PeriodicAxes();
+        return infer_periodic_axes(pool, tree, dim);
+    }
 
     static LogicalBlockKey logical_key(const Block& block, int dim)
     {
@@ -712,6 +1204,132 @@ private:
     {
         return {BLOCK_NX, dim >= 2 ? BLOCK_NY : 1,
                 dim == 3 ? BLOCK_NZ : 1};
+    }
+
+    static std::array<int, 3> root_block_extents(
+        const std::shared_ptr<AmrTree>& tree)
+    {
+        const Grid& root = tree->GetRootGrid();
+        return {std::max(1, root.nblockx1),
+                std::max(1, root.nblockx2),
+                std::max(1, root.nblockx3)};
+    }
+
+    static std::array<bool, 3> infer_periodic_axes(
+        const std::shared_ptr<MemoryPool>& pool,
+        const std::shared_ptr<AmrTree>& tree, int dim)
+    {
+        std::array<bool, 3> periodic{false, false, false};
+        std::array<bool, 3> seen{false, false, false};
+        for (const int id : tree->GetActiveBlocks()) {
+            const Block& b = pool->GetBlock(id);
+            const std::uint32_t coords[3]{
+                b.logical_x1, b.logical_x2, b.logical_x3};
+            for (int axis = 0; axis < dim; ++axis) {
+                if (!seen[axis] && coords[axis] == 0) {
+                    periodic[axis] = b.face_neighbors[2 * axis].count > 0;
+                    seen[axis] = true;
+                }
+            }
+            if (seen[0] && (dim < 2 || seen[1]) && (dim < 3 || seen[2])) {
+                break;
+            }
+        }
+        return periodic;
+    }
+
+    static std::array<int, 3> periodic_level_extents(
+        const std::shared_ptr<AmrTree>& tree, int level, int dim,
+        const std::array<bool, 3>& periodic)
+    {
+        const auto root = root_block_extents(tree);
+        std::array<int, 3> extents{0, 0, 0};
+        for (int axis = 0; axis < dim; ++axis) {
+            if (periodic[axis]) extents[axis] = root[axis] << level;
+        }
+        return extents;
+    }
+
+    static bool wrap_logical_coordinate(
+        int value, int extent, bool is_periodic, int& wrapped) noexcept
+    {
+        if (value >= 0 && value < extent) {
+            wrapped = value;
+            return true;
+        }
+        if (!is_periodic || extent <= 0) return false;
+        wrapped = value % extent;
+        if (wrapped < 0) wrapped += extent;
+        return true;
+    }
+
+    static std::pair<LogicalAmrBox, LogicalAmrBox>
+    coarse_offset_injection_boxes(
+        const std::array<int, 3>& offset,
+        const std::array<std::uint32_t, 3>& target_fine_logical,
+        int dim)
+    {
+        const auto active = active_extents(dim);
+        constexpr int coarse_cells = (MAX_NG + 1) / 2;
+        LogicalAmrBox source{};
+        LogicalAmrBox destination{};
+        for (int axis = 0; axis < 3; ++axis) {
+            if (axis >= dim) {
+                source.first[axis] = destination.first[axis] = 0;
+                source.extent[axis] = destination.extent[axis] = 1;
+                continue;
+            }
+            const int half = active[axis] / 2;
+            const int quadrant = static_cast<int>(target_fine_logical[axis] & 1U);
+            if (offset[axis] == 0) {
+                source.first[axis] = quadrant * half;
+                source.extent[axis] = static_cast<std::uint32_t>(half);
+                destination.first[axis] = 0;
+                destination.extent[axis] = static_cast<std::uint32_t>(active[axis]);
+            } else if (offset[axis] > 0) {
+                source.first[axis] = quadrant * half;
+                source.extent[axis] = coarse_cells;
+                destination.first[axis] = active[axis];
+                destination.extent[axis] = MAX_NG;
+            } else {
+                source.first[axis] = (quadrant + 1) * half - coarse_cells;
+                source.extent[axis] = coarse_cells;
+                destination.first[axis] = -MAX_NG;
+                destination.extent[axis] = MAX_NG;
+            }
+        }
+        return {source, destination};
+    }
+
+    static std::pair<LogicalAmrBox, LogicalAmrBox>
+    fine_offset_average_boxes(
+        const Block& fine, const std::array<int, 3>& offset, int dim)
+    {
+        const auto active = active_extents(dim);
+        LogicalAmrBox source{};
+        LogicalAmrBox destination{};
+        for (int axis = 0; axis < 3; ++axis) {
+            if (axis >= dim) {
+                source.first[axis] = destination.first[axis] = 0;
+                source.extent[axis] = destination.extent[axis] = 1;
+            } else if (offset[axis] != 0) {
+                const bool upper = offset[axis] > 0;
+                source.first[axis] = upper ? 0 : active[axis] - 2 * MAX_NG;
+                source.extent[axis] = 2 * MAX_NG;
+                destination.first[axis] = upper ? active[axis] : -MAX_NG;
+                destination.extent[axis] = MAX_NG;
+            } else {
+                const std::uint32_t logical = axis == 0
+                    ? fine.logical_x1
+                    : axis == 1 ? fine.logical_x2 : fine.logical_x3;
+                source.first[axis] = 0;
+                source.extent[axis] = static_cast<std::uint32_t>(active[axis]);
+                destination.first[axis] = static_cast<std::int32_t>(
+                    (logical & 1U) * static_cast<std::uint32_t>(active[axis] / 2));
+                destination.extent[axis] = static_cast<std::uint32_t>(active[axis] / 2);
+            }
+        }
+        return {source, destination};
     }
 
     static std::pair<LogicalAmrBox, LogicalAmrBox>

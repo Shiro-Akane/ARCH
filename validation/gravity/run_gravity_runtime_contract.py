@@ -29,7 +29,7 @@ headers=["tools/validation_fixture_build.py",
          "src/driver/schedule/StageScheduler.h","src/numerics/curvilinear/GridMetrics.h",
          "src/physics/boundary/PhysicalBoundaryHandler.h","src/amr/elliptic/EllipticMeshAdapter.h"]
 rkl_headers=["src/numerics/diffusion/"+name for name in
-    ["DiffDispatch.h","DiffusionAMRStages.h"]]
+    ["DiffFluxMath.h","DiffusionAMRStages.h"]]
 exe,build_record,frozen=build_cpu_fixture(build=build,output=out,source=root/source,
     executable_name="gravity-runtime-contract",owner_sources=owners,
     observed_headers=headers+rkl_headers+grav_sources,compile_recipe="production")

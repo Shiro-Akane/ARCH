@@ -11,12 +11,36 @@
 #include "driver/runtime/TopologyIdentityRegistry.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
+#include <new>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <vector>
+
+// Inject one allocation failure on this test thread. The sweep covers the
+// real vector/string operations, including those before a pool guard exists.
+namespace {
+thread_local int allocations_before_failure = -1;
+}
+
+void* operator new(std::size_t size)
+{
+    if (allocations_before_failure == 0) {
+        allocations_before_failure = -1;
+        throw std::bad_alloc{};
+    }
+    if (allocations_before_failure > 0) --allocations_before_failure;
+    if (void* ptr = std::malloc(size ? size : 1)) return ptr;
+    throw std::bad_alloc{};
+}
+
+void operator delete(void* ptr) noexcept { std::free(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
 
 static_assert(!std::is_copy_constructible_v<amr::TopologyTransaction>);
 static_assert(!std::is_copy_assignable_v<amr::TopologyTransaction>);
@@ -464,6 +488,133 @@ std::vector<arch::topology::TopologyObservation> observe_tree(
     return observations;
 }
 
+void test_morton_lookup_limits()
+{
+    auto config = regrid_config(0.1);
+    config.grid.nblockx1 = 3;
+    config.amr.lrefinemax = amr::kMaxRefinementLevel;
+    // Refine towards x=0 to L15 and split the rightmost root once. The
+    // middle L0 leaf must see the two adjacent L1 children, even though
+    // unrelated L15 leaves have the keys produced by masking L-1 probes.
+    std::vector<int> levels{0, 1, 1, 1};
+    std::vector<std::uint32_t> x{1, 1, 4, 5};
+    for (int level = 2; level <= config.amr.lrefinemax; ++level) {
+        levels.push_back(level);
+        x.push_back(1);
+    }
+    levels.push_back(config.amr.lrefinemax);
+    x.push_back(0);
+    const std::vector<std::uint32_t> zero(levels.size(), 0);
+    config.grid.amr_max_blocks = static_cast<int>(levels.size());
+    auto pool = std::make_shared<amr::MemoryPool>(config.grid.amr_max_blocks, 1);
+    amr::AmrTree tree(pool);
+    tree.LoadLeafGrid(config, 0, levels, x, zero, zero);
+    const int middle = tree.FindBlock(0, 1, 0, 0);
+    expect(middle >= 0 && tree.FindBlock(config.amr.lrefinemax, 0, 0, 0) >= 0,
+           "Morton endpoint fixture lost a valid leaf");
+    const auto& block = pool->GetBlock(middle);
+    for (int face = 0; face < 2; ++face) {
+        const int expected = tree.FindBlock(1, face == 0 ? 1u : 4u, 0, 0);
+        const auto& neighbour = block.face_neighbors[face];
+        expect(expected >= 0 && neighbour.count == 1 && neighbour.level_diff == 1
+                   && neighbour.ids[0] == expected && block.grid.amr_coarse_fine_face[face],
+               "L0 face bound to a distant leaf through a masked Morton level");
+    }
+    constexpr auto overflow = amr::kMortonCoordinateMask + 1u;
+    expect(tree.FindBlock(-1, 0, 0, 0) == -1
+               && tree.FindBlock(config.amr.lrefinemax + 1, 1, 0, 0) == -1
+               && tree.FindBlock(0, overflow + 1, 0, 0) == -1
+               && tree.FindBlock(0, 1, overflow, 0) == -1
+               && tree.FindBlock(0, 1, 0, overflow) == -1,
+           "out-of-range Morton lookup aliased an active block");
+}
+
+void test_leaf_load_failure_rollback()
+{
+    auto original = regrid_config(0.1);
+    original.grid.nblockx1 = 2;
+    original.grid.amr_max_blocks = 3;
+    auto next = original;
+    next.grid.x1_max = 2.0;
+    next.grid.x1l_boundary_type = next.grid.x1r_boundary_type = "periodic";
+    // General topology callers may supply an unsorted partition. This one
+    // needs the single free slot and both currently occupied slots.
+    const std::vector<int> levels{1, 1, 0};
+    const std::vector<std::uint32_t> x{0, 1, 1}, zero(3, 0);
+
+    for (int fail_at = 0; ; ++fail_at) {
+        auto pool = std::make_shared<amr::MemoryPool>(3, 1);
+        amr::AmrTree tree(pool);
+        tree.InitRootGrid(original, 1);
+        const auto old = tree.GetActiveBlocks();
+        const auto names = tree.OuterBoundaryNames();
+        for (const int id : old) {
+            auto& b = pool->GetBlock(id);
+            b.fluid_state.rho.front() = 10. + id;
+            b.state_next.eng.front() = 20. + id;
+            b.state_scratch.X(0, 0) = 30. + id;
+        }
+        const auto check_unchanged = [&] {
+            expect(tree.ConsumeDeferredInitialRefinement() == 1,
+                   "rejected leaf load lost the original pending refinement");
+            expect(tree.GetActiveBlocks() == old && pool->GetNumActiveBlocks() == 2
+                       && tree.GetRootGrid().x1_max == original.grid.x1_max
+                       && tree.OuterBoundaryNames() == names && !tree.PeriodicAxes()[0],
+                   "rejected leaf load modified the root, boundaries or live set");
+            for (const int id : old) {
+                const auto& b = pool->GetBlock(id);
+                expect(b.id == id && b.active && b.level == 0 && b.active_index == id
+                           && b.face_neighbors[1 - id].count == 1
+                           && b.face_neighbors[1 - id].ids[0] == 1 - id
+                           && b.fluid_state.rho.front() == 10. + id
+                           && b.state_next.eng.front() == 20. + id
+                           && b.state_scratch.X(0, 0) == 30. + id,
+                       "rejected leaf load damaged neighbours or a state slot");
+            }
+            expect(!pool->GetBlock(2).active && pool->GetBlock(2).id == 2,
+                   "failed allocation left the free block marked live");
+            const int available = pool->AllocateBlock();
+            expect(available == 2 && pool->GetNumActiveBlocks() == 3,
+                   "failed allocation did not return the last slot");
+            pool->FreeBlock(available);
+        };
+
+        if (fail_at == 0) {
+            tree.DeferInitialRefinement(1);
+            expect_rejected([&] {
+                tree.LoadLeafGrid(next, std::numeric_limits<int>::max(), levels, x, zero, zero);
+            }, "unrepresentable species allocation was accepted");
+            check_unchanged();
+        }
+        tree.DeferInitialRefinement(1);
+        allocations_before_failure = fail_at;
+        try {
+            tree.LoadLeafGrid(next, 2, levels, x, zero, zero);
+        } catch (const std::bad_alloc&) {
+            if (allocations_before_failure != -1) {
+                allocations_before_failure = -1;
+                throw; // A genuine allocation failure outside the injection.
+            }
+            check_unchanged();
+            continue;
+        }
+        allocations_before_failure = -1;
+        expect(tree.ConsumeDeferredInitialRefinement() == 0,
+               "successful leaf load retained a stale initial refinement");
+        expect(fail_at > 0 && pool->GetNumActiveBlocks() == 3
+                   && tree.GetActiveBlocks().size() == 3 && tree.PeriodicAxes()[0]
+                   && tree.GetRootGrid().x1_max == next.grid.x1_max,
+               "live replacement did not publish all three leaves");
+        const auto& coarse = pool->GetBlock(tree.GetActiveBlocks().front());
+        expect(coarse.level == 0 && coarse.logical_x1 == 1
+                   && coarse.face_neighbors[0].level_diff == 1
+                   && coarse.face_neighbors[1].level_diff == 1
+                   && coarse.fluid_state.GetNumSpecies() == 2,
+               "mixed-level load lost Morton sorting, periodicity or species");
+        break;
+    }
+}
+
 void test_staged_allocation_failure_rollback()
 {
     using arch::topology::TopologyDomainBounds;
@@ -709,6 +860,8 @@ int main()
         test_dimension_plan_cardinality();
         test_device_migration_metadata_rollback();
         test_prepared_regrid_commit_and_abort();
+        test_morton_lookup_limits();
+        test_leaf_load_failure_rollback();
         test_staged_allocation_failure_rollback();
         test_identity_and_residency_rollback();
         std::cout << "TOPOLOGY_TRANSACTION_PASS\n";

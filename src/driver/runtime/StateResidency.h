@@ -250,6 +250,20 @@ public:
         entry.coherence.ghost_source_version = {};
     }
 
+    // A boundary refill may overwrite the old strip before a callback fails.
+    // Retain its completion high-water mark and the exact interior identity.
+    void invalidate_ghost(StateKey key, ExecutionSide side, StateVersion source_version)
+    {
+        if (snapshot_owner_ && side != snapshot_owner_->side_)
+            throw std::logic_error("Metadata snapshot excludes writing from the other side");
+        validate_side(side);
+        auto& slot = require_entry(key).coherence;
+        require_slot_without_pending(slot);
+        require_region_readable(slot.interior, side, source_version);
+        slot.ghost = invalid_region();
+        slot.ghost_source_version = {};
+    }
+
     void publish_ghost(StateKey key, ExecutionSide side,
                        StateVersion source_version,
                        CompletionToken completed_operation)
@@ -491,6 +505,29 @@ public:
     void restore_metadata_snapshot_noexcept(MetadataSnapshot& snapshot) noexcept {
         if(snapshot_owner_!=&snapshot)std::terminate();
         blocks_.swap(snapshot.records_);active_epoch_=snapshot.epoch_;
+    }
+    /**
+     * Restore all prepared records, retired UID tombstones, and token watermarks
+     * in-place for a same-epoch macro-step retry without releasing the active
+     * snapshot lease or performing any heap allocation or hash-table rehash.
+     */
+    void restore_metadata_snapshot_for_retry_noexcept(
+        const MetadataSnapshot& snapshot) noexcept
+    {
+        static_assert(std::is_trivially_copyable_v<BlockRecord>);
+        if (snapshot_owner_ != &snapshot
+            || snapshot.owner_ != this
+            || (snapshot.side_ != ExecutionSide::Host
+                && snapshot.side_ != ExecutionSide::Device)
+            || active_epoch_ != snapshot.epoch_
+            || blocks_.size() != snapshot.records_.size()) {
+            std::terminate();
+        }
+        for (const auto& [uid, saved_record] : snapshot.records_) {
+            const auto found = blocks_.find(uid);
+            if (found == blocks_.end()) std::terminate();
+            found->second = saved_record;
+        }
     }
     /** Release only the exact leased backup while its lifetime still covers this ledger. */
     void release_metadata_snapshot(const MetadataSnapshot& snapshot) noexcept {

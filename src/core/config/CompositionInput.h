@@ -8,7 +8,7 @@
  */
 #pragma once
 
-#include "core/config/InputResolution.h"
+#include "InputResolution.h"
 
 namespace arch::config {
 struct CompositionDeclaration {

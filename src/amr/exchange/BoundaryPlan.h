@@ -22,7 +22,7 @@
 #include <utility>
 #include <vector>
 
-#include "core/ArchPortability.h"
+#include "../../core/ArchPortability.h"
 
 namespace arch::boundary
 {
@@ -294,6 +294,8 @@ private:
     std::uint64_t fingerprint_{};
 
     friend BoundaryPlan make_boundary_plan(const BoundaryPlanInput&);
+    friend BoundaryPlan make_post_exchange_boundary_plan(
+        const BoundaryPlanInput&, std::uint8_t);
 };
 
 inline BoundaryPlan make_boundary_plan(const BoundaryPlanInput& input)
@@ -440,6 +442,210 @@ inline BoundaryPlan make_boundary_plan(const BoundaryPlanInput& input)
     hash.u32(input.ghost_depth);
     for (const auto face : input.faces)
         hash.byte(static_cast<std::uint8_t>(face));
+    for (const auto& phase : plan.phases_) {
+        hash.byte(static_cast<std::uint8_t>(phase.id));
+        hash.u64(static_cast<std::uint64_t>(phase.first));
+        hash.u64(static_cast<std::uint64_t>(phase.count));
+    }
+    for (const auto& operation : plan.operations_) {
+        hash.u64(operation.ordinal);
+        hash.i32(operation.source.i);
+        hash.i32(operation.source.j);
+        hash.i32(operation.source.k);
+        hash.i32(operation.destination.i);
+        hash.i32(operation.destination.j);
+        hash.i32(operation.destination.k);
+        hash.byte(static_cast<std::uint8_t>(operation.axis));
+        hash.byte(static_cast<std::uint8_t>(operation.side));
+        hash.byte(static_cast<std::uint8_t>(operation.phase));
+        hash.u32(operation.depth);
+        hash.byte(static_cast<std::uint8_t>(operation.type));
+        hash.i32(operation.weight.numerator);
+        hash.i32(operation.weight.denominator);
+        for (std::uint8_t field = 0;
+             field <= static_cast<std::uint8_t>(BoundaryFieldClass::AllSpecies);
+             ++field) {
+            const auto mapping = component_mapping(
+                operation, static_cast<BoundaryFieldClass>(field));
+            hash.byte(static_cast<std::uint8_t>(mapping.destination));
+            hash.byte(static_cast<std::uint8_t>(mapping.source));
+            hash.byte(static_cast<std::uint8_t>(mapping.sign));
+        }
+    }
+    plan.fingerprint_ = hash.value();
+    return plan;
+}
+
+/** Build a three-phase post-exchange boundary plan strictly for physical-wall
+ * corners and edges that intersect at least one non-wall (interior, periodic,
+ * or coordinate-seam) transverse ghost strip. Active outer-wall faces and pure
+ * outer-wall-to-outer-wall corners remain untouched.
+ */
+inline BoundaryPlan make_post_exchange_boundary_plan(
+    const BoundaryPlanInput& input, std::uint8_t physical_wall_mask)
+{
+    if (input.dimension < 1 || input.dimension > 3)
+        throw std::invalid_argument("Boundary dimension must be in [1,3]");
+    if (input.ghost_depth == 0)
+        throw std::invalid_argument("Boundary ghost depth must be positive");
+
+    for (int axis = 0; axis < 3; ++axis) {
+        const bool active = axis < input.dimension;
+        const auto extent = input.active_extent[axis];
+        if ((active && extent <= 0) || (!active && extent != 1))
+            throw std::invalid_argument("Noncanonical boundary active extent");
+        for (int side = 0; side < 2; ++side) {
+            const auto type = face_type(
+                input, static_cast<BoundaryAxis>(axis),
+                static_cast<BoundarySide>(side));
+            if (!detail::valid_boundary_type(type))
+                throw std::invalid_argument("Unknown boundary type");
+            if (active && type == BoundaryType::Inactive)
+                throw std::invalid_argument("Inactive type on active axis");
+            if (!active && type != BoundaryType::Inactive)
+                throw std::invalid_argument("Noncanonical inactive boundary face");
+            if (active && type != BoundaryType::Outflow
+                && input.ghost_depth > static_cast<std::uint32_t>(extent))
+                throw std::invalid_argument("Ghost depth exceeds mapped extent");
+        }
+        if (active) {
+            (void)detail::checked_destination_coordinate(
+                extent, input.ghost_depth, BoundarySide::Upper);
+        }
+    }
+
+    const auto is_wall = [&](int axis, int side) noexcept -> bool {
+        if (axis < 0 || axis >= input.dimension || side < 0 || side > 1)
+            return false;
+        const auto f = static_cast<std::size_t>(2 * axis + side);
+        if (input.faces[f] == BoundaryType::Periodic
+            || input.faces[f] == BoundaryType::Inactive)
+            return false;
+        return (physical_wall_mask & static_cast<std::uint8_t>(1U << f)) != 0U;
+    };
+    const auto is_type_i_ghost = [&](int axis, std::int32_t coord) noexcept -> bool {
+        if (axis >= input.dimension) return false;
+        if (coord < 0) return !is_wall(axis, 0);
+        if (coord >= input.active_extent[axis]) return !is_wall(axis, 1);
+        return false;
+    };
+    const auto allowed_transverse = [&](int axis, std::int32_t coord,
+                                        bool include_wall_ghosts) noexcept -> bool {
+        if (axis >= input.dimension) return coord == 0;
+        if (coord >= 0 && coord < input.active_extent[axis]) return true;
+        if (is_type_i_ghost(axis, coord)) return true;
+        if (!include_wall_ghosts) return false;
+        return (coord < 0 && is_wall(axis, 0))
+            || (coord >= input.active_extent[axis] && is_wall(axis, 1));
+    };
+
+    BoundaryPlan plan;
+    plan.input_ = input;
+    const auto phase_begin = [&](BoundaryPhaseId id) {
+        return BoundaryPhase{id, plan.operations_.size(), 0};
+    };
+    const auto append = [&](BoundaryAxis axis, BoundarySide side,
+                            BoundaryPhaseId phase, std::uint32_t depth,
+                            LogicalCellRef destination) {
+        const auto type = face_type(input, axis, side);
+        BoundaryOperation operation{};
+        operation.ordinal = plan.operations_.size();
+        operation.destination = destination;
+        operation.source = source_logical_cell(
+            input, axis, side, depth, destination);
+        operation.axis = axis;
+        operation.side = side;
+        operation.phase = phase;
+        operation.depth = depth;
+        operation.type = type;
+        operation.weight = {1, 1};
+        plan.operations_.push_back(operation);
+    };
+
+    const std::int32_t ng = static_cast<std::int32_t>(input.ghost_depth);
+    const std::int32_t min_i = -ng;
+    const std::int32_t max_i = input.active_extent[0] + ng;
+    const std::int32_t min_j = input.dimension >= 2 ? -ng : 0;
+    const std::int32_t max_j = input.dimension >= 2 ? input.active_extent[1] + ng : 1;
+    const std::int32_t min_k = input.dimension == 3 ? -ng : 0;
+    const std::int32_t max_k = input.dimension == 3 ? input.active_extent[2] + ng : 1;
+
+    plan.phases_[0] = phase_begin(BoundaryPhaseId::X);
+    if (input.dimension >= 2 && (is_wall(0, 0) || is_wall(0, 1))) {
+        for (std::int32_t k = min_k; k < max_k; ++k) {
+            if (!allowed_transverse(2, k, false)) continue;
+            for (std::int32_t j = min_j; j < max_j; ++j) {
+                if (!allowed_transverse(1, j, false)) continue;
+                if (!is_type_i_ghost(1, j) && !is_type_i_ghost(2, k)) continue;
+                for (std::uint32_t depth = 1; depth <= input.ghost_depth; ++depth) {
+                    for (int s = 0; s < 2; ++s) {
+                        if (!is_wall(0, s)) continue;
+                        const auto side = static_cast<BoundarySide>(s);
+                        LogicalCellRef destination{0, j, k};
+                        destination.i = detail::checked_destination_coordinate(
+                            input.active_extent[0], depth, side);
+                        append(BoundaryAxis::X1, side, BoundaryPhaseId::X,
+                               depth, destination);
+                    }
+                }
+            }
+        }
+    }
+    plan.phases_[0].count = plan.operations_.size() - plan.phases_[0].first;
+
+    plan.phases_[1] = phase_begin(BoundaryPhaseId::Y);
+    if (input.dimension >= 2 && (is_wall(1, 0) || is_wall(1, 1))) {
+        for (std::int32_t k = min_k; k < max_k; ++k) {
+            if (!allowed_transverse(2, k, false)) continue;
+            for (std::int32_t i = min_i; i < max_i; ++i) {
+                if (!allowed_transverse(0, i, true)) continue;
+                if (!is_type_i_ghost(0, i) && !is_type_i_ghost(2, k)) continue;
+                for (std::uint32_t depth = 1; depth <= input.ghost_depth; ++depth) {
+                    for (int s = 0; s < 2; ++s) {
+                        if (!is_wall(1, s)) continue;
+                        const auto side = static_cast<BoundarySide>(s);
+                        LogicalCellRef destination{i, 0, k};
+                        destination.j = detail::checked_destination_coordinate(
+                            input.active_extent[1], depth, side);
+                        append(BoundaryAxis::X2, side, BoundaryPhaseId::Y,
+                               depth, destination);
+                    }
+                }
+            }
+        }
+    }
+    plan.phases_[1].count = plan.operations_.size() - plan.phases_[1].first;
+
+    plan.phases_[2] = phase_begin(BoundaryPhaseId::Z);
+    if (input.dimension == 3 && (is_wall(2, 0) || is_wall(2, 1))) {
+        for (std::int32_t j = min_j; j < max_j; ++j) {
+            if (!allowed_transverse(1, j, true)) continue;
+            for (std::int32_t i = min_i; i < max_i; ++i) {
+                if (!allowed_transverse(0, i, true)) continue;
+                if (!is_type_i_ghost(0, i) && !is_type_i_ghost(1, j)) continue;
+                for (std::uint32_t depth = 1; depth <= input.ghost_depth; ++depth) {
+                    for (int s = 0; s < 2; ++s) {
+                        if (!is_wall(2, s)) continue;
+                        const auto side = static_cast<BoundarySide>(s);
+                        LogicalCellRef destination{i, j, 0};
+                        destination.k = detail::checked_destination_coordinate(
+                            input.active_extent[2], depth, side);
+                        append(BoundaryAxis::X3, side, BoundaryPhaseId::Z,
+                               depth, destination);
+                    }
+                }
+            }
+        }
+    }
+    plan.phases_[2].count = plan.operations_.size() - plan.phases_[2].first;
+
+    detail::Fingerprint hash;
+    hash.u32(2);
+    hash.i32(input.dimension);
+    hash.byte(physical_wall_mask);
+    for (const auto extent : input.active_extent) hash.i32(extent);
+    hash.u32(input.ghost_depth);
+    for (const auto face : input.faces) hash.byte(static_cast<std::uint8_t>(face));
     for (const auto& phase : plan.phases_) {
         hash.byte(static_cast<std::uint8_t>(phase.id));
         hash.u64(static_cast<std::uint64_t>(phase.first));

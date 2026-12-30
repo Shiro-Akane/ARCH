@@ -3,9 +3,9 @@
 This directory combines hydrodynamic flux divergence and physical sources into
 updates of a block's conserved state.
 
-- [TimeIntegratorEuler.h](TimeIntegratorEuler.h),
-  [TimeIntegratorRK2.h](TimeIntegratorRK2.h) and
-  [TimeIntegratorRK3.h](TimeIntegratorRK3.h) bind the hydro stage sequences.
+- [HostHydroIntegrator.h](HostHydroIntegrator.h) binds the shared Euler,
+  SSPRK2 and SSPRK3 hydro stage sequences (`SolverEuler`, `SolverRK2`,
+  `SolverRK3`).
 - [TimeIntegratorHelper.h](TimeIntegratorHelper.h) owns common cell divergence
   and host block operations.
 - [GeometricSources.h](../curvilinear/GeometricSources.h) owns curvilinear momentum sources.

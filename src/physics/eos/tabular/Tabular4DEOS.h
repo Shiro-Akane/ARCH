@@ -65,11 +65,11 @@ struct BasicTabular4DEOSView
         int irho, int itemperature, int ia, int iz) const
     {
         const std::size_t composition_count =
-            static_cast<std::size_t>(n_A) * n_Z;
+            static_cast<std::size_t>(n_A) * static_cast<std::size_t>(n_Z);
         return static_cast<std::size_t>(irho) *
                    static_cast<std::size_t>(n_T) * composition_count +
                static_cast<std::size_t>(itemperature) * composition_count +
-               static_cast<std::size_t>(ia) * n_Z +
+               static_cast<std::size_t>(ia) * static_cast<std::size_t>(n_Z) +
                static_cast<std::size_t>(iz);
     }
 
@@ -266,14 +266,14 @@ struct BasicTabular4DEOSView
 
     ARCH_INLINE double get_Abar(const double *Xi) const
     {
-        if (specs.count > 0)
+        if (specs.count > 0 && Xi != nullptr)
             return specs.calc_Abar(Xi);
         return strict_failure(tabular_eos::FreeEnergyStatus::invalid_native_domain);
     }
 
     ARCH_INLINE double get_Zbar(const double *Xi) const
     {
-        if (specs.count > 0)
+        if (specs.count > 0 && Xi != nullptr)
             return specs.calc_Zbar(Xi);
         return strict_failure(tabular_eos::FreeEnergyStatus::invalid_native_domain);
     }

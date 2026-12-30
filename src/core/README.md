@@ -1,6 +1,7 @@
 # Core services
 
-- [RuntimeParams.h](config/RuntimeParams.h) collects typed runtime settings.
+- [ConfigParser.h](config/ConfigParser.h) and [RuntimeParams.h](config/RuntimeParams.h) parse and collect typed runtime settings.
+- [PolicyIds.h](policy/PolicyIds.h) declares canonical policy enums, parser tokens and basic execution plan value records without pulling upper solver layers.
 - [ProblemRegistry.h](problem/ProblemRegistry.h), [ProblemHelper.h](problem/ProblemHelper.h) and
   [UserInterface.h](config/UserInterface.h) connect registered cases to initialization.
 - [ArchPortability.h](ArchPortability.h) owns host/device and inline annotations.

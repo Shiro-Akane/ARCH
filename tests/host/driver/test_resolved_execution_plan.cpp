@@ -11,7 +11,7 @@
 #include "driver/dispatch/capability/ResolvedExecutionPlan.h"
 #include "driver/dispatch/capability/RuntimeProbe.h"
 #include "numerics/burnsolver/BurnDispatch.h"
-#include "numerics/diffusion/DiffDispatch.h"
+#include "driver/schedule/StageScheduler.h"
 #include "physics/gravity/GravityDispatch.h"
 
 #include <cstdlib>
@@ -910,6 +910,73 @@ void test_nse_auto_resolution()
     }
 }
 
+template <class List, class CanonicalFn, class ParseFn>
+void verify_single_source_lexicon_family(
+    CanonicalFn&& core_canonical, ParseFn&& core_parse)
+{
+    []<class Id, UnknownPolicyBehavior Behavior, class... Registrations>(
+        TypeList<Id, Behavior, Registrations...>, auto&& canon_fn, auto&& parse_fn) {
+        (([&] {
+            using Reg = PolicyRegistration<Registrations>;
+            expect(!Reg::names.empty()
+                   && Reg::names[0] == canon_fn(Reg::id)
+                   && canonical_policy_name<List>(Reg::id) == canon_fn(Reg::id),
+                   "PolicyIds and PolicyDescriptor canonical names diverged");
+            for (const std::string_view alias : Reg::parse_names) {
+                const auto core_res = parse_fn(alias);
+                const auto reg_res = parse_registered_policy<List>(alias);
+                expect(core_res.ok && reg_res.ok
+                       && core_res.value == Reg::id && reg_res.value == Reg::id,
+                       "PolicyIds and PolicyDescriptor alias parsers diverged");
+            }
+        }()), ...);
+    }(List{}, std::forward<CanonicalFn>(core_canonical), std::forward<ParseFn>(core_parse));
+}
+
+void test_single_source_policy_lexicon_consistency()
+{
+    verify_single_source_lexicon_family<FluxPolicies>(
+        [](FluxId id) { return canonical_flux_name(id); },
+        [](std::string_view s) { return parse_flux_id(s); });
+    verify_single_source_lexicon_family<ReconstructionPolicies>(
+        [](ReconstructionId id) { return canonical_reconstruction_name(id); },
+        [](std::string_view s) { return parse_reconstruction_id(s); });
+    verify_single_source_lexicon_family<LimiterPolicies>(
+        [](LimiterId id) { return canonical_limiter_name(id); },
+        [](std::string_view s) { return parse_limiter_id(s); });
+    verify_single_source_lexicon_family<TimeIntegratorPolicies>(
+        [](TimeIntegratorId id) { return canonical_time_integrator_name(id); },
+        [](std::string_view s) { return parse_time_integrator_id(s); });
+    verify_single_source_lexicon_family<NetworkPolicies>(
+        [](NetworkId id) { return canonical_network_name(id); },
+        [](std::string_view s) { return parse_network_id(s); });
+    verify_single_source_lexicon_family<OdeSolverPolicies>(
+        [](OdeSolverId id) { return canonical_ode_solver_name(id); },
+        [](std::string_view s) { return parse_ode_solver_id(s); });
+    verify_single_source_lexicon_family<LinearSolverPolicies>(
+        [](LinearSolverId id) { return canonical_linear_solver_name(id); },
+        [](std::string_view s) { return parse_linear_solver_id(s); });
+    verify_single_source_lexicon_family<DiffusionIntegratorPolicies>(
+        [](DiffusionIntegratorId id) { return canonical_diffusion_integrator_name(id); },
+        [](std::string_view s) { return parse_diffusion_integrator_id(s); });
+
+    // Tabular EOS special contract: "tabular" is the rank-unresolved user input
+    // token, while "tabular3d"/"tabular4d" are diagnostic canonical names only.
+    expect(canonical_eos_name(EosId::Tabular3D) == "tabular3d"
+           && canonical_policy_name<EosPolicies>(EosId::Tabular3D) == "tabular3d"
+           && canonical_eos_name(EosId::Tabular4D) == "tabular4d"
+           && canonical_policy_name<EosPolicies>(EosId::Tabular4D) == "tabular4d",
+           "Tabular3D/4D canonical diagnostic names changed");
+    expect(is_valid_eos_option("tabular") && is_valid_eos_option("TABULAR")
+           && !is_valid_eos_option("tabular3d")
+           && !is_valid_eos_option("tabular4d"),
+           "Core EOS option validator must accept 'tabular' and reject 'tabular3d'/'tabular4d'");
+    expect(parse_registered_policy<EosPolicies>("tabular").ok
+           && !parse_registered_policy<EosPolicies>("tabular3d").ok
+           && !parse_registered_policy<EosPolicies>("tabular4d").ok,
+           "Dispatch EOS parser must accept 'tabular' and reject 'tabular3d'/'tabular4d'");
+}
+
 } // namespace
 
 int main()
@@ -920,5 +987,6 @@ int main()
     test_requirements();
     test_factory_routes_preserved();
     test_backend_aware_host_burn_handle();
+    test_single_source_policy_lexicon_consistency();
     std::cout << "resolved_execution_plan: ok\n";
 }

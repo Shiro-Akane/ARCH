@@ -86,7 +86,7 @@ __global__ void normalize_vector(int extent, const double* rhs,
     const auto lane = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     const auto stride = static_cast<std::size_t>(gridDim.x) * blockDim.x;
     for (auto row = lane; row < static_cast<std::size_t>(extent); row += stride)
-        if (!linalg::equilibrated_value(rhs[row], divisors[row], scaled_rhs[row]))
+        if (!linalg::equilibrated_vector_value(rhs[row], divisors[row], scaled_rhs[row]))
             atomicExch(invalid, 1);
 }
 

@@ -17,7 +17,9 @@
 
 #pragma once
 #include <functional>
+#include <optional>
 
+#include "driver/dispatch/capability/ResolvedExecutionPlan.h"
 #include "driver/runtime/StateResidency.h"
 #include "physics/boundary/BoundaryFlux.h"
 
@@ -49,6 +51,8 @@ struct StageDescriptor {
     bool refresh_ghost_after = false;
     // Time of the input state relative to the beginning of the Hydro step.
     double input_time_fraction = 0.0;
+    // Adjoint conservation gain of stage floor repairs in the final step state.
+    double repair_weight = 1.0;
 };
 
 /** Compare the complete prepared stage, keeping source quadrature separate from repair weights. */
@@ -91,27 +95,28 @@ inline HydroPlan make_hydro_plan(HydroMethod method)
     case HydroMethod::Euler:
         return {method,
                 {{1, StateSlot::Current, StateSlot::Current,
-                  StateSlot::Next, 0.0, 1.0, 1.0, true, false}},
+                  StateSlot::Next, 0.0, 1.0, 1.0, true, false, 0.0, 1.0}},
                 {StateSlot::Next, StateSlot::Current, StateSlot::Scratch},
                 true};
     case HydroMethod::RK2:
         return {method,
                 {{1, StateSlot::Current, StateSlot::Current,
-                  StateSlot::Scratch, 0.0, 1.0, 0.5, true, true},
+                  StateSlot::Scratch, 0.0, 1.0, 0.5, true, true, 0.0, 0.5},
                  {2, StateSlot::Current, StateSlot::Scratch,
-                  StateSlot::Next, 0.5, 0.5, 0.5, true, false, 1.0}},
+                  StateSlot::Next, 0.5, 0.5, 0.5, true, false, 1.0, 1.0}},
                 {StateSlot::Next, StateSlot::Current, StateSlot::Scratch},
                 true};
     case HydroMethod::RK3:
         return {method,
                 {{1, StateSlot::Current, StateSlot::Current,
-                  StateSlot::Scratch, 0.0, 1.0, 1.0 / 6.0, true, true},
+                  StateSlot::Scratch, 0.0, 1.0, 1.0 / 6.0, true, true, 0.0,
+                  1.0 / 6.0},
                  {2, StateSlot::Current, StateSlot::Scratch,
                   StateSlot::Next, 3.0 / 4.0, 1.0 / 4.0, 1.0 / 6.0,
-                  true, true, 1.0},
+                  true, true, 1.0, 2.0 / 3.0},
                  {3, StateSlot::Current, StateSlot::Next,
                   StateSlot::Scratch, 1.0 / 3.0, 2.0 / 3.0,
-                  2.0 / 3.0, true, false, 0.5}},
+                  2.0 / 3.0, true, false, 0.5, 1.0}},
                 {StateSlot::Scratch, StateSlot::Next, StateSlot::Current},
                 true};
     }
@@ -277,6 +282,7 @@ public:
     virtual void invalidate() const {}
     /** Existing services are not implicitly accepted as atomic source journals. */
     virtual bool supports_macro_step_journal(state::ExecutionSide) const noexcept { return false; }
+    virtual bool macro_step_journal_active() const noexcept { return false; }
     /** Candidate hook: fallible private journal allocation; never writes accepted fluid/owners. */
     virtual void begin_macro_step() {}
     /** Candidate hook: validate complete prepared frame/consumption, then append a tentative receipt. */
@@ -284,6 +290,8 @@ public:
     /** Candidate hooks: preallocated, noexcept publication or discard of only this owner's journal. */
     virtual void commit_macro_step() noexcept {}
     virtual void discard_macro_step() noexcept {}
+    /** Fallible normal-retry restoration before a rejected macro-step shrinks dt. */
+    virtual void rollback_macro_step_for_retry() { discard_macro_step(); }
 };
 
 struct StageExecutionContext {
@@ -349,6 +357,14 @@ inline const RklCompletedBoundaryFrame* current_rkl_completed_boundary() noexcep
 struct StageBinding {
     StageExecutionContext& context;
     std::span<const amr::BlockHandle> handles;
+
+    StageBinding(StageExecutionContext& execution_context,
+                 std::span<const amr::BlockHandle> active_handles)
+        : context(execution_context), handles(active_handles)
+    {
+        if (handles.empty())
+            throw std::invalid_argument("stage binding requires active handles");
+    }
 };
 
 namespace detail {
@@ -377,44 +393,7 @@ inline void require_timed_hydro_plan(const HydroPlan& plan)
         (void)hydro_output_time_fraction(plan.method, plan.stages[i]);
     }
 }
-inline thread_local StageBinding* active_stage_binding = nullptr;
 } // namespace detail
-
-class ScopedStageBinding {
-public:
-    explicit ScopedStageBinding(
-        StageExecutionContext& context,
-        std::span<const amr::BlockHandle> handles)
-        : binding_{context, handles}
-    {
-        if (handles.empty())
-            throw std::invalid_argument("stage binding requires active handles");
-        if (detail::active_stage_binding != nullptr)
-            throw std::logic_error("stage binding is already active");
-        detail::active_stage_binding = &binding_;
-    }
-
-    ScopedStageBinding(const ScopedStageBinding&) = delete;
-    ScopedStageBinding& operator=(const ScopedStageBinding&) = delete;
-    ScopedStageBinding(ScopedStageBinding&&) = delete;
-    ScopedStageBinding& operator=(ScopedStageBinding&&) = delete;
-
-    ~ScopedStageBinding()
-    {
-        if (detail::active_stage_binding == &binding_)
-            detail::active_stage_binding = nullptr;
-    }
-
-private:
-    StageBinding binding_;
-};
-
-inline const StageBinding& current_stage_binding()
-{
-    if (detail::active_stage_binding == nullptr)
-        throw std::logic_error("production stage scheduler is not bound");
-    return *detail::active_stage_binding;
-}
 
 struct StageExecutionResult {
     state::StateVersion version{};
@@ -1047,4 +1026,38 @@ state::CompletionToken complete_boundary(
         context, handles, slot, version, std::forward<Boundary>(boundary));
 }
 
+/** Map the resolved time-integrator identifier to the shared Hydro stage plan enum. */
+inline HydroMethod resolve_hydro_method(dispatch::TimeIntegratorId selected)
+{
+    switch (selected) {
+    case dispatch::TimeIntegratorId::Euler: return HydroMethod::Euler;
+    case dispatch::TimeIntegratorId::Rk2: return HydroMethod::RK2;
+    case dispatch::TimeIntegratorId::Rk3: return HydroMethod::RK3;
+    }
+    throw std::logic_error("Hydro received an invalid time integrator");
+}
+
+/** Map the resolved diffusion policy identifier to the shared RKL stage engine. */
+inline std::optional<RklMethod> resolve_rkl_method(
+    bool enabled, dispatch::DiffusionIntegratorId selected)
+{
+    using dispatch::DiffusionIntegratorId;
+    if (!enabled) {
+        if (selected != DiffusionIntegratorId::None)
+            throw std::logic_error("disabled diffusion received an active plan");
+        return std::nullopt;
+    }
+    switch (selected) {
+    case DiffusionIntegratorId::Rkl1: return RklMethod::RKL1;
+    case DiffusionIntegratorId::Rkl2: return RklMethod::RKL2;
+    case DiffusionIntegratorId::None:
+        throw std::logic_error("enabled diffusion received an inactive plan");
+    }
+    throw std::logic_error("enabled diffusion received an invalid resolved route");
+}
+
 } // namespace arch::scheduler
+
+namespace Numerics::Diffusion {
+using arch::scheduler::resolve_rkl_method;
+} // namespace Numerics::Diffusion

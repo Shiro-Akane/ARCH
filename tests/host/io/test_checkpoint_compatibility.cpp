@@ -6,8 +6,10 @@
  * and native mass fractions, including explicitly rejected incompatibilities.
  */
 #include "amr/AMRControl.h"
+#include "amr/topology/Morton.h"
 #include "core/config/ConfigValidation.h"
 #include "core/files/FileFingerprint.h"
+#include "driver/schedule/DriverControl.h"
 #include "io/IO.h"
 #include "numerics/curvilinear/GridMetrics.h"
 #include "io/chk/CheckpointCompatibility.h"
@@ -18,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -625,8 +628,21 @@ void test_host_restart(const std::filesystem::path& directory)
                                  active_config,species,identity);},
                     "restart accepted a changed Jeans resolution target");
 
-    amr::AMRControl restored(config.grid.amr_max_blocks, config.grid.dim);
+    // Cold restore can consume every slot. Repeat against that full live tree
+    // to exercise replacement without a second permanent hierarchy.
+    amr::AMRControl restored(static_cast<int>(checkpoint.levels.size()), config.grid.dim);
     RunState state;
+    read_chk(path.string(), restored, state, config, species, identity);
+    expect(restored.pool->GetNumActiveBlocks() == restored.pool->GetMaxBlocks(),
+           "full-capacity cold restart lost blocks");
+    auto& first_leaf = restored.pool->GetBlock(restored.tree->GetActiveBlocks().front());
+    const int first_cell = first_leaf.grid.GetIndex(first_leaf.grid.Is(), 0, 0);
+    expect(first_leaf.fluid_state.rho[first_cell] == checkpoint.rho[0]
+               && first_leaf.fluid_state.X(0, first_cell) == checkpoint.mass_fractions[0]
+               && state.step == checkpoint.step_count,
+           "full-capacity cold restart lost native state or controller");
+    first_leaf.fluid_state.rho[first_cell] = -1.0;
+    state.step = -1;
     read_chk(path.string(), restored, state, config, species, identity);
     const auto& leaves = restored.tree->GetActiveBlocks();
     expect(leaves.size() == checkpoint.levels.size(), "host restore changed leaf count");
@@ -670,6 +686,9 @@ void test_host_restart(const std::filesystem::path& directory)
     auto& original = protected_tree.pool->GetBlock(protected_tree.tree->GetActiveBlocks().front());
     std::fill(original.fluid_state.rho.begin(), original.fluid_state.rho.end(), 17.0);
     RunState protected_state = state;
+    protected_state.step = 41;
+    protected_state.repairs.values[0] = 3.;
+    protected_state.verified_eos_table_sha256 = "previous accepted table identity";
     const auto snapshot = [&] {
         const auto& ids = protected_tree.tree->GetActiveBlocks();
         expect(!ids.empty(), "rejected restart cleared live topology");
@@ -682,6 +701,7 @@ void test_host_restart(const std::filesystem::path& directory)
             protected_state.time, protected_state.step, protected_state.dt_old,
             protected_state.dt_burn, protected_state.chk_idx, protected_state.plt_idx,
             protected_state.has_timestep_state, protected_state.resume_after_regrid,
+            protected_state.repairs.values, protected_state.checkpoint_provenance_verified,
             protected_state.verified_eos_table_sha256);
     };
     const auto before = snapshot();
@@ -692,6 +712,49 @@ void test_host_restart(const std::filesystem::path& directory)
                                       config, species, expected); }, reason, diagnostic);
         expect(snapshot() == before, "rejected restart modified live state: " + reason);
     };
+    // Swap complete block records, including each species-major slab. The
+    // state and global integrals stay valid, but positional restore would
+    // assign every field to the opposite block after the tree sorted its IDs.
+    auto reversed = checkpoint;
+    std::swap(reversed.logical_x1[0], reversed.logical_x1[1]);
+    for (auto* values : {&reversed.rho, &reversed.mom_u, &reversed.mom_v,
+                         &reversed.mom_w, &reversed.eng, &reversed.enuc_rate,
+                         &reversed.rhoX, &reversed.mass_fractions}) {
+        for (size_t base = 0; base < values->size(); base += count) {
+            const auto first = values->begin() + base;
+            std::swap_ranges(first, first + checkpoint.cells_per_block,
+                             first + checkpoint.cells_per_block);
+        }
+    }
+    const auto canonical_digest = arch::core::file_sha256(path.string());
+    for (auto x : {std::uint32_t{0}, std::uint32_t{1}, amr::kMortonCoordinateMask + 3u}) {
+        auto invalid = reversed;
+        invalid.logical_x1[1] = x;
+        expect_rejected([&] { io::write_hdf5_chk_impl(path.string(), invalid); },
+                        "writer accepted a noncanonical block sequence", "Morton");
+        expect(arch::core::file_sha256(path.string()) == canonical_digest,
+               "rejected row order replaced the previous file");
+    }
+    {
+        HighFive::File file(path.string(), HighFive::File::ReadWrite);
+        file.getDataSet("Blocks/logical_x1").write(reversed.logical_x1);
+        file.getDataSet("Data/rho").write_raw(reversed.rho.data());
+        file.getDataSet("Data/mom_u").write_raw(reversed.mom_u.data());
+        file.getDataSet("Data/mom_v").write_raw(reversed.mom_v.data());
+        file.getDataSet("Data/mom_w").write_raw(reversed.mom_w.data());
+        file.getDataSet("Data/eng").write_raw(reversed.eng.data());
+        file.getDataSet("Data/enuc_rate").write_raw(reversed.enuc_rate.data());
+        file.getDataSet("Data/rhoX").write_raw(reversed.rhoX.data());
+        file.getDataSet("Data/X").write_raw(reversed.mass_fractions.data());
+    }
+    reject_unchanged(identity, "permuted checkpoint rows", "Morton");
+    {
+        HighFive::File file(path.string(), HighFive::File::ReadWrite);
+        file.getDataSet("Blocks/logical_x1").write(checkpoint.logical_x1);
+        file.getDataSet("Blocks/level").write(std::vector<int>{1, amr::kMaxRefinementLevel + 3});
+    }
+    reject_unchanged(identity, "unrepresentable checkpoint level", "Morton");
+
     // Actual HDF/read_chk path: missing/partial/future/RZ chart must reject
     // before replacing this populated live hierarchy or controller.
     for (int corruption = 0; corruption < 4; ++corruption) {
@@ -856,6 +919,26 @@ int main(int argc, char** argv)
             "legacy cylindrical two-dimensional checkpoint accepted");
         expect_rejected([&]{io::require_checkpoint_geometry_compatible(2,"cylindrical",{2,"axisymmetric-rz"});},
             "retired cylindrical two-dimensional checkpoint accepted");
+        {
+            // max_steps = 0 with tmax > 0 must immediately
+            // satisfy reached_step_limit() / is_finished() without advancing to tmax,
+            // while max_steps = -1 disables the step limit.
+            SimConfig zero_step_cfg;
+            zero_step_cfg.io.tmax = 10.0;
+            zero_step_cfg.io.max_steps = 0;
+            RunState fresh_start{};
+            SimulationController zero_ctrl(zero_step_cfg, fresh_start);
+            expect(zero_ctrl.reached_step_limit() && !zero_ctrl.reached_target_time()
+                       && zero_ctrl.is_finished(),
+                   "max_steps = 0 must finish immediately before entering macro steps");
+
+            SimConfig unlimited_cfg;
+            unlimited_cfg.io.tmax = 10.0;
+            unlimited_cfg.io.max_steps = -1;
+            SimulationController unlimited_ctrl(unlimited_cfg, fresh_start);
+            expect(!unlimited_ctrl.reached_step_limit() && !unlimited_ctrl.is_finished(),
+                   "max_steps = -1 must remain disabled until tmax");
+        }
         std::cout << "checkpoint compatibility tests passed\n";
         return 0;
     } catch (const std::exception& error) {

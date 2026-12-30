@@ -10,7 +10,7 @@ export interface ConfigurationCondition {id:string;dependencies:string[];descrip
 export interface ConditionState {conditionId:string;state:'satisfied'|'not-applicable'|'unknown-dependency';missingDependencies:string[]}
 export interface SourceLocation {source:string;line:number;column:number;endColumn:number;rawValue:string|null}
 export interface StandardParameter {
- presentation?:{displayName:string;description:string;subgroup:string;enabledBy?:string;toggle?:{enabledWhen:'value > 0';offValue:number;enabledValueRequired:true;preserveUneditedInput:true}};
+ presentation?:{displayName:string;description:string;subgroup:string;enabledBy?:string;toggle?:{enabledWhen:'value > 0'|'value >= 0';offValue:number;enabledValueRequired:true;preserveUneditedInput:true}};
  key:string; type:'int'|'float'|'bool'|'string'|'expression'; group:string;
  caseId:string|null;usage:'simulation'|'verification';aliasOf?:never;
  allowedDefault:{value:ConfigurationScalar;source:'documented-default';evidence:string}|null;

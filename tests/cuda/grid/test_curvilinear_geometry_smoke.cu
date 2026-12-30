@@ -3,6 +3,8 @@
 #include "cuda/diffusion/DiffusionKernels.cuh"
 #include "cuda/hydro/kernels/HydroSourceKernels.cuh"
 #include "cuda/hydro/kernels/HydroFaceKernel.cuh"
+#include "numerics/diffusion/DiffFlux.h"
+#include "numerics/integrator/TimeIntegratorHelper.h"
 #include "physics/eos/IdealGas.h"
 #include "math/geometry/CurvilinearMetricCases.h"
 #include "math/geometry/ViscousGeometryCases.h"
@@ -831,6 +833,20 @@ int main()
         independent_metrics();
         independent_newtonian();
         analytic_geometry_examples();
+        const double south = arch::constants::math::pi;
+        for (double upper : {south, std::nextafter(south, 0.)}) {
+            Grid grid(amr::MAX_NG, 1., 2., upper == south ? 1.059 + (south-1.059)/2 : .95,
+                      upper, 0., 2*south);
+            grid.dim = 3;
+            grid.geometry = "spherical";
+            grid.InitializeTopology();
+            auto view = arch::cuda::make_device_grid_view(grid);
+            DeviceBuffer<double> metrics(7*view.total_size);
+            cache_metrics(view, metrics);
+            const int cell = view.index(view.is, view.je-1, view.ks);
+            const double area = metrics.download()[5*view.total_size + cell];
+            require(upper == south ? area == 0. : area > 0., "South pole and near-pole wall areas");
+        }
         pressure_balanced_curvilinear_divergence();
         viscous_diffusion_convergence();
         for (const char* geometry : {"cylindrical", "spherical"})

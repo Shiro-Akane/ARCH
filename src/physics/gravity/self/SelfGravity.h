@@ -42,13 +42,22 @@ struct GravityPatchView;
 
 class SelfGravity final : public IGravityPolicy {
 public:
-    explicit SelfGravity(GravityConfig config);
+    explicit SelfGravity(GravityConfig config,
+                         const arch::boundary::UserBoundarySelection* user_boundaries = nullptr);
     ~SelfGravity();
     /** Bind using the actual stage or restart time. */
     void bind(amr::EllipticMeshBinding binding, double time = 0.) const;
     arch::state::CompletionToken prepare(const GravitySolveRequest&) const;
     void invalidate() const noexcept;
     void clear_solver_initial_guess() const noexcept;
+    bool is_bound() const noexcept { return work_ != nullptr; }
+    void save_macro_step_state(amr::TopologyEpoch active_epoch) const;
+    void rollback_macro_step_for_retry() const;
+    void prepare_macro_step_commit() const;
+    void commit_macro_step_state() const noexcept;
+    /** Count completed rollback restorations of a rebuilt boundary operator. */
+    std::uint64_t reverted_boundary_rebuilds() const noexcept { return reverted_boundary_rebuilds_; }
+    void abort_macro_step_noexcept() const noexcept;
     void set_execution(std::shared_ptr<GravityExecution>) const;
     GravityPatchView patch_view(std::size_t block) const;
     std::size_t cell_count() const;
@@ -87,6 +96,13 @@ private:
     // field publication or the Poisson tolerance.
     mutable bool host_consumption_requested_ = false;
     mutable double host_consumption_dt_ = 0.;
+    mutable std::uint64_t high_water_generation_ = 0;
+    mutable std::uint64_t reverted_boundary_rebuilds_ = 0;
+    mutable bool macro_savepoint_active_ = false;
+    mutable bool macro_had_bound_epoch_ = false;
+    mutable amr::TopologyEpoch macro_saved_epoch_{};
+    mutable double macro_saved_boundary_time_ = 0.;
+    mutable std::unique_ptr<Workspace> macro_pre_rebuild_work_;
     // Immutable callback selection captured at construction and kept live for
     // every run; the referenced config/species outlive the simulation scope.
     arch::boundary::GravityBoundaryFunction user_callback_;

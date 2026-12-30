@@ -47,6 +47,8 @@ EllipticMeshBinding bind_elliptic_mesh(const AMRControl& control, const GridConf
     base.origin={config.x1_min,config.x2_min,config.x3_min};
     const double ends[]{config.x1_max,config.x2_max,config.x3_max};
     for (int a=0;a<base.dimension;++a) base.spacing[a]=(ends[a]-base.origin[a])/base.cells[a];
+    if (base.dimension==3 && base.geometry==arch::elliptic::Geometry::Spherical)
+        base.polar_upper=config.x2_max;
     arch::elliptic::validate_mesh(base);
     const auto& active=control.tree->GetActiveBlocks();
     if (active.size()!=handles.size() || handles.empty()) throw std::logic_error("Elliptic topology binding size mismatch");

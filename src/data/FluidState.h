@@ -114,7 +114,7 @@ struct FluidState
     // Allocate all fields for the requested block-local cell count.
     void Preallocate(int size)
     {
-        (void)CheckedSpeciesSize(n_species_, size);
+        const auto species_cells = CheckedSpeciesSize(n_species_, size);
         block_total_size_ = size;
         rho.assign(size, 0.0);
         mom_u.assign(size, 0.0);
@@ -122,11 +122,15 @@ struct FluidState
         mom_w.assign(size, 0.0);
         eng.assign(size, 0.0);
         enuc_rate.assign(size, 0.0);
+        mass_fractions.assign(species_cells, 0.0);
     }
 
-    // Reset to zero without reallocating
+    // Reset to zero and clear transient stage attachments without reallocating arrays.
     void Reset()
     {
+        diffusion_boundary.reset();
+        boundary_flux_capture.reset();
+        stage_repairs.reset(n_species_);
         std::fill(rho.begin(), rho.end(), 0.0);
         std::fill(mom_u.begin(), mom_u.end(), 0.0);
         std::fill(mom_v.begin(), mom_v.end(), 0.0);
@@ -140,11 +144,9 @@ struct FluidState
     void InitSpecies(int n_species)
     {
         const auto count = CheckedSpeciesSize(n_species, block_total_size_);
-        if (count > 0)
-        {
-            mass_fractions.assign(count, 0.0);
-        }
+        mass_fractions.assign(count, 0.0);
         n_species_ = n_species;
+        if (stage_repairs.species() != n_species) stage_repairs.reset(n_species);
     }
 
     int GetNumSpecies() const

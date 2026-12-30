@@ -11,12 +11,16 @@
 #include "amr/flux/AMRFluxRegistering.h"
 #include "amr/flux/FluxRegister.h"
 #include "amr/exchange/GhostExchange.h"
+#include "amr/exchange/HostBoundaryPlan.h"
+#include "amr/refinement/RefinementIndicatorMath.h"
 #include "amr/transfer/LimitedLinearProlongation.h"
 #include "amr/transfer/RegridTransferMath.h"
+#include "numerics/diffusion/NewtonianViscousStress.h"
 #include "numerics/reconstruction/AMRInterfaceStencil.h"
 #include "numerics/reconstruction/Reconstruction.h"
 #include "fixtures/amr/amr_composition_test_cases.h"
 #include "physics/eos/IdealGas.h"
+#include "fixtures/amr/sector_boundary.h"
 
 #include <algorithm>
 #include <bit>
@@ -1539,6 +1543,29 @@ void test_axisymmetric_coordinate_seam(bool mixed)
     std::cout<<"AXISYMMETRIC_SEAM mixed="<<mixed<<" transfers="<<plan.transfers.size()<<" PASS\n";
 }
 
+void test_sector_corners(amr::test::Sector sector)
+{
+    const auto config = amr::test::sector_config(sector);
+    const int dim = config.grid.dim;
+    amr::AMRControl control(12, dim);
+    amr::test::seed_sector(control, config);
+    const auto& active = control.tree->GetActiveBlocks();
+    std::vector<amr::BlockHandle> handles;
+    using namespace arch::boundary;
+    for (const int id : active) {
+        auto& b = control.pool->GetBlock(id);
+        handles.push_back({{static_cast<std::uint64_t>(id)+1},{1}});
+        const auto plan = make_boundary_plan(amr::make_builtin_boundary_plan_input(
+            dim, control.tree->OuterBoundaryNames()));
+        host::execute(host::compile(plan, host::make_canonical_layout(dim)), b.fluid_state);
+    }
+    control.ghost_exchange.ExecuteExchange(control.pool, control.tree, dim,
+        &amr::Block::fluid_state, handles);
+    amr::test::check_sector_corner(control, sector);
+    const auto& plans = control.ghost_exchange.GetPlans(control.pool, control.tree, dim, handles);
+    amr::GhostExchange::ValidateDomainGhostCoverage(plans, control.pool, control.tree, dim, handles);
+}
+
 void test_coordinate_seam_mapping()
 {
     // Spherical 2D polar Hydro may use a partial wedge with physical side
@@ -2146,6 +2173,572 @@ void test_axisymmetric_flux_moments()
     }
 }
 
+void test_multiface_coarse_fine_corner_and_edge_uniform_flow()
+{
+    using namespace arch::boundary;
+    constexpr double rho0 = 1.7;
+    constexpr double u0 = 0.45;
+    constexpr double v0 = -0.35;
+    constexpr double w0 = 0.25;
+    constexpr double eng0 = 12.5;
+    constexpr double x0 = 0.65;
+    constexpr double x1 = 0.35;
+
+    for (int dim : {2, 3}) {
+        for (const bool periodic : {true, false}) {
+            SimConfig config{};
+            config.grid.dim = dim;
+            config.grid.geometry = "cartesian";
+            config.grid.nblockx1 = 4;
+            config.grid.nblockx2 = 4;
+            config.grid.nblockx3 = dim == 3 ? 4 : 0;
+            config.grid.x1_min = 0.0; config.grid.x1_max = 4.0;
+            config.grid.x2_min = 0.0; config.grid.x2_max = 4.0;
+            config.grid.x3_min = 0.0; config.grid.x3_max = 4.0;
+            const std::string bc = periodic ? "periodic" : "reflecting";
+            config.grid.x1l_boundary_type = config.grid.x1r_boundary_type = bc;
+            config.grid.x2l_boundary_type = config.grid.x2r_boundary_type = bc;
+            config.grid.x3l_boundary_type = config.grid.x3r_boundary_type = bc;
+            config.grid.amr_max_blocks = 256;
+            config.amr.lrefinemin = 0;
+            config.amr.lrefinemax = 1;
+
+            // Build an interior L-shaped refined region inside [1..2]^dim so
+            // both convex and concave coarse-fine corners/edges sit strictly in
+            // the domain interior away from physical outer walls:
+            // Refine (1,1[,1]), (2,1[,1]), (1,2[,1]), leaving (2,2[,1]) coarse!
+            std::vector<int> levels;
+            std::vector<std::uint32_t> lx, ly, lz;
+            const int nz_root = dim == 3 ? 4 : 1;
+            for (int rk = 0; rk < nz_root; ++rk) {
+                for (int rj = 0; rj < 4; ++rj) {
+                    for (int ri = 0; ri < 4; ++ri) {
+                        const bool in_z = dim == 2 || rk == 1;
+                        const bool refine_l_shape = in_z
+                            && ((ri == 1 && rj == 1)
+                                || (ri == 2 && rj == 1)
+                                || (ri == 1 && rj == 2));
+                        if (!refine_l_shape) {
+                            levels.push_back(0);
+                            lx.push_back(static_cast<std::uint32_t>(ri));
+                            ly.push_back(static_cast<std::uint32_t>(rj));
+                            lz.push_back(static_cast<std::uint32_t>(rk));
+                        } else {
+                            const int cz_max = dim == 3 ? 2 : 1;
+                            for (int ck = 0; ck < cz_max; ++ck) {
+                                for (int cj = 0; cj < 2; ++cj) {
+                                    for (int ci = 0; ci < 2; ++ci) {
+                                        levels.push_back(1);
+                                        lx.push_back(static_cast<std::uint32_t>(2 * ri + ci));
+                                        ly.push_back(static_cast<std::uint32_t>(2 * rj + cj));
+                                        lz.push_back(static_cast<std::uint32_t>(
+                                            dim == 3 ? 2 * rk + ck : 0));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            amr::AMRControl control(256, dim);
+            control.tree->LoadLeafGrid(config, 2, levels, lx, ly, lz);
+            const auto& active = control.tree->GetActiveBlocks();
+
+            BoundaryPlanInput bc_input{};
+            bc_input.dimension = dim;
+            bc_input.active_extent = {amr::BLOCK_NX, amr::BLOCK_NY,
+                                      dim == 3 ? amr::BLOCK_NZ : 1};
+            bc_input.ghost_depth = amr::MAX_NG;
+            bc_input.faces.fill(BoundaryType::Inactive);
+            for (int f = 0; f < 2 * dim; ++f) {
+                bc_input.faces[f] = periodic
+                    ? BoundaryType::Periodic : BoundaryType::Reflecting;
+            }
+            const auto compiled_bc = host::compile(
+                make_boundary_plan(bc_input), host::make_canonical_layout(dim));
+
+            std::vector<amr::BlockHandle> handles;
+            handles.reserve(active.size());
+            for (std::size_t idx = 0; idx < active.size(); ++idx) {
+                handles.push_back({{500 + idx}, {91}});
+                auto& block = control.pool->GetBlock(active[idx]);
+                const auto& g = block.grid;
+                // Poison entire storage first, then set uniform oblique active interior,
+                // then run the global BoundaryPlan (writing negated -u0/-v0/-w0 on
+                // Reflecting or self-wrapped halos on Periodic, matching production).
+                std::fill(block.fluid_state.rho.begin(), block.fluid_state.rho.end(), -999.0);
+                for (int k = g.Ks(); k < g.Ke(); ++k) {
+                    for (int j = g.Js(); j < g.Je(); ++j) {
+                        for (int i = g.Is(); i < g.Ie(); ++i) {
+                            const int c = g.GetIndex(i, j, k);
+                            block.fluid_state.set(c, {rho0, rho0 * u0, rho0 * v0,
+                                                      dim == 3 ? rho0 * w0 : 0.0, eng0});
+                            block.fluid_state.enuc_rate[c] = 1.25;
+                            block.fluid_state.X(0, c) = x0;
+                            block.fluid_state.X(1, c) = x1;
+                        }
+                    }
+                }
+                host::execute(compiled_bc, block.fluid_state);
+            }
+            control.BindActiveHandles(handles);
+            control.ghost_exchange.ExecuteExchange(
+                control.pool, control.tree, dim, &amr::Block::fluid_state, handles);
+
+            int checked_interior_blocks = 0;
+            for (const int id : active) {
+                const auto& block = control.pool->GetBlock(id);
+                const auto& g = block.grid;
+                const int ext = 4 << block.level;
+                const bool interior_block = periodic
+                    || (block.logical_x1 > 0 && static_cast<int>(block.logical_x1) + 1 < ext
+                        && block.logical_x2 > 0 && static_cast<int>(block.logical_x2) + 1 < ext
+                        && (dim < 3 || (block.logical_x3 > 0
+                                        && static_cast<int>(block.logical_x3) + 1 < ext)));
+                if (!interior_block) continue;
+                ++checked_interior_blocks;
+
+                // Every single cell in [0..total_z, 0..total_y, 0..total_x) —
+                // including ALL 2D corners, 3D edges, and 3D corners — must hold
+                // the exact uniform oblique flow with zero fake Reflecting sign flips.
+                for (int k = 0; k < g.GetTotalZ(); ++k) {
+                    for (int j = 0; j < g.GetTotalY(); ++j) {
+                        for (int i = 0; i < g.GetTotalX(); ++i) {
+                            const int c = g.GetIndex(i, j, k);
+                            const auto& s = block.fluid_state;
+                            expect(std::abs(s.rho[c] - rho0) <= 1.0e-13
+                                   && std::abs(s.mom_u[c] - rho0 * u0) <= 1.0e-13
+                                   && std::abs(s.mom_v[c] - rho0 * v0) <= 1.0e-13
+                                   && std::abs(s.mom_w[c] - (dim == 3 ? rho0 * w0 : 0.0)) <= 1.0e-13
+                                   && std::abs(s.eng[c] - eng0) <= 1.0e-13
+                                   && std::abs(s.X(0, c) - x0) <= 1.0e-13
+                                   && std::abs(s.X(1, c) - x1) <= 1.0e-13,
+                                   "multiface coarse-fine corner/edge retained fake outer boundary value");
+                        }
+                    }
+                }
+
+                // Check VORT, DIVV, and Newtonian viscous stress tensor across
+                // active cells and single-layer normal ghosts (the exact domain
+                // read by Löhner indicators and viscous transverse face gradients).
+                const auto geom = GridMetrics::make_geometry_view(g);
+                const amr::indicator::VelocityView ux{block.fluid_state.mom_u.data(),
+                                                      block.fluid_state.rho.data(), 1.0e-12};
+                const amr::indicator::VelocityView uy{block.fluid_state.mom_v.data(),
+                                                      block.fluid_state.rho.data(), 1.0e-12};
+                const amr::indicator::VelocityView uz{block.fluid_state.mom_w.data(),
+                                                      block.fluid_state.rho.data(), 1.0e-12};
+                for (int k = (dim == 3 ? g.Ks() - 1 : 0); k < (dim == 3 ? g.Ke() + 1 : 1); ++k) {
+                    for (int j = g.Js() - 1; j < g.Je() + 1; ++j) {
+                        for (int i = g.Is() - 1; i < g.Ie() + 1; ++i) {
+                            const int outside = (i < g.Is() || i >= g.Ie())
+                                + (j < g.Js() || j >= g.Je())
+                                + (dim == 3 && (k < g.Ks() || k >= g.Ke()));
+                            if (outside > 1) continue;
+                            const auto diag = VelocityDiagnostics::evaluate(geom, ux, uy, uz, i, j, k);
+                            expect(std::isfinite(diag.vorticity) && std::abs(diag.vorticity) <= 1.0e-13
+                                   && std::isfinite(diag.divergence) && std::abs(diag.divergence) <= 1.0e-13,
+                                   "uniform oblique flow produced non-zero VORT/DIVV at AMR corner/edge");
+
+                            NewtonianViscousStress::VelocityGradient grad{};
+                            const int c = g.GetIndex(i, j, k);
+                            const int strides[3]{1, g.stride_y, g.stride_z};
+                            const double h[3]{g.dx1, g.dx2, g.dx3};
+                            for (int a = 0; a < dim; ++a) {
+                                grad[0 * 3 + a] = 0.5 * (ux[c + strides[a]] - ux[c - strides[a]]) / h[a];
+                                grad[1 * 3 + a] = 0.5 * (uy[c + strides[a]] - uy[c - strides[a]]) / h[a];
+                                grad[2 * 3 + a] = 0.5 * (uz[c + strides[a]] - uz[c - strides[a]]) / h[a];
+                            }
+                            NewtonianViscousStress::Tensor tau{};
+                            expect(NewtonianViscousStress::stress(grad, 0.1, tau),
+                                   "viscous stress evaluation failed at AMR corner/edge");
+                            for (const double component : tau) {
+                                expect(std::abs(component) <= 1.0e-13,
+                                       "uniform oblique flow produced non-zero viscous stress at AMR corner/edge");
+                            }
+                        }
+                    }
+                }
+            }
+            expect(checked_interior_blocks > 0, "interior L-shape fixture checked zero blocks");
+        }
+    }
+}
+
+void test_multilevel_moore_balance_load_atomicity_and_coverage()
+{
+    using namespace arch::boundary;
+    // 1. Atomic pre-validation on LoadLeafGrid: face-balanced 2D L0/L1/L1/L2
+    // diagonal jump (Delta L = 2 across corner) must be rejected WITHOUT
+    // mutating or freeing the existing active tree.
+    {
+        SimConfig cfg{};
+        cfg.grid.dim = 2;
+        cfg.grid.geometry = "cartesian";
+        cfg.grid.nblockx1 = 2;
+        cfg.grid.nblockx2 = 2;
+        cfg.grid.nblockx3 = 0;
+        cfg.grid.x1_min = 0.0; cfg.grid.x1_max = 2.0;
+        cfg.grid.x2_min = 0.0; cfg.grid.x2_max = 2.0;
+        cfg.grid.x1l_boundary_type = cfg.grid.x1r_boundary_type = "reflecting";
+        cfg.grid.x2l_boundary_type = cfg.grid.x2r_boundary_type = "reflecting";
+        cfg.grid.amr_max_blocks = 64;
+        cfg.amr.lrefinemin = 0;
+        cfg.amr.lrefinemax = 2;
+
+        amr::AMRControl control(64, 2);
+        control.tree->InitRootGrid(cfg, 1);
+        const auto old_active = control.tree->GetActiveBlocks();
+        expect(old_active.size() == 4, "expected 4 initial root blocks");
+        for (const int id : old_active) {
+            auto& b = control.pool->GetBlock(id);
+            std::fill(b.fluid_state.rho.begin(), b.fluid_state.rho.end(), 42.5);
+        }
+
+        // L0 at (0,0); L1 at (1,0)->{(2,0),(3,0),(2,1),(3,1)} and (0,1)->{(0,2),(1,2),(0,3),(1,3)};
+        // L2 at (1,1)->{(4..7, 4..7)}. Every face neighbor has |Delta L| <= 1,
+        // while (0,0) L0 and (4,4) L2 meet diagonally with Delta L = 2!
+        std::vector<int> bad_lv{0};
+        std::vector<std::uint32_t> bad_x{0}, bad_y{0}, bad_z{0};
+        for (int cy = 0; cy < 2; ++cy)
+            for (int cx = 0; cx < 2; ++cx) {
+                bad_lv.push_back(1);
+                bad_x.push_back(static_cast<std::uint32_t>(2 + cx));
+                bad_y.push_back(static_cast<std::uint32_t>(cy));
+                bad_z.push_back(0);
+            }
+        for (int cy = 0; cy < 2; ++cy)
+            for (int cx = 0; cx < 2; ++cx) {
+                bad_lv.push_back(1);
+                bad_x.push_back(static_cast<std::uint32_t>(cx));
+                bad_y.push_back(static_cast<std::uint32_t>(2 + cy));
+                bad_z.push_back(0);
+            }
+        for (int cy = 0; cy < 4; ++cy)
+            for (int cx = 0; cx < 4; ++cx) {
+                bad_lv.push_back(2);
+                bad_x.push_back(static_cast<std::uint32_t>(4 + cx));
+                bad_y.push_back(static_cast<std::uint32_t>(4 + cy));
+                bad_z.push_back(0);
+            }
+        expect_rejected(
+            [&] { control.tree->LoadLeafGrid(cfg, 1, bad_lv, bad_x, bad_y, bad_z); },
+            "LoadLeafGrid accepted face-balanced diagonal L0-L2 topology");
+        expect(control.tree->GetActiveBlocks() == old_active,
+               "failed LoadLeafGrid mutated existing active block set");
+        for (const int id : control.tree->GetActiveBlocks()) {
+            expect(control.pool->GetBlock(id).fluid_state.rho.front() == 42.5,
+                   "failed LoadLeafGrid corrupted existing active block state");
+        }
+    }
+
+    // 2. 2D & 3D lrefinemax = 3 dynamic Moore refinement, periodic wrap,
+    // diagonal sibling-merge veto, deterministic coverage verifier + negative
+    // hole/overlap controls, and poisoned-NaN uniform flow across ALL blocks.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    for (const int dim : {2, 3}) {
+        const int target_max_level = (dim == 2) ? 3 : 2;
+        for (const bool periodic : {true, false}) {
+            SimConfig cfg{};
+            cfg.grid.dim = dim;
+            cfg.grid.geometry = "cartesian";
+            cfg.grid.nblockx1 = 3;
+            cfg.grid.nblockx2 = 3;
+            cfg.grid.nblockx3 = dim == 3 ? 3 : 0;
+            cfg.grid.x1_min = 0.0; cfg.grid.x1_max = 3.0;
+            cfg.grid.x2_min = 0.0; cfg.grid.x2_max = 3.0;
+            cfg.grid.x3_min = 0.0; cfg.grid.x3_max = 3.0;
+            const std::string bc = periodic ? "periodic" : "outflow";
+            cfg.grid.x1l_boundary_type = cfg.grid.x1r_boundary_type = bc;
+            cfg.grid.x2l_boundary_type = cfg.grid.x2r_boundary_type = bc;
+            cfg.grid.x3l_boundary_type = cfg.grid.x3r_boundary_type = bc;
+            cfg.grid.amr_max_blocks = dim == 3 ? 512 : 192;
+            cfg.amr.lrefinemin = 0;
+            cfg.amr.lrefinemax = target_max_level;
+
+            amr::AMRControl control(cfg.grid.amr_max_blocks, dim);
+            control.tree->InitRootGrid(cfg, 1);
+
+            const auto fill_uniform = [&](double u, double v, double w) {
+                for (const int id : control.tree->GetActiveBlocks()) {
+                    auto& b = control.pool->GetBlock(id);
+                    const auto& g = b.grid;
+                    for (int k = g.Ks(); k < g.Ke(); ++k)
+                        for (int j = g.Js(); j < g.Je(); ++j)
+                            for (int i = g.Is(); i < g.Ie(); ++i) {
+                                const int c = g.GetIndex(i, j, k);
+                                b.fluid_state.set(c, {1.5, 1.5 * u, 1.5 * v,
+                                                      dim == 3 ? 1.5 * w : 0.0, 14.0});
+                                b.fluid_state.enuc_rate[c] = 0.5;
+                                b.fluid_state.X(0, c) = 1.0;
+                            }
+                }
+            };
+            const auto apply_manual_regrid = [&](auto&& flag_fn) {
+                fill_uniform(0.35, -0.25, 0.15);
+                auto prepared = control.tree->PrepareRegrid(
+                    cfg, {}, {}, [&]() {
+                        for (const int id : control.tree->GetActiveBlocks())
+                            control.pool->GetBlock(id).refine_flag = 0;
+                        flag_fn();
+                    });
+                if (!prepared.topology_changed()) {
+                    prepared.PublishNoChangeNoexcept();
+                    return false;
+                }
+                std::vector<amr::BlockHandle> old_h, new_h;
+                std::uint64_t uid = 1;
+                for (std::size_t i = 0; i < control.tree->GetActiveBlocks().size(); ++i)
+                    old_h.push_back({{uid++}, {1}});
+                for (std::size_t i = 0; i < prepared.proposed_active_blocks().size(); ++i)
+                    new_h.push_back({{uid++}, {2}});
+                prepared.BuildMigrationPlans(old_h, new_h, {1, {1}, {2}});
+                prepared.ExecuteMigration();
+                prepared.ActivateForFinalization();
+                prepared.PublishNoexcept();
+                prepared.ReleaseRetired();
+                return true;
+            };
+
+            // Refine corner (0,0[,0]) across passes up to target_max_level (L3 in 2D,
+            // L2 in 3D). On periodic domains, (0,0[,0]) wraps diagonally across
+            // (2,2[,2]), exercising multi-level periodic Moore propagation!
+            for (int target_lv = 0; target_lv < target_max_level; ++target_lv) {
+                expect(apply_manual_regrid([&]() {
+                    const int id = control.tree->FindBlock(target_lv, 0, 0, 0);
+                    expect(id >= 0, "missing corner leaf during multi-level refinement");
+                    control.pool->GetBlock(id).refine_flag = 1;
+                }), "expected refinement pass to change topology");
+            }
+
+            const auto snapshot_and_validate_tree = [&]() {
+                std::vector<int> lv;
+                std::vector<std::uint32_t> lx, ly, lz;
+                int max_seen = 0;
+                for (const int id : control.tree->GetActiveBlocks()) {
+                    const auto& b = control.pool->GetBlock(id);
+                    lv.push_back(b.level);
+                    lx.push_back(b.logical_x1);
+                    ly.push_back(b.logical_x2);
+                    lz.push_back(b.logical_x3);
+                    max_seen = std::max(max_seen, b.level);
+                }
+                expect(max_seen == target_max_level,
+                       "multi-level test did not reach target_max_level");
+                amr::AmrTree::ValidateLeafTopology(cfg, lv, lx, ly, lz);
+            };
+            snapshot_and_validate_tree();
+
+            // Request coarsening (refine_flag = -1) on ALL (target_max_level - 1) leaves
+            // while keeping finest leaves at flag = 0. Any family diagonally adjacent to
+            // target_max_level must be vetoed by RippleCheck()!
+            (void)apply_manual_regrid([&]() {
+                for (const int id : control.tree->GetActiveBlocks()) {
+                    auto& b = control.pool->GetBlock(id);
+                    if (b.level == target_max_level - 1) b.refine_flag = -1;
+                }
+            });
+            snapshot_and_validate_tree();
+
+            const auto& active = control.tree->GetActiveBlocks();
+            std::vector<amr::BlockHandle> handles;
+            handles.reserve(active.size());
+            for (std::size_t idx = 0; idx < active.size(); ++idx)
+                handles.push_back({{8000 + idx}, {33}});
+            control.BindActiveHandles(handles);
+
+            const auto plans = control.ghost_exchange.BuildPlans(
+                control.pool, control.tree, dim, handles);
+            amr::GhostExchange::ValidateDomainGhostCoverage(
+                plans, control.pool, control.tree, dim, handles);
+
+            // Negative control (a): remove a coarse-fine transfer -> verifier must reject hole!
+            {
+                auto hole_plans = plans;
+                expect(!hole_plans.coarse_fine.operations.empty(),
+                       "expected non-empty coarse-fine operations for hole negative control");
+                // Remove all field operations (7 = 6 conserved/enuc + 1 species) of the first box
+                // so at least one coarse-fine destination ghost cell remains uncovered!
+                const std::size_t stride = 7;
+                hole_plans.coarse_fine.operations.erase(
+                    hole_plans.coarse_fine.operations.begin(),
+                    hole_plans.coarse_fine.operations.begin() + static_cast<std::ptrdiff_t>(stride));
+                expect_rejected(
+                    [&] {
+                        amr::GhostExchange::ValidateDomainGhostCoverage(
+                            hole_plans, control.pool, control.tree, dim, handles);
+                    },
+                    "coverage verifier failed to reject missing coarse-fine ghost hole");
+            }
+
+            // Negative control (b): duplicate a coarse-fine transfer -> verifier must reject duplicate writer!
+            {
+                auto dup_plans = plans;
+                expect(!dup_plans.coarse_fine.operations.empty(),
+                       "expected non-empty coarse-fine operations in L0..L3 hierarchy");
+                const std::size_t stride = 7; // 6 conserved/enuc + 1 species
+                dup_plans.coarse_fine.operations.insert(
+                    dup_plans.coarse_fine.operations.end(),
+                    dup_plans.coarse_fine.operations.begin(),
+                    dup_plans.coarse_fine.operations.begin() + static_cast<std::ptrdiff_t>(stride));
+                expect_rejected(
+                    [&] {
+                        amr::GhostExchange::ValidateDomainGhostCoverage(
+                            dup_plans, control.pool, control.tree, dim, handles);
+                    },
+                    "coverage verifier failed to reject duplicate coarse-fine writer");
+            }
+
+            // Poison ALL cells (including ghosts of outer boundary blocks!) with NaN,
+            // fill active interiors with oblique uniform flow, run Stage 1 built-in
+            // boundary + ExecuteExchange, and verify every block's full halo and
+            // VORT/DIVV/viscous stress tensor!
+            const auto bc_in = amr::make_builtin_boundary_plan_input(
+                dim, control.tree->OuterBoundaryNames());
+            const auto compiled_bc = host::compile(
+                make_boundary_plan(bc_in), host::make_canonical_layout(dim));
+            constexpr double u0 = 0.35, v0 = -0.25, w0 = 0.15;
+            for (const int id : active) {
+                auto& b = control.pool->GetBlock(id);
+                const auto& g = b.grid;
+                std::fill(b.fluid_state.rho.begin(), b.fluid_state.rho.end(), nan);
+                std::fill(b.fluid_state.mom_u.begin(), b.fluid_state.mom_u.end(), nan);
+                std::fill(b.fluid_state.mom_v.begin(), b.fluid_state.mom_v.end(), nan);
+                std::fill(b.fluid_state.mom_w.begin(), b.fluid_state.mom_w.end(), nan);
+                std::fill(b.fluid_state.eng.begin(), b.fluid_state.eng.end(), nan);
+                for (int k = g.Ks(); k < g.Ke(); ++k)
+                    for (int j = g.Js(); j < g.Je(); ++j)
+                        for (int i = g.Is(); i < g.Ie(); ++i) {
+                            const int c = g.GetIndex(i, j, k);
+                            b.fluid_state.set(c, {1.5, 1.5 * u0, 1.5 * v0,
+                                                  dim == 3 ? 1.5 * w0 : 0.0, 14.0});
+                            b.fluid_state.enuc_rate[c] = 0.5;
+                            b.fluid_state.X(0, c) = 1.0;
+                        }
+                host::execute(compiled_bc, b.fluid_state);
+            }
+            control.ghost_exchange.ExecuteExchange(
+                control.pool, control.tree, dim, &amr::Block::fluid_state, handles);
+
+            for (const int id : active) {
+                const auto& b = control.pool->GetBlock(id);
+                const auto& g = b.grid;
+                for (int k = 0; k < g.GetTotalZ(); ++k)
+                    for (int j = 0; j < g.GetTotalY(); ++j)
+                        for (int i = 0; i < g.GetTotalX(); ++i) {
+                            const int c = g.GetIndex(i, j, k);
+                            const auto& s = b.fluid_state;
+                            expect(std::isfinite(s.rho[c]) && std::abs(s.rho[c] - 1.5) <= 1.0e-13
+                                   && std::abs(s.mom_u[c] - 1.5 * u0) <= 1.0e-13
+                                   && std::abs(s.mom_v[c] - 1.5 * v0) <= 1.0e-13
+                                   && std::abs(s.mom_w[c] - (dim == 3 ? 1.5 * w0 : 0.0)) <= 1.0e-13
+                                   && std::abs(s.eng[c] - 14.0) <= 1.0e-13,
+                                   "L0..L3 ghost halo retained NaN or wrong uniform value");
+                        }
+            }
+        }
+    }
+}
+
+void test_curvilinear_rigid_rotation_coarse_fine_seam()
+{
+    using namespace arch::boundary;
+    // Axisymmetric cylindrical 2D (r, z) domain: r in [0, 2], z in [0, 2],
+    // bottom root (0, 0) refined to L1 (4 leaves), top root (0, 1) coarse L0.
+    // Rigid-body rotation u_phi(r) = Omega * r and radial velocity u_r(r) = alpha * r
+    // require coordinate_seam_pre to flip u_r and u_phi across r = 0 BEFORE
+    // coarse-fine prolongation computes radial slopes on the coarse L0 block!
+    SimConfig cfg{};
+    cfg.grid.dim = 2;
+    cfg.grid.geometry = "cylindrical";
+    cfg.grid.nblockx1 = 1;
+    cfg.grid.nblockx2 = 2;
+    cfg.grid.nblockx3 = 0;
+    cfg.grid.x1_min = 0.0; cfg.grid.x1_max = 2.0;
+    cfg.grid.x2_min = 0.0; cfg.grid.x2_max = 2.0;
+    cfg.grid.x1l_boundary_type = "reflecting";
+    cfg.grid.x1r_boundary_type = "outflow";
+    cfg.grid.x2l_boundary_type = "outflow";
+    cfg.grid.x2r_boundary_type = "outflow";
+    cfg.grid.amr_max_blocks = 16;
+    cfg.amr.lrefinemin = 0;
+    cfg.amr.lrefinemax = 1;
+
+    amr::AMRControl control(16, 2);
+    control.tree->LoadLeafGrid(
+        cfg, 2,
+        {1, 1, 1, 1, 0},
+        {0, 1, 0, 1, 0},
+        {0, 0, 1, 1, 1},
+        {0, 0, 0, 0, 0});
+    const auto& active = control.tree->GetActiveBlocks();
+    std::vector<amr::BlockHandle> handles;
+    handles.reserve(active.size());
+
+    const auto bc_in = amr::make_builtin_boundary_plan_input(
+        2, control.tree->OuterBoundaryNames());
+    const auto compiled_bc = host::compile(
+        make_boundary_plan(bc_in), host::make_canonical_layout(2));
+
+    constexpr double rho0 = 2.0;
+    constexpr double alpha = -0.2;
+    constexpr double uz0 = 0.4;
+    constexpr double omega = 1.5;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    for (std::size_t idx = 0; idx < active.size(); ++idx) {
+        handles.push_back({{9100 + idx}, {44}});
+        auto& b = control.pool->GetBlock(active[idx]);
+        const auto& g = b.grid;
+        std::fill(b.fluid_state.rho.begin(), b.fluid_state.rho.end(), nan);
+        std::fill(b.fluid_state.mom_u.begin(), b.fluid_state.mom_u.end(), nan);
+        std::fill(b.fluid_state.mom_v.begin(), b.fluid_state.mom_v.end(), nan);
+        std::fill(b.fluid_state.mom_w.begin(), b.fluid_state.mom_w.end(), nan);
+        std::fill(b.fluid_state.eng.begin(), b.fluid_state.eng.end(), nan);
+        for (int j = g.Js(); j < g.Je(); ++j) {
+            for (int i = g.Is(); i < g.Ie(); ++i) {
+                const double r = g.GetCellCenterX(i);
+                const int c = g.GetIndex(i, j, 0);
+                b.fluid_state.set(c, {rho0, rho0 * alpha * r, rho0 * uz0,
+                                      rho0 * omega * r, 25.0});
+                b.fluid_state.enuc_rate[c] = 0.25;
+                b.fluid_state.X(0, c) = 0.7;
+                b.fluid_state.X(1, c) = 0.3;
+            }
+        }
+        host::execute(compiled_bc, b.fluid_state);
+    }
+    control.BindActiveHandles(handles);
+
+    const auto plans = control.ghost_exchange.BuildPlans(
+        control.pool, control.tree, 2, handles);
+    amr::GhostExchange::ValidateDomainGhostCoverage(
+        plans, control.pool, control.tree, 2, handles);
+
+    control.ghost_exchange.ExecuteExchange(
+        control.pool, control.tree, 2, &amr::Block::fluid_state, handles);
+
+    // Inspect the L1 axis-adjacent block (level=1, lx=0, ly=1) touching r=0 on -X
+    // and coarse L0 on +Y (axial z coarse-fine interface).
+    const int target_id = control.tree->FindBlock(1, 0, 1, 0);
+    expect(target_id >= 0, "missing L1 axis-adjacent coarse-fine leaf");
+    const auto& target = control.pool->GetBlock(target_id);
+    const auto& tg = target.grid;
+    for (int j = tg.Js() - 1; j < tg.GetTotalY(); ++j) {
+        for (int i = 0; i < tg.GetTotalX(); ++i) {
+            const double r = tg.GetCellCenterX(i);
+            const int c = tg.GetIndex(i, j, 0);
+            expect(std::isfinite(target.fluid_state.rho[c])
+                   && std::abs(target.fluid_state.rho[c] - rho0) <= 1.0e-13
+                   && std::abs(target.fluid_state.mom_u[c] - rho0 * alpha * r) <= 1.0e-13
+                   && std::abs(target.fluid_state.mom_v[c] - rho0 * uz0) <= 1.0e-13
+                   && std::abs(target.fluid_state.mom_w[c] - rho0 * omega * r) <= 1.0e-13,
+                   "cylindrical r=0 rigid-body rotation slope or seam corner drifted at axial coarse-fine interface");
+        }
+    }
+}
+
 } // namespace
 
 int main()
@@ -2164,9 +2757,13 @@ int main()
         test_host_exchange_cache_rebinding();
         test_mixed_level_and_coarse_fine_execution();
         test_coordinate_seam_mapping();
+        for (const auto sector : amr::test::sectors) test_sector_corners(sector);
         test_axisymmetric_regrid_moments();
         test_axisymmetric_host_ghost_moments();
         test_axisymmetric_flux_moments();
+        test_multiface_coarse_fine_corner_and_edge_uniform_flow();
+        test_multilevel_moore_balance_load_atomicity_and_coverage();
+        test_curvilinear_rigid_rotation_coarse_fine_seam();
         const auto ordinary = ordinary_plan();
         const auto migration = migration_plan();
         std::cout << "AMR_PLAN_CONTRACT_PASS ordinary="

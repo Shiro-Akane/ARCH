@@ -31,14 +31,20 @@ project(ArchHdf5Probe LANGUAGES C CXX)
 if(NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "ARCH desktop profiles require a native 64-bit compiler.")
 endif()
-find_package(HDF5 REQUIRED COMPONENTS CXX HL)
+find_package(HDF5 REQUIRED COMPONENTS C)
 find_package(KLU CONFIG QUIET)
 if(TARGET SuiteSparse::KLU OR TARGET KLU::KLU)
     file(WRITE "${CMAKE_BINARY_DIR}/klu-dir.txt" "${KLU_DIR}")
 endif()
 add_executable(hdf5-probe main.cpp)
 target_include_directories(hdf5-probe PRIVATE ${HDF5_INCLUDE_DIRS})
-target_link_libraries(hdf5-probe PRIVATE ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+if(TARGET HDF5::HDF5)
+    target_link_libraries(hdf5-probe PRIVATE HDF5::HDF5)
+elseif(HDF5_C_LIBRARIES)
+    target_link_libraries(hdf5-probe PRIVATE ${HDF5_C_LIBRARIES})
+else()
+    target_link_libraries(hdf5-probe PRIVATE ${HDF5_LIBRARIES})
+endif()
 list(GET HDF5_INCLUDE_DIRS 0 include_dir)
 string(REGEX REPLACE "/include(/hdf5/serial)?/?$" "" resolved_root "${include_dir}")
 file(WRITE "${CMAKE_BINARY_DIR}/resolved-root.txt" "${resolved_root}")
@@ -46,11 +52,11 @@ file(WRITE "${CMAKE_BINARY_DIR}/resolved-root.txt" "${resolved_root}")
 # from a particular installation's include directory layout.
 set(selected_paths "")
 foreach(directory IN LISTS HDF5_INCLUDE_DIRS)
-    if(EXISTS "${directory}/H5Cpp.h" OR EXISTS "${directory}/H5public.h" OR EXISTS "${directory}/H5LTpublic.h")
+    if(EXISTS "${directory}/H5public.h")
         string(APPEND selected_paths "${directory}\n")
     endif()
 endforeach()
-foreach(library IN LISTS HDF5_LIBRARIES HDF5_CXX_LIBRARIES HDF5_HL_LIBRARIES)
+foreach(library IN LISTS HDF5_LIBRARIES HDF5_C_LIBRARIES)
     if(TARGET "${library}")
         string(APPEND selected_paths "$<TARGET_FILE:${library}>\n")
         if(WIN32)
@@ -66,16 +72,17 @@ endforeach()
 file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/selected-paths.txt" CONTENT "${selected_paths}")
 ]=])
     file(WRITE "${probe}/source/main.cpp" [=[
-#include <H5Cpp.h>
-#include <H5LTpublic.h>
+#include <hdf5.h>
 #if defined(__MINGW32__) && !defined(_UCRT)
 #error "Select the GCC/UCRT64 runtime, not an MSVCRT MinGW installation."
 #endif
 int main() {
-    H5::CompType type(sizeof(double));
-    type.insertMember("value", 0, H5::PredType::NATIVE_DOUBLE);
-    auto volatile high_level = &H5LTget_dataset_ndims;
-    return high_level && H5Zfilter_avail(H5Z_FILTER_DEFLATE) > 0 ? 0 : 1;
+    if (H5open() < 0) return 1;
+    hid_t type = H5Tcreate(H5T_COMPOUND, sizeof(double));
+    if (type < 0) return 1;
+    if (H5Tinsert(type, "value", 0, H5T_NATIVE_DOUBLE) < 0) return 1;
+    if (H5Tclose(type) < 0) return 1;
+    return H5Zfilter_avail(H5Z_FILTER_DEFLATE) > 0 ? 0 : 1;
 }
 ]=])
     execute_process(COMMAND "${CMAKE_COMMAND}" -S "${probe}/source" -B "${probe}/build" -G Ninja
@@ -135,11 +142,11 @@ endfunction()
 function(arch_prepare_hdf5)
     arch_probe_hdf5("${HDF5_ROOT}")
     if(NOT arch_hdf5_ok AND HDF5_ROOT)
-        message(FATAL_ERROR "HDF5_ROOT failed native C++/HL/zlib validation. Check the selected compiler ABI and runtime libraries: ${arch_hdf5_probe}")
+        message(FATAL_ERROR "HDF5_ROOT failed native C/zlib validation. Check the selected compiler ABI and runtime libraries: ${arch_hdf5_probe}")
     endif()
     if(NOT arch_hdf5_ok)
         set(prefix "${arch_dependency_build}/hdf5")
-        if(EXISTS "${prefix}/include/H5Cpp.h")
+        if(EXISTS "${prefix}/include/H5public.h")
             arch_probe_hdf5("${prefix}")
         endif()
         if(NOT arch_hdf5_ok)
@@ -183,7 +190,7 @@ function(arch_prepare_hdf5)
             execute_process(COMMAND "${CMAKE_COMMAND}" -S "${ARCH_HDF5_SOURCE_DIR}" -B "${build}" -G Ninja
                 -C "${arch_compiler_cache}" -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX:PATH=${prefix}"
                 -DBUILD_SHARED_LIBS=ON -DBUILD_STATIC_LIBS=OFF -DBUILD_TESTING=OFF
-                -DHDF5_BUILD_CPP_LIB=ON -DHDF5_BUILD_HL_LIB=ON -DHDF5_BUILD_FORTRAN=OFF
+                -DHDF5_BUILD_CPP_LIB=OFF -DHDF5_BUILD_HL_LIB=OFF -DHDF5_BUILD_FORTRAN=OFF
                 -DHDF5_BUILD_TOOLS=OFF -DHDF5_BUILD_EXAMPLES=OFF -DHDF5_ENABLE_PARALLEL=OFF
                 -DHDF5_ENABLE_Z_LIB_SUPPORT=ON -DHDF5_ENABLE_SZIP_SUPPORT=OFF
                 -DHDF5_ENABLE_NONSTANDARD_FEATURE_FLOAT16=OFF -DHDF5_ALLOW_EXTERNAL_SUPPORT=TGZ
@@ -203,11 +210,11 @@ function(arch_prepare_hdf5)
             endif()
             arch_probe_hdf5("${prefix}")
             if(NOT arch_hdf5_ok)
-                message(FATAL_ERROR "Prepared HDF5 failed native C++/HL/zlib validation: ${arch_hdf5_probe}")
+                message(FATAL_ERROR "Prepared HDF5 failed native C/zlib validation: ${arch_hdf5_probe}")
             endif()
         endif()
     endif()
-    message(STATUS "Verified native HDF5 C++/HL with zlib: ${arch_hdf5_root}")
+    message(STATUS "Verified native HDF5 C with zlib: ${arch_hdf5_root}")
     list(APPEND ARCH_PREPARED_RUNTIME_DIRS "${arch_hdf5_root}/bin")
     list(REMOVE_DUPLICATES ARCH_PREPARED_RUNTIME_DIRS)
     set(ARCH_PREPARED_RUNTIME_DIRS "${ARCH_PREPARED_RUNTIME_DIRS}" PARENT_SCOPE)

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -41,6 +42,37 @@ inline void validate_shape(const HighFive::DataSet& dataset,
     }
 }
 
+inline std::size_t checked_table_element_count(
+    const std::vector<std::size_t>& expected_shape,
+    const std::string& name)
+{
+    constexpr std::size_t max_elements =
+        std::numeric_limits<std::size_t>::max() / sizeof(double);
+    std::size_t count = 1;
+    for (const std::size_t extent : expected_shape) {
+        if (extent > 0 && count > max_elements / extent) {
+            throw std::runtime_error(
+                "Tabular EOS dataset '" + name +
+                "' dimensions overflow host allocation limits");
+        }
+        count *= extent;
+    }
+    return count;
+}
+
+inline int checked_composition_product(int n_a, int n_z)
+{
+    if (n_a < 2 || n_z < 2) {
+        throw std::runtime_error(
+            "A 4D tabular EOS requires at least two points on every axis");
+    }
+    if (n_a > std::numeric_limits<int>::max() / n_z) {
+        throw std::runtime_error(
+            "Tabular4DEOS composition axis product n_A * n_Z overflows 32-bit int");
+    }
+    return n_a * n_z;
+}
+
 inline std::vector<double> read_table_field(
     const HighFive::File& file, const std::string& name,
     const std::vector<std::size_t>& expected_shape)
@@ -51,8 +83,7 @@ inline std::vector<double> read_table_field(
     }
     const HighFive::DataSet dataset = file.getDataSet(name);
     validate_shape(dataset, expected_shape, name);
-    std::size_t count = 1;
-    for (const std::size_t extent : expected_shape) count *= extent;
+    const std::size_t count = checked_table_element_count(expected_shape, name);
     std::vector<double> values(count);
     dataset.read(values.data());
     if (!std::all_of(values.begin(), values.end(),

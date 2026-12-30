@@ -24,21 +24,33 @@
 #include "physics/boundary/PhysicalBoundaryHandler.h"
 #include "amr/AMRControl.h"
 #include "driver/schedule/DriverControl.h"
+#include "driver/schedule/StageScheduler.h"
+#include "driver/stages/DriverMacroStep.h"
+#include "FakeBackend.h"
 #include "driver/stages/DriverStages.h"
-#include "numerics/diffusion/DiffDispatch.h"
+#if ARCH_CUDA_BUILD_ENABLED
+#include "cuda/runtime/CudaBackend.h"
+#include <cuda_runtime_api.h>
+#endif
+#include "numerics/burnsolver/BurnerHandle.h"
+#include "numerics/burnsolver/ode/ode_be-nr.h"
+#include "numerics/linalg/DenseWrap.h"
+#include "physics/network/iso7/NetIso7.h"
 #include "numerics/flux/FluxHLLC.h"
+#include "numerics/integrator/HostHydroIntegrator.h"
 #include "numerics/integrator/HydroSolverImpl.h"
-#include "numerics/integrator/TimeIntegratorEuler.h"
-#include "numerics/integrator/TimeIntegratorRK2.h"
-#include "numerics/integrator/TimeIntegratorRK3.h"
 #include "numerics/reconstruction/Reconstruction.h"
 #include "physics/boundary/BoundaryDiagnostics.h"
 #include "physics/boundary/UserBoundary.h"
 #include "physics/eos/IdealGas.h"
 #include "physics/gravity/GravityDispatch.h"
 #include "physics/gravity/GravityExecution.h"
+#include "physics/gravity/self/SelfGravity.h"
 #include "driver/stages/GravityStage.h"
 #include <filesystem>
+#include <functional>
+#include <fstream>
+#include <sstream>
 
 namespace {
 using namespace arch;
@@ -105,18 +117,18 @@ std::vector<FieldWitness> capture_fields(amr::AMRControl& c){
 }
 
 /** Execute production Euler with the actual Runtime-bound scheduler. */
-void selected_euler(amr::AMRControl& c,double dt,BCHandler& bc,
+void selected_euler(amr::AMRControl& c,double dt,BCHandler& bc,const scheduler::StageBinding& binding,
     const Physical::Gravity::IGravityPolicy* gravity,const Numerics::IHydroSolver* hydro,const NumericsConfig& n){
-    SolverEuler::solve(c,dt,bc,gravity,hydro,n);
+    SolverEuler::solve(c,dt,bc,binding,gravity,hydro,n);
 }
 /** Execute production SSPRK2 with the actual Runtime-bound scheduler. */
-void selected_rk2(amr::AMRControl& c,double dt,BCHandler& bc,
+void selected_rk2(amr::AMRControl& c,double dt,BCHandler& bc,const scheduler::StageBinding& binding,
     const Physical::Gravity::IGravityPolicy* gravity,const Numerics::IHydroSolver* hydro,const NumericsConfig& n){
-    SolverRK2::solve(c,dt,bc,gravity,hydro,n);
+    SolverRK2::solve(c,dt,bc,binding,gravity,hydro,n);
 }
-void selected_rk3(amr::AMRControl& c,double dt,BCHandler& bc,
+void selected_rk3(amr::AMRControl& c,double dt,BCHandler& bc,const scheduler::StageBinding& binding,
     const Physical::Gravity::IGravityPolicy* gravity,const Numerics::IHydroSolver* hydro,const NumericsConfig& n){
-    SolverRK3::solve(c,dt,bc,gravity,hydro,n);
+    SolverRK3::solve(c,dt,bc,binding,gravity,hydro,n);
 }
 /** Freeze a method-specific configuration before the Runtime borrows it. */
 SimConfig settings(dispatch::TimeIntegratorId method){
@@ -349,7 +361,6 @@ void ordinary_runtime_wall_routes() {
         dispatch::ResolvedExecutionPlan plan{};plan.time_integrator=method;
         driver::DriverStageWorkspace workspace;bool rejected=false;
         {
-            scheduler::ScopedStageBinding binding(context,runtime.handles());
             try{driver::advance_hydro(runtime,workspace,context,&plan,context.step_dt,
                 integrator,nullptr,&hydro);}
             catch(const std::logic_error& error){
@@ -386,13 +397,18 @@ class GravityAllocationWitness final:public multigrid::CompositeExecution {
     std::shared_ptr<multigrid::CompositeExecution> owner_;
 public:
     std::size_t allocations=0,bytes=0;
+    std::atomic<bool> fail_next_fence{false};
     explicit GravityAllocationWitness(std::shared_ptr<multigrid::CompositeExecution> owner):owner_(std::move(owner)){}
     bool device()const override{return owner_->device();}
     std::shared_ptr<void> allocate(std::size_t n)override{++allocations;bytes+=n;return owner_->allocate(n);}
     void copy(void* to,const void* from,std::size_t n,multigrid::Transfer t)override{owner_->copy(to,from,n,t);}
     void run(const multigrid::CompositeWork& w)override{owner_->run(w);}
     double reduce(const multigrid::Reduction& r)override{return owner_->reduce(r);}
-    void fence()override{owner_->fence();}
+    void fence()override{
+        owner_->fence();
+        if (fail_next_fence.exchange(false))
+            throw std::runtime_error("injected precommit fence failure");
+    }
     void project(multigrid::Vector& x,const multigrid::Vector& w)override{owner_->project(x,w);}
     multigrid::ExecutionCounters counters()const override{return owner_->counters();}
 };
@@ -463,12 +479,17 @@ public:
 class GravityHydroWitness final:public Numerics::IHydroSolver {
     const Numerics::IHydroSolver& owner_;GravitySourceBudget& budget_;
 public:
+    std::function<void()> after_evaluate;
     GravityHydroWitness(const Numerics::IHydroSolver& owner,GravitySourceBudget& budget):owner_(owner),budget_(budget){}
     Numerics::HostHydroStorageContract host_storage_contract()const noexcept override{return owner_.host_storage_contract();}
     void evaluate_patch(amr::AMRControl* control,int block,const FluidState& state,const Grid& grid,double dt,
         std::vector<FluidVector>& delta,std::vector<double>& species,const Physical::Gravity::IGravityPolicy* gravity,
         const NumericsConfig& numerics,double weight=1.,void* stream=nullptr,const boundary::HostHydroBoundaryAuthority* walls=nullptr)const override {
-        if(!gravity) {owner_.evaluate_patch(control,block,state,grid,dt,delta,species,nullptr,numerics,weight,stream,walls);return;}
+        if (!gravity || after_evaluate) {
+            owner_.evaluate_patch(control,block,state,grid,dt,delta,species,gravity,numerics,weight,stream,walls);
+            if (after_evaluate) after_evaluate();
+            return;
+        }
         const GravitySourceWitness witness(*gravity,budget_,weight);
         owner_.evaluate_patch(control,block,state,grid,dt,delta,species,&witness,numerics,weight,stream,walls);
     }
@@ -594,10 +615,9 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
     }
     // Explicit closed diffusive surfaces: the existing reflecting Hydro
     // ghosts alone do not prescribe zero cylindrical tangential traction.
-    std::optional<boundary::ScopedUserBoundarySelection> boundary_selection;
+    boundary::ResolvedUserBoundaries user_callbacks;
     if(diffusion) {
-        boundary::ResolvedUserBoundaries callbacks;
-        callbacks.physical=[](const boundary::PhysicalBoundaryContext& context) {
+        user_callbacks.physical=[](const boundary::PhysicalBoundaryContext& context) {
             boundary::PhysicalBoundaryData data;
             if(context.purpose==boundary::BoundaryPurpose::Diffusion) {
                 data.temperature={boundary::ScalarBoundaryKind::OutwardFlux,0.};
@@ -606,10 +626,10 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
             }
             return data;
         };
-        boundary_selection.emplace(std::move(callbacks),config,species);
     }
+    const boundary::UserBoundarySelection boundary_selection{user_callbacks,&config,&species};
     RunState start;start.repairs.reset(species_count);SimulationController controller(config,start);
-    BCHandler bc(config);bc.bind(eos,species);driver::DriverRuntime runtime(control,bc,config,species,controller);
+    BCHandler bc(config,user_callbacks);bc.bind(eos,species);driver::DriverRuntime runtime(control,bc,config,species,controller,user_callbacks);
     runtime.initialize_topology();
     dispatch::ResolvedExecutionPlan plan{};plan.time_integrator=method;
     plan.flux=dispatch::FluxId::Hllc;
@@ -630,7 +650,7 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
         throw std::runtime_error("Device conservation fixture requires a CUDA build");
 #endif
     }
-    auto policy=Physical::Gravity::make_gravity(config,gravity_id);
+    auto policy=Physical::Gravity::make_gravity(config,gravity_id,&boundary_selection);
     auto gravity_execution=std::make_shared<GravityExecutionWitness>();
     auto* self=dynamic_cast<Physical::Gravity::SelfGravity*>(policy.get());
     if(self)self->set_execution(gravity_execution);
@@ -730,7 +750,6 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
             for(auto* host:slots(control.pool->GetBlock(id)))
                 std::fill(host->rho.begin(),host->rho.end(),std::numeric_limits<double>::quiet_NaN());
         context.step_start_time=time;context.step_dt=dt;context.boundary_start_time=time;context.boundary_step_dt=dt;
-        scheduler::ScopedStageBinding binding(context,runtime.handles());
         try {
             if(diffusion)driver::advance_diffusion(runtime,workspace,context,eos,diffusion_method,step,dt,dt_fe);
             else {
@@ -808,13 +827,1166 @@ void curved_runtime(const char* geometry,double inner,int roots,int steps,
     }
 }
 
+void run_shock_burn_limiter_route(bool use_limiter, bool device,
+    std::vector<double>& out_eng, std::vector<double>& out_enuc, std::vector<double>& out_he4)
+{
+    SimConfig config;
+    config.grid.dim = 1;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 0;
+    config.grid.nblockx3 = 0;
+    config.grid.amr_max_blocks = 4;
+    config.grid.x1_min = 0.0;
+    config.grid.x1_max = 2.0;
+    config.grid.x1l_boundary_type = "outflow";
+    config.grid.x1r_boundary_type = "outflow";
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 0;
+    config.numerics.sml_rho = 1.0e-12;
+    config.numerics.min_eint = 1.0e-10;
+    config.numerics.max_eint = 1.0e30;
+    config.physics.gamma = 5.0 / 3.0;
+    config.physics.burn.use_burn = true;
+    config.physics.burn.network_name = "iso7";
+    config.physics.burn.use_nse = false;
+    config.physics.burn.nuclearDensMin = 1.0e5;
+    config.physics.burn.nuclearTempMin = 1.5e9;
+    config.physics.burn.smallt = 1.0e6;
+    config.physics.burn.smallx = 1.0e-20;
+    config.physics.burn.enucDtFactor = 1.0e30;
+    config.physics.burn.use_shock_burn_limiter = use_limiter;
+
+    SpeciesManager species;
+    NetIso7::RegisterSpecies(species);
+    for (auto& sp : species.species_list) {
+        sp.gamma_ref = config.physics.gamma;
+        sp.Cv_ref = 1.5 * 8.314462618e7 / sp.A;
+    }
+    IdealGas eos(config.physics.gamma, species);
+    amr::AMRControl control(config.grid.amr_max_blocks, 1);
+    control.tree->InitRootGrid(config, species.count());
+    control.flux_register.EnsureSpecies(species.count());
+
+    const auto& active = control.tree->GetActiveBlocks();
+    require(active.size() == 2, "shock burn fixture expects 2 root blocks");
+    const int nx = amr::BLOCK_NX;
+    // Place a compressive shock right across the inter-block boundary
+    // (global cell nx - 1 in block 0 and global cell nx in block 1),
+    // a uniform hot burning plateau around global cell nx + 4,
+    // and an expanding rarefaction jump around global cell nx + 8.
+    for (std::size_t b_idx = 0; b_idx < active.size(); ++b_idx) {
+        auto& b = control.pool->GetBlock(active[b_idx]);
+        for (int i = 0; i < b.grid.GetTotalX(); ++i) {
+            const int cell = b.grid.GetIndex(i, 0, 0);
+            // Poison ghosts initially so ensure_fluid_ghosts is required across the seam.
+            const bool interior = (i >= b.grid.Is() && i < b.grid.Ie());
+            const int g_idx = static_cast<int>(b_idx) * nx + (i - b.grid.Is());
+            const double rho = 2.0e6;
+            double temp = 2.4e9;
+            double vel = 0.0;
+            if (!interior) {
+                temp = 2.4e9;
+                vel = 0.0;
+            } else if (g_idx < nx) {
+                // Post-shock high-pressure inflow moving +x into the seam.
+                temp = 3.2e9;
+                vel = 2.0e8;
+            } else if (g_idx < nx + 6) {
+                // Pre-shock hot reactive fuel at rest -> seam cells nx-1 and nx see
+                // v_minus = +2e8, v_plus = 0 (div v < 0) and P_minus/P_plus = 3.2/2.2 = 1.4545 > 4/3!
+                temp = 2.2e9;
+                vel = 0.0;
+            } else {
+                // Expanding rarefaction: velocity accelerates to +2e8 (div v > 0) with large P jump!
+                temp = 3.4e9;
+                vel = 2.0e8;
+            }
+            std::vector<double> x(species.count(), 0.0);
+            x[0] = 0.5; // he4
+            x[1] = 0.5; // c12
+            const double eint = eos.get_eint_from_T(rho, temp, x.data());
+            for (auto* slot : slots(b)) {
+                slot->set(cell, {rho, rho * vel, 0.0, 0.0, rho * eint + 0.5 * rho * vel * vel});
+                for (int s = 0; s < species.count(); ++s) slot->X(s, cell) = x[s];
+            }
+        }
+    }
+
+    RunState start;
+    start.repairs.reset(species.count());
+    SimulationController controller(config, start);
+    BCHandler bc(config);
+    bc.bind(eos, species);
+    bc.configure_stage(0.0, boundary::BoundaryPurpose::Hydro);
+    driver::DriverRuntime runtime(control, bc, config, species, controller);
+    runtime.initialize_topology();
+
+    dispatch::ResolvedExecutionPlan plan{};
+    plan.flux = dispatch::FluxId::Hllc;
+    plan.reconstruction = dispatch::ReconstructionId::Pcm;
+    plan.limiter = dispatch::LimiterId::MinMod;
+    plan.time_integrator = dispatch::TimeIntegratorId::Rk2;
+    plan.eos = dispatch::EosId::Ideal;
+    plan.network = dispatch::NetworkId::Iso7;
+    plan.ode_solver = dispatch::OdeSolverId::BeNr;
+    plan.linear_solver = dispatch::LinearSolverId::DenseLu;
+    plan.diffusion_integrator = dispatch::DiffusionIntegratorId::None;
+
+    if (device) {
+#if ARCH_CUDA_BUILD_ENABLED
+        const auto bindings = runtime.prepare_backend_bindings();
+        runtime.install_backend(cuda::make_cuda_backend(
+            bindings, 0, cuda::make_cuda_launch_config(plan, config), species, eos));
+        runtime.upload_initial_state();
+#else
+        throw std::runtime_error("CUDA build disabled");
+#endif
+    }
+
+    // Corrupt interior-adjacent seam ghosts on Host when testing Host to verify
+    // execute_burn_half refreshes ghosts when use_shock_burn_limiter == true.
+    if (!device && use_limiter) {
+        for (int id : active) {
+            auto& b = control.pool->GetBlock(id);
+            for (int i : {b.grid.Is() - 1, b.grid.Ie()}) {
+                const int c = b.grid.GetIndex(i, 0, 0);
+                b.fluid_state.mom_u[c] = 0.0;
+            }
+        }
+        // Force a fresh interior publication so Current ghosts are stale and must be refreshed.
+        auto ctx = runtime.stage_context();
+        (void)scheduler::execute_burn_first_lane(
+            ctx, runtime.handles(), [](state::CompletionToken tok) { return tok; });
+    }
+
+    using HostSolver = Solver_BE_NR<NetIso7, DenseMatrixData<NetIso7::ODE_NEQ>, DenseLUSolver>;
+    const auto burner = BurnerHandle<IdealGas>::bind<HostSolver>();
+    driver::DriverStageWorkspace workspace;
+    double dt_burn = 1.0e99;
+    auto ctx = runtime.stage_context();
+    (void)scheduler::execute_burn_first_lane(
+        ctx, runtime.handles(), [&](state::CompletionToken token) {
+            return driver::execute_burn_half(
+                runtime, workspace, eos, burner, driver::BurnHalf::First, 1.0e-7, dt_burn, token);
+        });
+    if (device) runtime.materialize_current_for_host();
+
+    out_eng.clear();
+    out_enuc.clear();
+    out_he4.clear();
+    for (int id : active) {
+        const auto& b = control.pool->GetBlock(id);
+        for (int i = b.grid.Is(); i < b.grid.Ie(); ++i) {
+            const int c = b.grid.GetIndex(i, 0, 0);
+            out_eng.push_back(b.fluid_state.eng[c]);
+            out_enuc.push_back(b.fluid_state.enuc_rate[c]);
+            out_he4.push_back(b.fluid_state.X(0, c));
+        }
+    }
+}
+
+void burn_shock_limiter_runtime_parity(bool test_cuda)
+{
+    std::vector<double> eng_off, enuc_off, he4_off;
+    std::vector<double> eng_on, enuc_on, he4_on;
+    run_shock_burn_limiter_route(false, false, eng_off, enuc_off, he4_off);
+    run_shock_burn_limiter_route(true, false, eng_on, enuc_on, he4_on);
+
+    const int nx = amr::BLOCK_NX;
+    // Seam shock cells (nx - 1 and nx) must burn when off and be strictly suppressed when on!
+    for (int seam_cell : {nx - 1, nx}) {
+        require(std::abs(enuc_off[seam_cell]) > 0.0, "unshocked burn baseline stayed zero at seam");
+        require(enuc_on[seam_cell] == 0.0 && he4_on[seam_cell] == 0.5,
+                "shock burn limiter failed to suppress cross-block shock cell");
+    }
+    // Plateau cell (nx + 2) and rarefaction-jump cell (nx + 6) must burn identically when on!
+    for (int unshocked_cell : {nx + 2, nx + 6}) {
+        require(std::abs(enuc_on[unshocked_cell]) > 0.0
+                && bits(eng_on[unshocked_cell], eng_off[unshocked_cell])
+                && bits(he4_on[unshocked_cell], he4_off[unshocked_cell]),
+                "shock burn limiter perturbed plateau or expanding rarefaction burning");
+    }
+
+    if (test_cuda) {
+        std::vector<double> cuda_eng_on, cuda_enuc_on, cuda_he4_on;
+        run_shock_burn_limiter_route(true, true, cuda_eng_on, cuda_enuc_on, cuda_he4_on);
+        require(cuda_eng_on.size() == eng_on.size(), "CUDA shock burn cell count mismatch");
+        for (int seam_cell : {nx - 1, nx}) {
+            require(cuda_enuc_on[seam_cell] == 0.0 && cuda_he4_on[seam_cell] == 0.5,
+                    "CUDA shock burn limiter failed to suppress cross-block shock cell");
+        }
+        for (std::size_t idx = 0; idx < eng_on.size(); ++idx) {
+            const double scale = std::max(1.0, std::abs(eng_on[idx]));
+            require(std::abs(cuda_eng_on[idx] - eng_on[idx]) <= 1.0e-12 * scale
+                    && std::abs(cuda_he4_on[idx] - he4_on[idx]) <= 1.0e-12,
+                    "Host/CUDA shock burn limiter parity drifted");
+        }
+    }
+}
+
+// Exercise the real Driver, savepoint, slot ledger and exception boundaries
+// without corrupting a GPU context. Hardware parity is checked separately.
+class MacroRestoreBackend final : public FakeBackend {
+public:
+    int saves = 0, restores = 0;
+    bool fail_copy = false;
+    void prepare_amr_flux_plan(const amr::AmrFluxTopologyPlan&, const amr::RefluxPlan&) override {}
+    void save_macro_step_state(std::span<const backend::BackendStateAccess> inputs) override {
+        require(inputs.size() == 1 && contains(inputs.front()), "invalid save access");
+        ++saves;
+    }
+    void restore_macro_step_state(std::span<const backend::BackendStateAccess> inputs) override {
+        require(inputs.size() == 1 && contains(inputs.front()), "invalid restore access");
+        ++restores;
+        if (fail_copy) throw std::runtime_error("injected restore copy failure");
+        quiesce();
+    }
+};
+
+void macro_step_failure_paths()
+{
+    enum class Fault { Exhausted, Producer, Copy, Sync, ProducerAndCopy };
+    for (Fault fault : {Fault::Exhausted, Fault::Producer, Fault::Copy, Fault::Sync, Fault::ProducerAndCopy}) {
+        SimConfig cfg{};
+        cfg.grid.dim = 1;
+        cfg.grid.geometry = "cartesian";
+        cfg.grid.nblockx1 = 1;
+        cfg.grid.nblockx2 = cfg.grid.nblockx3 = 0;
+        cfg.grid.x1_min = 0.;
+        cfg.grid.x1_max = 1.;
+        cfg.grid.x1l_boundary_type = cfg.grid.x1r_boundary_type = "outflow";
+        cfg.amr.lrefinemin = cfg.amr.lrefinemax = 0;
+        cfg.grid.amr_max_blocks = 1;
+        cfg.io.tmax = 1.;
+        cfg.io.plt_dt = cfg.io.chk_dt = -1.;
+        cfg.numerics.dt_init = .5;
+        cfg.numerics.dt_min = 1.e-20;
+        cfg.numerics.dt_max = 1.;
+        cfg.physics.burn.use_burn = cfg.physics.burn.burn_macro_rollback = true;
+        SpeciesManager species;
+        amr::AMRControl control(1, 1);
+        control.tree->InitRootGrid(cfg, 0);
+        control.flux_register.EnsureSpecies(0);
+        RunState start;
+        start.repairs.reset(0);
+        SimulationController controller(cfg, start);
+        BCHandler bc(cfg);
+        driver::DriverRuntime runtime(control, bc, cfg, species, controller);
+        runtime.initialize_topology();
+        const auto bindings = runtime.prepare_backend_bindings();
+        auto owner = std::make_unique<MacroRestoreBackend>();
+        auto& backend = *owner;
+        backend.block = bindings.at(0).handle;
+        backend.storage = bindings.at(0).storage;
+        runtime.install_backend(std::move(owner));
+        runtime.upload_initial_state();
+        backend.fail_copy = fault == Fault::Copy || fault == Fault::ProducerAndCopy;
+        backend.fail_quiesce = fault == Fault::Sync;
+
+        auto context = runtime.stage_context();
+        const auto initial = context.ledger.snapshot_metadata(context.side);
+        driver::DriverStageWorkspace workspace;
+        workspace.cuda_diffusion_cache_generation = 7;
+        const double old_dt = controller.dt_old;
+        double advice = .75;
+        std::uint64_t attempts = 0;
+        std::string error;
+        try {
+            (void)driver::execute_driver_macro_attempts(runtime, controller, advice, .25,
+                [&](double dt, std::uint64_t attempt) {
+                    attempts = attempt;
+                    if (attempt == 1) {
+                        bool rejected = false;
+                        try { driver::DriverRuntime::MacroStepSavepoint nested(runtime); }
+                        catch (const std::logic_error&) { rejected = true; }
+                        require(rejected && backend.saves == 1,
+                                "nested savepoint overwrote the active device backup");
+                    }
+                    require(workspace.cuda_diffusion_schedule.empty()
+                            && workspace.cuda_diffusion_cache_generation == 7,
+                            "retry reused rejected RKL history");
+                    workspace.cuda_diffusion_schedule.emplace_back();
+                    ++workspace.cuda_diffusion_cache_generation;
+                    const auto publication = context.clock.next_publication();
+                    context.ledger.publish_interior({backend.block, StateSlot::Current},
+                        context.side, publication.version, publication.completion);
+                    advice = .5 * dt;
+                    if (fault == Fault::Producer || fault == Fault::ProducerAndCopy)
+                        throw std::runtime_error("original producer failure");
+                    return false;
+                }, &workspace);
+        } catch (const std::runtime_error& e) { error = e.what(); }
+        const bool lost_state = backend.fail_copy || backend.fail_quiesce;
+        const auto expected = fault == Fault::Exhausted ? driver::kMaxBurnMacroRollbackAttempts : 1;
+        require(attempts == expected && backend.saves == 1 && backend.restores == int(expected),
+                "restore was omitted, retried or replayed at exhaustion");
+        require(error == (fault == Fault::Copy ? "injected restore copy failure"
+                        : fault == Fault::Sync ? "injected quiesce failure"
+                        : fault == Fault::Exhausted ? "dt too small. Simulation aborted."
+                        : "original producer failure"),
+                "macro failure lost its primary diagnostic");
+        require(bits(controller.dt_old, old_dt) && bits(advice, .75)
+                && controller.step_count == 0 && bits(controller.t_current, 0.)
+                && workspace.cuda_diffusion_schedule.empty()
+                && workspace.cuda_diffusion_cache_generation == 7,
+                "failed macro published clock, advice or RKL history");
+        (void)context.ledger.snapshot_metadata(context.side); // lease released exactly once
+        if (!lost_state) {
+            require(context.ledger.metadata_snapshot_matches(initial), "abort lost valid residency");
+        } else {
+            bool rejected = false;
+            try { (void)context.ledger.inspect({backend.block, StateSlot::Current}); }
+            catch (const std::invalid_argument&) { rejected = true; }
+            require(rejected, "failed restore left a readable slot in the borrowed ledger");
+            rejected = false;
+            try { (void)runtime.backend_access(0, StateSlot::Current); }
+            catch (const std::out_of_range&) { rejected = true; }
+            require(rejected, "failed restore retained a device binding");
+        }
+    }
+}
+
+struct MacroRollbackOutcome {
+    double accepted_dt = 0.0;
+    std::uint64_t attempts = 0;
+    std::uint64_t hydro_calls = 0;
+    std::uint64_t diff_calls = 0;
+    std::size_t cuda_diff_records = 0;
+    std::uint64_t cache_generation = 0;
+    std::vector<double> hydro_budget, diffusion_budget;
+    std::vector<double> final_eng;
+    std::vector<double> final_he4;
+    state::RepairBudget repairs;
+};
+
+MacroRollbackOutcome run_macro_rollback_case(
+    bool device, bool enable_rollback, double dt_init, double dt_min,
+    double enuc_factor, bool force_second_half_spike_on_first_attempt,
+    bool timed_flux = false)
+{
+    SimConfig config;
+    config.grid.dim = 1;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 0;
+    config.grid.nblockx3 = 0;
+    config.grid.amr_max_blocks = 4;
+    config.grid.x1_min = 0.0;
+    config.grid.x1_max = 2.0e6;
+    config.grid.x1l_boundary_type = config.grid.x1r_boundary_type =
+        timed_flux ? "reflecting" : "periodic";
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 0;
+    config.io.tmax = 1.0;
+    config.numerics.time_integrator = "RK2";
+    config.numerics.solver_name = "HLLC";
+    config.numerics.reconstruction = "pcm";
+    config.numerics.limiter = "minmod";
+    config.numerics.cfl = 0.8;
+    config.numerics.dt_init = dt_init;
+    config.numerics.dt_min = dt_min;
+    config.numerics.sml_rho = 1.0e-12;
+    config.numerics.min_eint = 1.0e-10;
+    config.numerics.max_eint = 1.0e30;
+    config.physics.gamma = 5.0 / 3.0;
+    config.physics.burn.use_burn = true;
+    config.physics.burn.network_name = "iso7";
+    config.physics.burn.use_nse = false;
+    config.physics.burn.nuclearDensMin = 1.0e5;
+    config.physics.burn.nuclearTempMin = 1.5e9;
+    config.physics.burn.smallt = 1.0e6;
+    config.physics.burn.smallx = 1.0e-20;
+    config.physics.burn.enucDtFactor = enuc_factor;
+    config.physics.burn.burn_macro_rollback = enable_rollback;
+    config.physics.diffusion.use_diffusion = true;
+    config.physics.diffusion.integrator = "RKL2";
+    config.physics.diffusion.use_thermal_diffusion = true;
+    config.physics.diffusion.alpha_therm = 1.0e2;
+    config.physics.diffusion.diff_cfl = 0.8;
+    config.physics.diffusion.max_stages = 16;
+
+    SpeciesManager species;
+    NetIso7::RegisterSpecies(species);
+    for (auto& sp : species.species_list) {
+        sp.gamma_ref = config.physics.gamma;
+        sp.Cv_ref = 1.5 * 8.314462618e7 / sp.A;
+    }
+    IdealGas eos(config.physics.gamma, species);
+    amr::AMRControl control(config.grid.amr_max_blocks, 1);
+    control.tree->InitRootGrid(config, species.count());
+    control.flux_register.EnsureSpecies(species.count());
+
+    const auto& active = control.tree->GetActiveBlocks();
+    for (std::size_t b_idx = 0; b_idx < active.size(); ++b_idx) {
+        auto& b = control.pool->GetBlock(active[b_idx]);
+        for (int i = 0; i < b.grid.GetTotalX(); ++i) {
+            const int c = b.grid.GetIndex(i, 0, 0);
+            const double x_coord = b.grid.GetCellCenterX(i) / config.grid.x1_max;
+            const double rho = 2.0e7 * (1.0 + 0.05 * std::sin(2.0 * std::numbers::pi * x_coord));
+            const double temp = 3.0e9;
+            std::vector<double> x(species.count(), 0.0);
+            x[0] = 0.5;
+            x[1] = 0.5;
+            const double eint = eos.get_eint_from_T(rho, temp, x.data());
+            const double vel = 1.0e6 * std::cos(2.0 * std::numbers::pi * x_coord);
+            for (auto* slot : slots(b)) {
+                slot->set(c, {rho, rho * vel, 0.0, 0.0, rho * eint + 0.5 * rho * vel * vel});
+                for (int s = 0; s < species.count(); ++s) slot->X(s, c) = x[s];
+            }
+        }
+    }
+
+    RunState start;
+    start.repairs.reset(species.count());
+    SimulationController controller(config, start);
+    std::atomic<int> initial_samples = 0, later_samples = 0;
+    boundary::ResolvedUserBoundaries callbacks;
+    if (timed_flux) {
+        callbacks.identity = "time-varying-thermal-flux";
+        callbacks.physical = [&](const boundary::PhysicalBoundaryContext& face) {
+            boundary::PhysicalBoundaryData data;
+            if (face.purpose == boundary::BoundaryPurpose::Diffusion) {
+                if (face.time == 0.) ++initial_samples;
+                else ++later_samples;
+                data.temperature = {boundary::ScalarBoundaryKind::OutwardFlux,
+                                    1.e24 * (1. + face.time * 1.e8)};
+            }
+            return data;
+        };
+    }
+    BCHandler bc(config, callbacks);
+    bc.bind(eos, species);
+    bc.configure_stage(0.0, boundary::BoundaryPurpose::Hydro);
+    driver::DriverRuntime runtime(control, bc, config, species, controller, callbacks);
+    runtime.initialize_topology();
+
+    dispatch::ResolvedExecutionPlan plan{};
+    plan.flux = dispatch::FluxId::Hllc;
+    plan.reconstruction = dispatch::ReconstructionId::Pcm;
+    plan.limiter = dispatch::LimiterId::MinMod;
+    plan.time_integrator = dispatch::TimeIntegratorId::Rk2;
+    plan.eos = dispatch::EosId::Ideal;
+    plan.network = dispatch::NetworkId::Iso7;
+    plan.ode_solver = dispatch::OdeSolverId::BeNr;
+    plan.linear_solver = dispatch::LinearSolverId::DenseLu;
+    plan.diffusion_integrator = dispatch::DiffusionIntegratorId::Rkl2;
+    const auto diffusion_method = Numerics::Diffusion::resolve_rkl_method(
+        true, plan.diffusion_integrator);
+
+    if (device) {
+#if ARCH_CUDA_BUILD_ENABLED
+        const auto bindings = runtime.prepare_backend_bindings();
+        runtime.install_backend(cuda::make_cuda_backend(
+            bindings, 0, cuda::make_cuda_launch_config(plan, config), species, eos));
+        runtime.upload_initial_state();
+#else
+        throw std::runtime_error("CUDA build disabled");
+#endif
+    }
+
+    using HostBurn = Solver_BE_NR<NetIso7, DenseMatrixData<NetIso7::ODE_NEQ>, DenseLUSolver>;
+    const auto burner = BurnerHandle<IdealGas>::bind<HostBurn>();
+    Numerics::HydroSolverImpl<IdealGas, FluxHLLC<PCMReconstruction>> hydro(eos);
+    driver::DriverStageWorkspace workspace;
+    const auto candidates = driver::calculate_timestep_candidates(
+        runtime, workspace, eos, diffusion_method, controller.t_current);
+    const double accepted_dt_cap = std::min(candidates.hydro, candidates.diffusion_sts);
+    double dt_burn_global = 1.0e99;
+
+    const auto pre_step_witness = device ? std::vector<FieldWitness>{} : capture_fields(control);
+    MacroRollbackOutcome outcome{};
+    outcome.repairs.reset(species.count());
+
+    try {
+        outcome.accepted_dt = driver::execute_driver_macro_attempts(
+            runtime, controller, dt_burn_global, accepted_dt_cap,
+            [&](double dt, std::uint64_t attempt_index) {
+                outcome.attempts = attempt_index;
+                if (device && timed_flux && attempt_index > 1) {
+                    // Timestep selection cached Diffusion at this version/time.
+                    // After rollback its previous faces alias rejected writes.
+                    const int before = initial_samples;
+                    runtime.ensure_fluid_ghosts(StateSlot::Current, controller.t_current,
+                                                boundary::BoundaryPurpose::Diffusion);
+                    require(initial_samples > before, "retry reused rejected physical controls");
+                }
+                bc.configure_stage(controller.t_current, boundary::BoundaryPurpose::Hydro);
+                auto stage_context = runtime.stage_context();
+                stage_context.step_start_time = controller.t_current;
+                stage_context.step_dt = dt;
+                stage_context.configure_boundary_context = [&](double t, boundary::BoundaryPurpose p) {
+                    bc.configure_stage(t, p);
+                };
+                if (bc.has_user()) {
+                    stage_context.physical_boundary_preparation =
+                        [&](StateSlot slot, double t, boundary::BoundaryPurpose purpose) {
+                            bc.configure_stage(t, purpose);
+                            runtime.ensure_fluid_ghosts(slot, t, purpose);
+                        };
+                    runtime.bind_boundary_accounting(stage_context);
+                }
+                bool second_half = false;
+                const scheduler::StageBinding stage_binding(stage_context, runtime.handles());
+                (void)stage_binding;
+                return driver::execute_driver_macro_step(
+                    runtime, stage_context, &hydro, true,
+                    [&](driver::BurnHalf half, double half_dt, state::CompletionToken token) {
+                        const auto done = driver::execute_burn_half(
+                            runtime, workspace, eos, burner, half, half_dt, dt_burn_global, token);
+                        if (force_second_half_spike_on_first_attempt
+                            && attempt_index == 1
+                            && half == driver::BurnHalf::Second) {
+                            dt_burn_global = 0.25 * dt;
+                        }
+                        return done;
+                    },
+                    [&](double half_dt) {
+                        ++outcome.diff_calls;
+                        double dt_fe = candidates.diffusion_forward_euler;
+                        if (second_half && bc.has_user())
+                            dt_fe = std::min(dt_fe, driver::evaluate_diffusion_forward_euler_dt(
+                                runtime, workspace, eos, stage_context.boundary_start_time));
+                        second_half = true;
+                        driver::advance_diffusion(
+                            runtime, workspace, stage_context, eos, diffusion_method,
+                            controller.step_count, half_dt, dt_fe);
+                    },
+                    [&](double hydro_dt) {
+                        ++outcome.hydro_calls;
+                        driver::advance_hydro(
+                            runtime, workspace, stage_context, &plan, hydro_dt,
+                            selected_rk2, nullptr, &hydro);
+                    },
+                    [](driver::CpuStage, auto&& fn) { fn(); },
+                    &dt_burn_global);
+            },
+            &workspace, nullptr);
+    } catch (...) {
+        if (!device) {
+            for (const auto& w : pre_step_witness) w.matches(control, false);
+        }
+        require(workspace.cuda_diffusion_schedule.empty(),
+                "aborted macro-step leaked CUDA diffusion schedule records");
+        throw;
+    }
+
+    if (device) runtime.materialize_current_for_host();
+    outcome.cuda_diff_records = workspace.cuda_diffusion_schedule.size();
+    outcome.cache_generation = workspace.cuda_diffusion_cache_generation;
+    if (timed_flux) {
+        require(initial_samples > 0 && later_samples > 0,
+                "thermal controls were not sampled across the step");
+        outcome.hydro_budget = runtime.hydro_boundary_budget();
+        outcome.diffusion_budget = runtime.diffusion_boundary_budget();
+    }
+    outcome.repairs = runtime.repair_budget();
+    for (int id : active) {
+        const auto& b = control.pool->GetBlock(id);
+        for (int i = b.grid.Is(); i < b.grid.Ie(); ++i) {
+            const int c = b.grid.GetIndex(i, 0, 0);
+            outcome.final_eng.push_back(b.fluid_state.eng[c]);
+            outcome.final_he4.push_back(b.fluid_state.X(0, c));
+        }
+    }
+    return outcome;
+}
+
+void burn_macro_rollback_transaction_parity(bool test_cuda)
+{
+    for (bool device : {false, true}) {
+        if (device && !test_cuda) continue;
+        // 1. BurnFirst short-circuit rollback + step shrink + clean commit.
+        const auto disabled = run_macro_rollback_case(
+            device, false, 1.0e-5, 1.0e-12, 1.0e-3, false);
+        require(disabled.attempts == 1 && disabled.hydro_calls == 1 && disabled.diff_calls == 2,
+                "burn_macro_rollback=false altered single-attempt execution");
+
+        const auto first_half_rb = run_macro_rollback_case(
+            device, true, 1.0e-5, 1.0e-12, 1.0e-2, false);
+        require(first_half_rb.attempts >= 2
+                && first_half_rb.accepted_dt < disabled.accepted_dt
+                && first_half_rb.hydro_calls < first_half_rb.attempts
+                && first_half_rb.hydro_calls >= 1
+                && first_half_rb.diff_calls == 2 * first_half_rb.hydro_calls,
+                "BurnFirst exceed did not short-circuit before Diffusion/Hydro and retry cleanly");
+        if (device) {
+            require(first_half_rb.cuda_diff_records == 2,
+                    "CUDA diffusion schedule did not retain exactly accepted attempt halves");
+        }
+
+        // 2. BurnSecond full 5-segment rollback (after Diffusion + Hydro slot rotations)
+        //    must match a clean single-attempt run started directly at the shrunken dt bit-for-bit!
+        const auto second_half_rb = run_macro_rollback_case(
+            device, true, 1.0e-8, 1.0e-12, 1.0e10, true);
+        require(second_half_rb.attempts == 2
+                && second_half_rb.hydro_calls == 2
+                && second_half_rb.diff_calls == 4,
+                "BurnSecond exceed did not roll back full 5-segment macro step and retry");
+        if (device) {
+            require(second_half_rb.cuda_diff_records == 2,
+                    "BurnSecond rollback leaked rejected CUDA diffusion schedule entries");
+        }
+        const auto direct_shrunk = run_macro_rollback_case(
+            device, false, second_half_rb.accepted_dt, 1.0e-12, 1.0e10, false);
+        require(bits(second_half_rb.accepted_dt, direct_shrunk.accepted_dt)
+                && bits(second_half_rb.final_eng, direct_shrunk.final_eng)
+                && bits(second_half_rb.final_he4, direct_shrunk.final_he4)
+                && repairs_equal(second_half_rb.repairs, direct_shrunk.repairs),
+                "BurnSecond rollback left residual state/slot/repair mutation vs direct shrunken step");
+
+        const auto timed = run_macro_rollback_case(
+            device, true, 1.e-8, 1.e-12, 1.e10, true, true);
+        const auto timed_direct = run_macro_rollback_case(
+            device, false, timed.accepted_dt, 1.e-12, 1.e10, false, true);
+        require(timed.attempts == 2 && bits(timed.accepted_dt, timed_direct.accepted_dt)
+                && bits(timed.final_eng, timed_direct.final_eng)
+                && bits(timed.final_he4, timed_direct.final_he4)
+                && !timed.hydro_budget.empty()
+                && bits(timed.hydro_budget, timed_direct.hydro_budget)
+                && std::any_of(timed.diffusion_budget.begin(), timed.diffusion_budget.end(),
+                               [](double value) { return value != 0.; })
+                && bits(timed.diffusion_budget, timed_direct.diffusion_budget)
+                && timed.cache_generation == timed_direct.cache_generation
+                && timed.cuda_diff_records == timed_direct.cuda_diff_records,
+                "retry drifted from direct time-dependent fluxes or RKL history");
+
+        // 3. Unrecoverable violation at dt_min fails closed and unwinds pre-step state cleanly.
+        bool aborted = false;
+        try {
+            (void)run_macro_rollback_case(device, true, 1.0e-5, 1.0e-5, 1.0e-4, false);
+        } catch (const std::runtime_error& err) {
+            aborted = std::string(err.what()).find("dt too small") != std::string::npos;
+        }
+        require(aborted, "macro-step rollback at dt_min did not fail closed with dt too small");
+    }
+
+    if (test_cuda) {
+        const auto host_rb = run_macro_rollback_case(
+            false, true, 1.0e-5, 1.0e-12, 1.0e-2, false);
+        const auto cuda_rb = run_macro_rollback_case(
+            true, true, 1.0e-5, 1.0e-12, 1.0e-2, false);
+        require(host_rb.attempts == cuda_rb.attempts,
+                "Host/CUDA burn_macro_rollback attempt count diverged");
+        require(std::abs(cuda_rb.accepted_dt - host_rb.accepted_dt)
+                    <= 1.0e-12 * host_rb.accepted_dt,
+                "Host/CUDA burn_macro_rollback accepted_dt diverged");
+        for (std::size_t idx = 0; idx < host_rb.final_eng.size(); ++idx) {
+            const double scale = std::max(1.0, std::abs(host_rb.final_eng[idx]));
+            require(std::abs(cuda_rb.final_eng[idx] - host_rb.final_eng[idx]) <= 1.0e-11 * scale
+                    && std::abs(cuda_rb.final_he4[idx] - host_rb.final_he4[idx]) <= 1.0e-11,
+                    "Host/CUDA burn_macro_rollback final state diverged");
+        }
+    }
+}
+
+struct SelfGravityRollbackOutcome {
+    double accepted_dt = 0.0;
+    std::uint64_t attempts = 0;
+    std::uint64_t hydro_calls = 0;
+    std::uint64_t diff_calls = 0;
+    std::size_t high_time_robin_samples = 0;
+    std::uint64_t reverted_boundary_rebuilds = 0;
+    std::vector<double> final_rho;
+    std::vector<double> final_mom_u;
+    std::vector<double> final_eng;
+    std::vector<double> final_he4;
+    std::vector<double> final_potential;
+    state::RepairBudget repairs;
+    std::vector<int> solve_iterations;
+    std::vector<double> solve_rhs_rms;
+    std::vector<double> solve_residual;
+    std::vector<double> boundary_pot_energy;
+    std::vector<double> boundary_delta_energy;
+    std::vector<double> boundary_exchange;
+    std::vector<double> boundary_cumulative;
+};
+
+enum class SelfGravityRollbackMode {
+    DirectTargetDt,
+    ConsecutiveSecondHalfAcrossRobinRebuild,
+    FirstHalfShortCircuit,
+    AbortAtDtMin,
+    FailPrecommitFence,
+};
+
+SelfGravityRollbackOutcome run_self_gravity_macro_rollback_case(
+    bool device, SelfGravityRollbackMode mode, const std::string& tag)
+{
+    constexpr double t_start = 8.5e-7;
+    constexpr double dt_warmup = 0.5e-7;   // advances t: 8.5e-7 -> 9.0e-7 (< 1.0e-6)
+    constexpr double t_switch = 1.0e-6;    // Robin structure jump: a = 1.0 -> 2.5
+    constexpr double dt_try1 = 2.0e-7;     // RK2 stage 2 at 1.10e-6 > t_switch (rebuild #1)
+    constexpr double dt_try2 = 1.2e-7;     // RK2 stage 2 at 1.02e-6 > t_switch (rebuild #2)
+    constexpr double dt_target = 0.5e-7;   // RK2 stage 2 at 9.50e-7 < t_switch (accepted)
+
+    const auto out_dir = std::filesystem::temp_directory_path()
+        / ("arch_sg_rb_" + tag + "_"
+           + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(out_dir);
+    struct DirCleanup {
+        std::filesystem::path p;
+        ~DirCleanup() noexcept {
+            std::error_code ec;
+            std::filesystem::remove_all(p, ec);
+        }
+    } dir_cleanup{out_dir};
+
+    SimConfig config;
+    config.io.out_dir = out_dir.string();
+    config.io.tmax = 1.0;
+    config.grid.dim = 1;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 0;
+    config.grid.nblockx3 = 0;
+    config.grid.amr_max_blocks = 4;
+    config.grid.x1_min = 0.0;
+    config.grid.x1_max = 2.0e6;
+    config.grid.x1l_boundary_type = "reflecting";
+    config.grid.x1r_boundary_type = "reflecting";
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 0;
+    config.numerics.time_integrator = "RK2";
+    config.numerics.solver_name = "HLLC";
+    config.numerics.reconstruction = "pcm";
+    config.numerics.limiter = "minmod";
+    config.numerics.cfl = 0.8;
+    config.numerics.tstep_change_factor = 10.0;
+    config.numerics.dt_init = dt_warmup;
+    config.numerics.dt_min = (mode == SelfGravityRollbackMode::AbortAtDtMin)
+        ? dt_warmup : 1.0e-12;
+    config.numerics.sml_rho = 1.0e-12;
+    config.numerics.min_eint = 1.0e-10;
+    config.numerics.max_eint = 1.0e30;
+    config.physics.gamma = 5.0 / 3.0;
+    config.physics.gravity.type = "self";
+    config.physics.gravity.boundary = "user";
+    config.physics.gravity.relative_tolerance = 1.0e-10;
+    config.physics.gravity.absolute_tolerance = 1.0e-12;
+    config.physics.gravity.max_cycles = 40;
+    config.physics.burn.use_burn = true;
+    config.physics.burn.network_name = "iso7";
+    config.physics.burn.use_nse = false;
+    config.physics.burn.nuclearDensMin = 1.0e5;
+    config.physics.burn.nuclearTempMin = 1.5e9;
+    config.physics.burn.smallt = 1.0e6;
+    config.physics.burn.smallx = 1.0e-20;
+    config.physics.burn.enucDtFactor = 1.0e10;
+    config.physics.burn.burn_macro_rollback =
+        (mode != SelfGravityRollbackMode::DirectTargetDt);
+    config.physics.diffusion.use_diffusion = true;
+    config.physics.diffusion.integrator = "RKL2";
+    config.physics.diffusion.use_thermal_diffusion = true;
+    config.physics.diffusion.alpha_therm = 1.0e2;
+    config.physics.diffusion.diff_cfl = 0.8;
+    config.physics.diffusion.max_stages = 16;
+
+    SpeciesManager species;
+    NetIso7::RegisterSpecies(species);
+    for (auto& sp : species.species_list) {
+        sp.gamma_ref = config.physics.gamma;
+        sp.Cv_ref = 1.5 * 8.314462618e7 / sp.A;
+    }
+    IdealGas eos(config.physics.gamma, species);
+
+    std::size_t high_time_samples = 0;
+    boundary::ResolvedUserBoundaries callbacks;
+    callbacks.identity = "time-varying-robin-gravity-boundary";
+    callbacks.gravity = [&](const boundary::GravityBoundaryContext& ctx) {
+        if (ctx.time >= t_switch) ++high_time_samples;
+        const double robin_a = (ctx.time < t_switch) ? 1.0 : 2.5;
+        return boundary::GravityBoundaryData::Robin(robin_a, 1.0e5, -1.0e12 * (1.0 + ctx.time));
+    };
+    boundary::UserBoundarySelection grav_selection{callbacks, &config, &species};
+
+    amr::AMRControl control(config.grid.amr_max_blocks, 1);
+    control.tree->InitRootGrid(config, species.count());
+    control.flux_register.EnsureSpecies(species.count());
+    const auto& active = control.tree->GetActiveBlocks();
+    for (std::size_t b_idx = 0; b_idx < active.size(); ++b_idx) {
+        auto& b = control.pool->GetBlock(active[b_idx]);
+        for (int i = 0; i < b.grid.GetTotalX(); ++i) {
+            const int c = b.grid.GetIndex(i, 0, 0);
+            const double x_coord = b.grid.GetCellCenterX(i) / config.grid.x1_max;
+            const double rho = 2.0e7 * (1.0 + 0.08 * std::cos(std::numbers::pi * x_coord));
+            const double temp = 2.6e9;
+            std::vector<double> x(species.count(), 0.0);
+            x[0] = 0.5;
+            x[1] = 0.5;
+            const double eint = eos.get_eint_from_T(rho, temp, x.data());
+            for (auto* slot : slots(b)) {
+                slot->set(c, {rho, 0.0, 0.0, 0.0, rho * eint});
+                for (int s = 0; s < species.count(); ++s) slot->X(s, c) = x[s];
+            }
+        }
+    }
+
+    RunState start;
+    start.time = t_start;
+    start.repairs.reset(species.count());
+    SimulationController controller(config, start);
+    BCHandler bc(config, callbacks);
+    bc.bind(eos, species);
+    bc.configure_stage(controller.t_current, boundary::BoundaryPurpose::Hydro);
+    driver::DriverRuntime runtime(control, bc, config, species, controller, callbacks);
+    runtime.initialize_topology();
+
+    dispatch::ResolvedExecutionPlan plan{};
+    plan.flux = dispatch::FluxId::Hllc;
+    plan.reconstruction = dispatch::ReconstructionId::Pcm;
+    plan.limiter = dispatch::LimiterId::MinMod;
+    plan.time_integrator = dispatch::TimeIntegratorId::Rk2;
+    plan.eos = dispatch::EosId::Ideal;
+    plan.network = dispatch::NetworkId::Iso7;
+    plan.ode_solver = dispatch::OdeSolverId::BeNr;
+    plan.linear_solver = dispatch::LinearSolverId::DenseLu;
+    plan.diffusion_integrator = dispatch::DiffusionIntegratorId::Rkl2;
+    const auto diffusion_method = Numerics::Diffusion::resolve_rkl_method(
+        true, plan.diffusion_integrator);
+
+    if (device) {
+#if ARCH_CUDA_BUILD_ENABLED
+        auto launch = cuda::make_cuda_launch_config(plan, config);
+        launch.self_gravity = true;
+        const auto bindings = runtime.prepare_backend_bindings();
+        runtime.install_backend(cuda::make_cuda_backend(
+            bindings, 0, launch, species, eos));
+        runtime.upload_initial_state();
+#else
+        throw std::runtime_error("CUDA build disabled");
+#endif
+    }
+
+    Physical::Gravity::SelfGravity self_gravity(config.physics.gravity, &grav_selection);
+    const bool fail_fence = mode == SelfGravityRollbackMode::FailPrecommitFence;
+    std::shared_ptr<GravityExecutionWitness> execution;
+    if (fail_fence) {
+        require(!device, "fence failure double requires Host execution");
+        execution = std::make_shared<GravityExecutionWitness>();
+        self_gravity.set_execution(execution);
+    }
+    SelfGravityRollbackOutcome outcome{};
+    outcome.repairs.reset(species.count());
+
+    {
+        driver::GravityStage gravity_stage(runtime, &self_gravity);
+        require(gravity_stage.supports_macro_step_journal(
+                    device ? state::ExecutionSide::Device : state::ExecutionSide::Host),
+                "GravityStage must support macro-step journal on both Host and CUDA");
+
+        // Negative witness on CUDA: publishing gravity without completing GPU Hydro
+        // consumption MUST be rejected by GravityStage::accept()!
+        if (device) {
+            const auto& rk2_first =
+                scheduler::supported_hydro_time_plan(scheduler::HydroMethod::RK2).stages.front();
+            gravity_stage.begin_macro_step();
+            (void)gravity_stage.prepare({
+                scheduler::HydroMethod::RK2, rk2_first, runtime.handles(),
+                state::ExecutionSide::Device, runtime.stage_context().ledger,
+                controller.t_current, dt_warmup});
+            bool unconsumed_rejected = false;
+            try {
+                gravity_stage.accept(rk2_first);
+            } catch (const std::logic_error&) {
+                unconsumed_rejected = true;
+            }
+            require(unconsumed_rejected,
+                    "CUDA GravityStage accepted published gravity before GPU Hydro completion");
+            gravity_stage.discard_macro_step();
+        }
+
+        using HostBurn = Solver_BE_NR<NetIso7, DenseMatrixData<NetIso7::ODE_NEQ>, DenseLUSolver>;
+        const auto burner = BurnerHandle<IdealGas>::bind<HostBurn>();
+        Numerics::HydroSolverImpl<IdealGas, FluxHLLC<PCMReconstruction>> hydro(eos);
+        driver::DriverStageWorkspace workspace;
+
+        GravitySourceBudget source_budget;
+        GravityHydroWitness observed_hydro(hydro, source_budget);
+        if (fail_fence) {
+            // Only the final RK2 input has crossed the Robin jump. Arm after
+            // real source consumption so no solver setup/solve fence can fire it.
+            observed_hydro.after_evaluate = [&] {
+                if (high_time_samples) execution->memory->fail_next_fence.store(true);
+            };
+        }
+        const Numerics::IHydroSolver* solver = &hydro;
+        if (fail_fence) solver = &observed_hydro;
+        const auto run_one_macro_step = [&](double cap_dt, bool inject_spikes) {
+            const auto candidates = driver::calculate_timestep_candidates(
+                runtime, workspace, eos, diffusion_method, controller.t_current);
+            double dt_burn_global = 1.0e99;
+            const double dt_used = driver::execute_driver_macro_attempts(
+                runtime, controller, dt_burn_global, cap_dt,
+                [&](double dt, std::uint64_t attempt_index) {
+                    if (inject_spikes) outcome.attempts = attempt_index;
+                    bc.configure_stage(controller.t_current, boundary::BoundaryPurpose::Hydro);
+                    auto stage_context = runtime.stage_context();
+                    stage_context.step_start_time = controller.t_current;
+                    stage_context.step_dt = dt;
+                    stage_context.hydro_preparation = &gravity_stage;
+                    stage_context.configure_boundary_context =
+                        [&](double t, boundary::BoundaryPurpose p) {
+                            bc.configure_stage(t, p);
+                        };
+                    const scheduler::StageBinding stage_binding(
+                        stage_context, runtime.handles());
+                    (void)stage_binding;
+                    return driver::execute_driver_macro_step(
+                        runtime, stage_context, &hydro, true,
+                        [&](driver::BurnHalf half, double half_dt, state::CompletionToken token) {
+                            const auto done = driver::execute_burn_half(
+                                runtime, workspace, eos, burner, half, half_dt,
+                                dt_burn_global, token);
+                            if (inject_spikes) {
+                                if (mode == SelfGravityRollbackMode::AbortAtDtMin
+                                    && half == driver::BurnHalf::Second) {
+                                    dt_burn_global = .5 * dt;
+                                } else if (mode == SelfGravityRollbackMode::FirstHalfShortCircuit
+                                    && attempt_index == 1
+                                    && half == driver::BurnHalf::First) {
+                                    dt_burn_global = dt_target / 0.9;
+                                } else if (mode == SelfGravityRollbackMode::ConsecutiveSecondHalfAcrossRobinRebuild
+                                           && half == driver::BurnHalf::Second) {
+                                    if (attempt_index == 1) dt_burn_global = dt_try2 / 0.9;
+                                    else if (attempt_index == 2) dt_burn_global = dt_target / 0.9;
+                                }
+                            }
+                            return done;
+                        },
+                        [&](double half_dt) {
+                            if (inject_spikes) ++outcome.diff_calls;
+                            driver::advance_diffusion(
+                                runtime, workspace, stage_context, eos, diffusion_method,
+                                controller.step_count, half_dt, candidates.diffusion_forward_euler);
+                        },
+                        [&](double hydro_dt) {
+                            if (inject_spikes) ++outcome.hydro_calls;
+                            driver::advance_hydro(
+                                runtime, workspace, stage_context, &plan, hydro_dt,
+                                selected_rk2, &self_gravity, solver);
+                        },
+                        [](driver::CpuStage, auto&& fn) { fn(); },
+                        &dt_burn_global);
+                },
+                &workspace, &gravity_stage);
+            gravity_stage.invalidate();
+            controller.advance(dt_used);
+            gravity_stage.flush_committed_diagnostics();
+            return dt_used;
+        };
+
+        // Step 1 (Warmup): 8.5e-7 -> 9.0e-7 (populates warm-start potential & accepted TSV history).
+        const double warmup_used = run_one_macro_step(dt_warmup, false);
+        require(bits(warmup_used, dt_warmup), "SelfGravity warmup step dt drifted");
+        high_time_samples = 0;
+
+        // Step 2 (Test step from 9.0e-7):
+        const auto saved_generation = workspace.cuda_diffusion_cache_generation;
+        const auto saved_records = workspace.cuda_diffusion_schedule.size();
+        const double step2_cap = (mode == SelfGravityRollbackMode::DirectTargetDt
+            || mode == SelfGravityRollbackMode::AbortAtDtMin) ? dt_target : dt_try1;
+        try {
+            outcome.accepted_dt = run_one_macro_step(step2_cap, true);
+            if (mode == SelfGravityRollbackMode::DirectTargetDt) outcome.attempts = 1;
+        } catch (const std::runtime_error& error) {
+            if (fail_fence) {
+                if (std::string(error.what()) != "injected precommit fence failure") throw;
+                require(self_gravity.reverted_boundary_rebuilds() == 1,
+                        "precommit fence failure did not restore the previous operator");
+            } else if (mode != SelfGravityRollbackMode::AbortAtDtMin
+                       || std::string(error.what()) != "dt too small. Simulation aborted.") throw;
+            require(outcome.attempts == 1 && outcome.hydro_calls == 1
+                    && outcome.diff_calls == (fail_fence ? 1 : 2)
+                    && controller.step_count == 1 && bits(controller.dt_old, dt_warmup)
+                    && bits(controller.t_current, t_start + dt_warmup)
+                    && !gravity_stage.macro_step_journal_active()
+                    && workspace.cuda_diffusion_cache_generation == saved_generation
+                    && workspace.cuda_diffusion_schedule.size() == saved_records,
+                    "failed SelfGravity attempt advanced or published partial state");
+            gravity_stage.flush_committed_diagnostics();
+            for (auto name : {"gravity_solves.tsv", "gravity_boundary_exchange.tsv"}) {
+                std::ifstream in(out_dir / name);
+                std::string line;
+                int rows = 0;
+                while (std::getline(in, line)) if (!line.empty() && line[0] != '#') ++rows;
+                require(rows == 3, "aborted SelfGravity step changed warmup diagnostics");
+            }
+            return outcome;
+        }
+        require(mode != SelfGravityRollbackMode::AbortAtDtMin && !fail_fence,
+                "SelfGravity accepted a rejected macro-step");
+
+        // Prepare accepted current gravity at final time (9.5e-7) so we can compare GPOT!
+        gravity_stage.prepare_current(controller.t_current, false);
+        outcome.final_potential = self_gravity.potential();
+        outcome.high_time_robin_samples = high_time_samples;
+        outcome.reverted_boundary_rebuilds = self_gravity.reverted_boundary_rebuilds();
+    }
+
+    if (device) runtime.materialize_current_for_host();
+    outcome.repairs = runtime.repair_budget();
+    for (int id : active) {
+        const auto& b = control.pool->GetBlock(id);
+        for (int i = b.grid.Is(); i < b.grid.Ie(); ++i) {
+            const int c = b.grid.GetIndex(i, 0, 0);
+            outcome.final_rho.push_back(b.fluid_state.rho[c]);
+            outcome.final_mom_u.push_back(b.fluid_state.mom_u[c]);
+            outcome.final_eng.push_back(b.fluid_state.eng[c]);
+            outcome.final_he4.push_back(b.fluid_state.X(0, c));
+        }
+    }
+
+    // Parse gravity_solves.tsv (expect 1 header + 2 warmup + 2 step-2 = 5 lines).
+    {
+        std::ifstream in(out_dir / "gravity_solves.tsv");
+        std::string line;
+        bool header = true;
+        while (std::getline(in, line)) {
+            if (line.empty()) continue;
+            if (header) { header = false; continue; }
+            std::istringstream iss(line);
+            double t = 0., rhs_rms = 0., residual = 0., target = 0.;
+            int stg = 0, iters = 0;
+            std::uint64_t ep = 0, gen = 0, cells = 0;
+            iss >> t >> stg >> ep >> gen >> cells >> iters >> rhs_rms >> residual >> target;
+            outcome.solve_iterations.push_back(iters);
+            outcome.solve_rhs_rms.push_back(rhs_rms);
+            outcome.solve_residual.push_back(residual);
+        }
+    }
+    // Parse gravity_boundary_exchange.tsv (expect 1 comment + 1 header + 4 rows).
+    {
+        std::ifstream in(out_dir / "gravity_boundary_exchange.tsv");
+        std::string line;
+        bool saw_header = false;
+        while (std::getline(in, line)) {
+            if (line.empty() || line[0] == '#') continue;
+            if (!saw_header) { saw_header = true; continue; }
+            std::istringstream iss(line);
+            double t = 0., prev_t = 0., pe = 0., dpe = 0., exch = 0., cum = 0.;
+            int stg = 0;
+            iss >> t >> prev_t >> stg >> pe >> dpe >> exch >> cum;
+            outcome.boundary_pot_energy.push_back(pe);
+            outcome.boundary_delta_energy.push_back(dpe);
+            outcome.boundary_exchange.push_back(exch);
+            outcome.boundary_cumulative.push_back(cum);
+        }
+    }
+    return outcome;
+}
+
+void burn_self_gravity_macro_rollback_parity(bool test_cuda)
+{
+    for (bool device : {false, true}) {
+        if (device && !test_cuda) continue;
+        const std::string side_tag = device ? "cuda" : "host";
+
+        const auto direct = run_self_gravity_macro_rollback_case(
+            device, SelfGravityRollbackMode::DirectTargetDt, side_tag + "_direct");
+        require(direct.attempts == 1
+                && direct.solve_iterations.size() == 5
+                && direct.boundary_cumulative.size() == 5
+                && direct.high_time_robin_samples == 0
+                && direct.reverted_boundary_rebuilds == 0,
+                "direct SelfGravity reference run shape drifted");
+
+        // 1. Two consecutive BurnSecond rejections crossing Robin structure jump
+        //    (t = 1.0e-6, triggering rebuild_boundary twice!) must roll back
+        //    operator, warm-start potential, and boundary diagnostics to 0 ULP!
+        const auto robin_rb = run_self_gravity_macro_rollback_case(
+            device, SelfGravityRollbackMode::ConsecutiveSecondHalfAcrossRobinRebuild,
+            side_tag + "_robin_rb");
+        require(robin_rb.attempts == 3
+                && robin_rb.hydro_calls == 3
+                && robin_rb.diff_calls == 6
+                && robin_rb.high_time_robin_samples >= 2
+                && robin_rb.reverted_boundary_rebuilds == 2
+                && robin_rb.solve_iterations.size() == 5
+                && robin_rb.boundary_cumulative.size() == 5,
+                "consecutive BurnSecond rejections with Robin rebuild leaked rows or missed retries");
+        require(bits(robin_rb.accepted_dt, direct.accepted_dt)
+                && bits(robin_rb.final_rho, direct.final_rho)
+                && bits(robin_rb.final_mom_u, direct.final_mom_u)
+                && bits(robin_rb.final_eng, direct.final_eng)
+                && bits(robin_rb.final_he4, direct.final_he4)
+                && bits(robin_rb.final_potential, direct.final_potential)
+                && repairs_equal(robin_rb.repairs, direct.repairs)
+                && robin_rb.solve_iterations == direct.solve_iterations
+                && bits(robin_rb.solve_rhs_rms, direct.solve_rhs_rms)
+                && bits(robin_rb.solve_residual, direct.solve_residual)
+                && bits(robin_rb.boundary_pot_energy, direct.boundary_pot_energy)
+                && bits(robin_rb.boundary_delta_energy, direct.boundary_delta_energy)
+                && bits(robin_rb.boundary_exchange, direct.boundary_exchange)
+                && bits(robin_rb.boundary_cumulative, direct.boundary_cumulative),
+                "SelfGravity + Robin rebuild macro-step rollback drifted from 0-ULP same-backend reference");
+
+        // 2. BurnFirst short-circuit before Hydro/SelfGravity solve.
+        const auto first_rb = run_self_gravity_macro_rollback_case(
+            device, SelfGravityRollbackMode::FirstHalfShortCircuit,
+            side_tag + "_first_rb");
+        require(first_rb.attempts == 2
+                && first_rb.hydro_calls == 1
+                && first_rb.solve_iterations.size() == 5
+                && bits(first_rb.final_eng, direct.final_eng)
+                && bits(first_rb.final_potential, direct.final_potential),
+                "BurnFirst short-circuit with SelfGravity drifted from 0-ULP reference");
+
+        // 3. Fail-closed abort at dt_min with zero leaked gravity diagnostic rows.
+        (void)run_self_gravity_macro_rollback_case(
+            device, SelfGravityRollbackMode::AbortAtDtMin, side_tag + "_abort");
+        if (!device)
+            (void)run_self_gravity_macro_rollback_case(
+                false, SelfGravityRollbackMode::FailPrecommitFence, side_tag + "_fence");
+
+        if (device) {
+#if ARCH_CUDA_BUILD_ENABLED
+            cudaDeviceProp prop{};
+            (void)cudaGetDeviceProperties(&prop, 0);
+            std::cout << "CUDA_SELF_GRAVITY_ROLLBACK_WITNESS device_executed=true gpu=\""
+                      << prop.name << "\" attempts=" << robin_rb.attempts
+                      << " robin_rebuilds_reverted=" << robin_rb.reverted_boundary_rebuilds
+                      << " committed_solves="
+                      << robin_rb.solve_iterations.size() << " zero_ulp=1\n";
+#endif
+        }
+    }
+
+    if (test_cuda) {
+        const auto host_sg = run_self_gravity_macro_rollback_case(
+            false, SelfGravityRollbackMode::ConsecutiveSecondHalfAcrossRobinRebuild,
+            "cross_host");
+        const auto cuda_sg = run_self_gravity_macro_rollback_case(
+            true, SelfGravityRollbackMode::ConsecutiveSecondHalfAcrossRobinRebuild,
+            "cross_cuda");
+        require(host_sg.attempts == cuda_sg.attempts,
+                "Host/CUDA SelfGravity rollback attempt counts diverged");
+        for (std::size_t i = 0; i < host_sg.final_eng.size(); ++i) {
+            const double escale = std::max(1.0, std::abs(host_sg.final_eng[i]));
+            const double pscale = std::max(1.0, std::abs(host_sg.final_potential[i]));
+            require(std::abs(cuda_sg.final_eng[i] - host_sg.final_eng[i]) <= 1.0e-10 * escale
+                    && std::abs(cuda_sg.final_potential[i] - host_sg.final_potential[i]) <= 1.0e-9 * pscale,
+                    "Host/CUDA SelfGravity rollback final energy/potential exceeded cross-backend budget");
+        }
+    }
+}
+
 } // namespace
 
 /** Added to the existing gravity_stage_contract executable; no new broad CI campaign. */
 void test_host_hydro_transaction(){
     hydro_input_frame_metadata_roles();ordinary_hydro_domain_root_faces();
     ordinary_runtime_wall_routes();
-
+    bool test_cuda = false;
+#if ARCH_CUDA_BUILD_ENABLED
+    int device_count = 0;
+    if (cudaGetDeviceCount(&device_count) == cudaSuccess && device_count > 0)
+        test_cuda = true;
+#endif
+    burn_shock_limiter_runtime_parity(test_cuda);
+    macro_step_failure_paths();
+    burn_macro_rollback_transaction_parity(test_cuda);
+    burn_self_gravity_macro_rollback_parity(test_cuda);
 }
 
 /** Bounded modes of the existing executable, retaining its ordinary default. */

@@ -3,7 +3,7 @@
  * @brief Declare the one-zone inputs without constructing or initializing a model.
  */
 #pragma once
-#include "core/config/CaseConfiguration.h"
+#include <CaseConfiguration.h>
 
 namespace arch::cases {
 inline config::CaseConfiguration BurnOneZoneConfiguration(

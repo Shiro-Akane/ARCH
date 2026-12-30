@@ -262,10 +262,31 @@ void test_recovered_tabular_temperature(Eos eos, int compositions) {
     check(cudaMemcpy(device_metadata.data,metadata,sizeof(metadata),cudaMemcpyHostToDevice));
     const SpeciesPODView host_species{metadata,metadata+1,metadata+2,metadata+3,1};
     eos.specs={device_metadata.data,device_metadata.data+1,device_metadata.data+2,device_metadata.data+3,1};
+    const auto device_grid = arch::cuda::make_device_grid_view(grid);
+    const auto is_sampled = [&](int cell) {
+        const int k = cell / device_grid.stride_z;
+        const int j = (cell - k * device_grid.stride_z) / device_grid.stride_y;
+        const int i = cell - k * device_grid.stride_z - j * device_grid.stride_y;
+        return amr::indicator::requires_thermodynamic_sample(
+            device_grid.dim, device_grid.total_x, device_grid.total_y, device_grid.total_z,
+            device_grid.is, device_grid.ie, device_grid.js, device_grid.je,
+            device_grid.ks, device_grid.ke, i, j, k);
+    };
+    const double quiet_nan = std::numeric_limits<double>::quiet_NaN();
     std::vector<double> fields(7 * cells, 0.0);
-    std::fill_n(fields.data()+6*cells,cells,1.0);
-    std::fill_n(fields.data(), cells, 1.0);
-    std::fill_n(fields.data() + 4 * cells, cells, 100.0);
+    for (int cell = 0; cell < cells; ++cell) {
+        if (is_sampled(cell)) {
+            fields[cell] = 1.0;
+            fields[4 * cells + cell] = 100.0;
+            fields[6 * cells + cell] = 1.0;
+        } else {
+            // Poison PAD_NX padding slots and outer ghost layers with both zero
+            // density and NaN energy so evaluating any out-of-domain slot fails.
+            fields[cell] = (cell & 1) ? 0.0 : 1.0;
+            fields[4 * cells + cell] = quiet_nan;
+            fields[6 * cells + cell] = quiet_nan;
+        }
+    }
     Buffer<double> device_fields(fields.size()), thermo(3 * cells), errors(cells), summary(1);
     Buffer<int> eos_status(1);
     Buffer<amr::indicator::Selection> selection(1);
@@ -277,7 +298,7 @@ void test_recovered_tabular_temperature(Eos eos, int compositions) {
         device_fields.data + 4 * cells, device_fields.data + 5 * cells,
         device_fields.data+6*cells, cells, 1};
     arch::cuda::DeviceIndicatorWorkspace workspace{selection.data, 1, 1.e-12,
-        false, true, false, thermo.data, composition.data, errors.data, summary.data, eos_status.data};
+        true, true, true, thermo.data, composition.data, errors.data, summary.data, eos_status.data};
 
     // F=100+2r+rt-1.5t^2, with r=ln(rho), t=ln(T), is represented exactly.
     // At rho=T=1, e=100 and Cv=3. Invalidating the lower
@@ -310,17 +331,31 @@ void test_recovered_tabular_temperature(Eos eos, int compositions) {
         for (int field = 0; field < tabular_eos::FieldCount; ++field)
             eos.free_energy_fields[field] = device_table.data + field * extent;
         check(arch::cuda::launch_cuda_refinement_indicators(state,
-            arch::cuda::make_device_grid_view(grid), eos, workspace, nullptr));
+            device_grid, eos, workspace, nullptr));
         std::vector<double> actual_thermo(3 * cells);
         double actual = 0.0;
         int status = -1;
         check(cudaMemcpy(actual_thermo.data(), thermo.data, actual_thermo.size() * sizeof(double), cudaMemcpyDeviceToHost));
         check(cudaMemcpy(&actual, summary.data, sizeof(actual), cudaMemcpyDeviceToHost));
         check(cudaMemcpy(&status, eos_status.data, sizeof(status), cudaMemcpyDeviceToHost));
-        for (int cell = 0; cell < cells; ++cell)
-            require(fail ? std::isnan(actual_thermo[cells + cell])
-                         : std::abs(actual_thermo[cells + cell]-1.0)<1.e-10,
-                "Tabular bounded inversion did not preserve success/failure semantics");
+        int sampled_count = 0;
+        int unsampled_count = 0;
+        for (int cell = 0; cell < cells; ++cell) {
+            if (is_sampled(cell)) {
+                ++sampled_count;
+                require(fail ? std::isnan(actual_thermo[cells + cell])
+                             : std::abs(actual_thermo[cells + cell]-1.0)<1.e-10,
+                    "Tabular bounded inversion did not preserve success/failure semantics");
+            } else {
+                ++unsampled_count;
+                require(actual_thermo[cell] == 0.0
+                        && actual_thermo[cells + cell] == 0.0
+                        && std::isnan(actual_thermo[2 * cells + cell]),
+                    "Thermodynamic kernel evaluated or failed to sentinel-fill PAD_NX / outer ghost slot");
+            }
+        }
+        require(sampled_count > 0 && unsampled_count > 0,
+            "Tabular fixture did not cover both sampled and PAD_NX unsampled slots");
         require(status == (fail ? 1 : 0) && (fail ? std::isnan(actual) : actual == 0.0),
             "AMR discarded an intermediate EOS failure or failed to reset the next launch");
     }
@@ -337,8 +372,12 @@ void test_recovered_tabular_temperature(Eos eos, int compositions) {
         "mixed AMR EOS fixture did not isolate two density endpoints");
     check(cudaMemcpy(device_table.data,table.data(),table.size()*sizeof(double),cudaMemcpyHostToDevice));
     auto peer_fields=fields;
-    std::fill_n(peer_fields.data(),cells,10.0);
-    std::fill_n(peer_fields.data()+4*cells,cells,10.*(100.+std::log(10.0)));
+    for (int cell = 0; cell < cells; ++cell) {
+        if (is_sampled(cell)) {
+            peer_fields[cell] = 10.0;
+            peer_fields[4 * cells + cell] = 10. * (100. + std::log(10.0));
+        }
+    }
     Buffer<double> peer_state(peer_fields.size()),peer_thermo(3*cells),peer_errors(cells),peer_summary(1);
     Buffer<int> peer_status(1);
     Buffer<arch::cuda::DeviceIndicatorBatchBlock> device_batch(2);

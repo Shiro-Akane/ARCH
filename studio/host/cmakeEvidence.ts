@@ -5,6 +5,7 @@
  * a reason to infer the toolchain from a profile label.
  */
 import {siteBuildEnvironment,type SiteBuildTools} from './buildEnvironment.ts';
+import {linuxToolSearchPath,type NativeLinuxTools} from './linux-tools.mjs';
 import path from 'node:path';
 import {windowsEnvironment} from './hostProcess.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
@@ -74,10 +75,10 @@ export async function readCMakeConfigurationEvidence(sourceRoot:string,buildDire
 export const HOST_BUILD_PATH='/usr/local/cuda-12.8/bin:/usr/local/bin:/usr/bin:/bin';
 type CompilerProbe=(compiler:string,argument:string)=>Promise<string>;
 const compilerProbe:CompilerProbe=async(compiler,argument)=>compilerProbeWithTools(compiler,argument);
-async function compilerProbeWithTools(compiler:string,argument:string,tools?:WindowsHostTools,site?:SiteBuildTools){
+async function compilerProbeWithTools(compiler:string,argument:string,tools?:WindowsHostTools,site?:SiteBuildTools,linuxTools?:NativeLinuxTools){
  if(process.platform==='win32'&&!tools)throw new Error('Trusted native compiler environment required.');
  const result=await promisify(execFile)(compiler,[argument],{
-  env:tools?{...windowsEnvironment(tools),LC_ALL:'C'}:site?siteBuildEnvironment():{PATH:HOST_BUILD_PATH,LC_ALL:'C'},timeout:5000,maxBuffer:1024*1024,windowsHide:true,
+  env:tools?{...windowsEnvironment(tools),LC_ALL:'C'}:site?siteBuildEnvironment():{PATH:linuxToolSearchPath(linuxTools,HOST_BUILD_PATH),LC_ALL:'C'},timeout:5000,maxBuffer:1024*1024,windowsHide:true,
  });
  return argument==='/?'?result.stdout+result.stderr:result.stdout;
 };
@@ -166,7 +167,7 @@ async function buildReply(buildDirectory:string,kind:string){
  return {build,replyFile:path.join(reply,entry.jsonFile)};
 }
 
-export async function readBuildToolchainEvidence(buildDirectory:string,tools?:WindowsHostTools,site?:SiteBuildTools){
+export async function readBuildToolchainEvidence(buildDirectory:string,tools?:WindowsHostTools,site?:SiteBuildTools,linuxTools?:NativeLinuxTools){
  const {build,replyFile}=await buildReply(buildDirectory,'toolchains');
  // Read only the bounded descriptor to decide whether GNU CXX needs the
  // actual ARCH linker selection. Do not probe or hash the full toolchain yet.
@@ -178,7 +179,7 @@ export async function readBuildToolchainEvidence(buildDirectory:string,tools?:Wi
   object(entry.compiler)&&entry.compiler.id==='GNU');
  // Non-GNU fixtures retain their old contract: a codemodel is not required.
  const selectedProgram=hasGnuCxx?(await readBuildLinkerSelection(build)).programName:undefined;
- const evidence=await readCMakeToolchainEvidence(build,replyFile,(compiler,argument)=>compilerProbeWithTools(compiler,argument,tools,site),selectedProgram,tools,site);
+ const evidence=await readCMakeToolchainEvidence(build,replyFile,(compiler,argument)=>compilerProbeWithTools(compiler,argument,tools,site,linuxTools),selectedProgram,tools,site);
  // A descriptor replacement cannot change the GNU/selection decision midway.
  if(evidence.replySha256!==createHash('sha256').update(bytes).digest('hex'))
   throw new Error('Toolchain reply changed while selecting linker.');
@@ -214,11 +215,11 @@ export async function readBuildGeneratorEvidence(sourceRoot:string,buildDirector
  if(!(await boundedFile(cache,2*1024*1024)).equals(bytes))throw new Error('Generator cache changed while reading.');
  return tools;
 }
-export async function readBuildConfigurationInputs(sourceRoot:string,buildDirectory:string,tools?:WindowsHostTools,site?:SiteBuildTools){
+export async function readBuildConfigurationInputs(sourceRoot:string,buildDirectory:string,tools?:WindowsHostTools,site?:SiteBuildTools,linuxTools?:NativeLinuxTools){
  if(process.platform==='win32'&&!tools?.ninja)throw new Error('Trusted native generator tools required.');
  const {build,replyFile}=await buildReply(buildDirectory,'cmakeFiles');
  const evidence=await readCMakeConfigurationEvidence(sourceRoot,build,replyFile);
- evidence.generatorTools=await readBuildGeneratorEvidence(sourceRoot,build,tools?.cmake??site?.cmake,tools?.ninja??site?.ninja);
+ evidence.generatorTools=await readBuildGeneratorEvidence(sourceRoot,build,tools?.cmake??site?.cmake??linuxTools?.cmake,tools?.ninja??site?.ninja??linuxTools?.ninja);
  return evidence;
 }
 export function sameConfigurationInputs(a:CMakeConfigurationEvidence|undefined,b:CMakeConfigurationEvidence|undefined){

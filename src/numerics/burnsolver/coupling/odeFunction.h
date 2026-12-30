@@ -423,10 +423,31 @@ namespace OdeMath
         };
 
         double old_x[MAX_N]{};
+        arch::math::CompensatedSum mass_sum;
+        bool has_negative_roundoff = false;
+        for (int i = 0; i < NUM_SPEC; ++i) {
+            if (!arch::math::isfinite(state[i])
+                || state[i] < -arch::state::composition_roundoff_limit) {
+                return false;
+            }
+            if (state[i] < 0.0) has_negative_roundoff = true;
+            old_x[i] = state[i];
+            mass_sum.add(state[i]);
+        }
+        const double composition_sum = mass_sum.value();
+        if (!arch::math::isfinite(composition_sum) || !(composition_sum > 0.0)
+            || std::abs(composition_sum - 1.0) > 1.0e-6) {
+            return false;
+        }
+        // Preserve already-conserved inputs bit-for-bit so repeated NSE calls
+        // remain an exact fixed point; project only bounded pre-burn drift.
+        if ((has_negative_roundoff || std::abs(composition_sum - 1.0) > 1.0e-12)
+            && !arch::state::normalize_composition(old_x, NUM_SPEC, 1, 0.0)) {
+            return false;
+        }
         arch::math::CompensatedSum ye_sum;
         for (int i = 0; i < NUM_SPEC; ++i) {
-            old_x[i] = state[i];
-            ye_sum.add(state[i] * (NetType::zion(i) / NetType::aion(i)));
+            ye_sum.add(old_x[i] * (NetType::zion(i) / NetType::aion(i)));
         }
         const double ye = ye_sum.value();
         const double old_temperature = state[NUM_SPEC];

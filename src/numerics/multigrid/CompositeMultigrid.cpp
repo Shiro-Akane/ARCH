@@ -383,4 +383,30 @@ SolveReport CompositeMultigrid::solve(const Vector& rhs,SolveControl control) {
         project(x_);
     }
 }
+
+void CompositeMultigrid::save_macro_step_initial_guess() {
+    auto& e = *execution_;
+    if (has_accepted_potential_) {
+        if (macro_saved_x_.size != x_.size) {
+            macro_saved_x_ = e.array<double>(x_.size);
+        }
+        e.linear(macro_saved_x_, 1.0, x_);
+        e.fence();
+    }
+    macro_saved_has_accepted_potential_ = has_accepted_potential_;
+    macro_savepoint_valid_ = true;
+}
+
+void CompositeMultigrid::restore_macro_step_initial_guess() {
+    if (!macro_savepoint_valid_)
+        throw std::logic_error("CompositeMultigrid has no saved macro-step initial guess");
+    auto& e = *execution_;
+    if (macro_saved_has_accepted_potential_) {
+        if (macro_saved_x_.size != x_.size)
+            throw std::logic_error("CompositeMultigrid saved initial guess extent drifted");
+        e.linear(x_, 1.0, macro_saved_x_);
+        e.fence();
+    }
+    has_accepted_potential_ = macro_saved_has_accepted_potential_;
+}
 }

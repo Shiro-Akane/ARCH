@@ -20,6 +20,7 @@ import { validateRunConfirmation,type RunPreparationRunner,type ConfirmRunReques
 import type { RunJob, RunState } from './runWorker.ts';
 import { createPrivateRunDirectory, windowsRunBootstrap, spawnWindowsConsoleRun } from './windowsRun.ts';
 import type { WindowsRunTools } from './windowsRun.ts';
+import type { NativeLinuxTools } from './linux-tools.mjs';
 interface TerminalHandle {
     pid: number;
     exited: () => boolean;
@@ -38,6 +39,7 @@ export interface RunControllerHooks {
     terminal?: (directory: string, runId: string) => Promise<TerminalHandle>;
     /** Host composition only; never populated from HTTP or job.json. */
     windowsTools?: WindowsRunTools;
+    linuxTools?: NativeLinuxTools;
     /** Trusted headless site allocation; never accepted from HTTP or job.json. */
     allocation?: RunAllocationHooks;
     slurm?: SlurmProfile;
@@ -164,13 +166,16 @@ export class RunController {
     private async terminal(directory: string, runId: string): Promise<TerminalHandle> {
         if (process.platform === 'win32')
             return this.windowsTerminal(directory);
+        const xterm = this.hooks.linuxTools?.xterm ?? '/usr/bin/xterm';
+        const xtermDir = path.posix.dirname(xterm);
+        const terminalPath = xtermDir === '/usr/bin' || xtermDir === '/bin' ? '/usr/bin:/bin' : xtermDir + ':/usr/bin:/bin';
         const stderr = await open(directory + '/terminal.log', 'wx', 0o600);
         try {
-            const environment: Record<string, string> = { PATH: '/usr/bin:/bin', HOME: process.env.HOME ?? '', LANG: 'C.UTF-8' };
+            const environment: Record<string, string> = { PATH: terminalPath, HOME: process.env.HOME ?? '', LANG: 'C.UTF-8' };
             for (const key of ['DISPLAY', 'XAUTHORITY', 'XDG_RUNTIME_DIR', 'WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS'])
                 if (process.env[key])
                     environment[key] = process.env[key]!;
-            const child = spawn('/usr/bin/xterm', ['-hold', '-fa', 'Monospace', '-fs', '11', '-T', 'ARCH ' + runId, '-e',
+            const child = spawn(xterm, ['-hold', '-fa', 'Monospace', '-fs', '11', '-T', 'ARCH ' + runId, '-e',
                 process.execPath, fileURLToPath(new URL('./runWorker.ts', import.meta.url)), directory], {
                 cwd: this.preparing.root, shell: false, detached: true, stdio: ['ignore', stderr.fd, stderr.fd], env: environment
             });
@@ -236,7 +241,7 @@ export class RunController {
                 throw new BuildError('Independent Run terminal is unavailable on this platform.', 409);
             try {
                 if (process.platform === 'linux')
-                    await access('/usr/bin/xterm', constants.X_OK);
+                    await access(this.hooks.linuxTools?.xterm ?? '/usr/bin/xterm', constants.X_OK);
             }
             catch {
                 throw new BuildError('Install xterm in the Linux project environment before Run/Restart.', 409);

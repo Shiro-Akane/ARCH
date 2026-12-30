@@ -40,6 +40,11 @@ class SNIaCoupledProblem
     std::vector<double> fractions_;
 
 public:
+    static arch::preview::CasePreviewDeclaration DescribePreview()
+    {
+        return {{arch::preview::plane | arch::preview::volume, true}};
+    }
+
     static arch::config::CaseConfiguration DescribeConfiguration(
         const arch::config::StandardInputResolution& inputs)
     {

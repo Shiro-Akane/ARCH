@@ -8,6 +8,7 @@
  */
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <exception>
@@ -109,11 +110,17 @@ void DriverRuntime::evaluate_device_regrid_indicators(bool jeans_repair_only)
     const auto minima=config.amr.refine_on_jeans
         ? evaluate_current_jeans_resolution() : std::vector<double>{};
     // Validate every finest-level deficit before changing any decision flag.
-    if(config.amr.refine_on_jeans)
-        for(std::size_t index=0;index<old_active.size();++index)
-            if(minima[index]<config.amr.jeans_cells
-                && amr_ctrl.pool->GetBlock(old_active[index]).level>=config.amr.lrefinemax)
-                throw std::runtime_error("JENS remains underresolved at lrefinemax; increase allowed resolution.");
+    bool repair_needed = false;
+    for (std::size_t index = 0; index < minima.size(); ++index) {
+        if (minima[index] >= config.amr.jeans_cells) continue;
+        if (amr_ctrl.pool->GetBlock(old_active[index]).level >= config.amr.lrefinemax)
+            throw std::runtime_error("JENS remains underresolved at lrefinemax; increase allowed resolution.");
+        repair_needed = true;
+    }
+    // The Jeans test only reads interiors. Prolongation at a wall also
+    // samples the parent's slope stencil, possibly last filled for diffusion.
+    if (jeans_repair_only && repair_needed)
+        complete_device_boundary(StateSlot::Current);
     for(std::size_t index=0;index<old_active.size();++index) {
         auto& block=amr_ctrl.pool->GetBlock(old_active[index]);
         block.refine_flag=jeans_repair_only?0:amr::indicator::refinement_flag(
@@ -260,21 +267,49 @@ bool DriverRuntime::execute_regrid(bool jeans_repair_only)
             // leaves; this route executes against private device storage.
             compute_backend->migrate_staged_current(*payload.store_transaction,
                 source_accesses, prepared.prolongation_plan(), prepared.restriction_plan());
-            const auto staged_same_level =
-                amr_ctrl.ghost_exchange.BuildSameLevelPlans(amr_ctrl.pool, amr_ctrl.tree,
+            const auto staged_plans =
+                amr_ctrl.ghost_exchange.BuildPlans(amr_ctrl.pool, amr_ctrl.tree,
                     config.grid.dim, payload.handles);
-            const auto staged_coarse_fine =
-                amr_ctrl.ghost_exchange.BuildCoarseFinePlan(amr_ctrl.pool, amr_ctrl.tree,
-                    config.grid.dim, payload.handles);
-            const auto staged_coordinate_seam = amr::make_coordinate_seam_plan(
-                amr_ctrl.pool, amr_ctrl.tree->GetActiveBlocks(),
-                config.grid.dim);
+            std::vector<arch::backend::BackendStateAccess> staged_accesses;
+            std::function<void()> staged_user_pre;
+            std::function<void()> staged_user_post;
+            const auto stage_bc = bc_handler.snapshot_stage_context();
+            if (bc_handler.has_user()) {
+                staged_accesses.reserve(payload.handles.size());
+                for (std::size_t index = 0; index < payload.handles.size(); ++index) {
+                    staged_accesses.push_back({
+                        payload.handles[index], payload.storage[index],
+                        StateSlot::Current});
+                }
+                staged_user_pre = [&, stage_bc]() {
+                    const auto& active = amr_ctrl.tree->GetActiveBlocks();
+                    for (std::size_t b = 0; b < staged_accesses.size(); ++b) {
+                        bc_handler.apply_device_pre_exchange(
+                            *compute_backend, *payload.store_transaction,
+                            staged_accesses[b],
+                            amr_ctrl.pool->GetBlock(active[b]).grid,
+                            stage_bc.time(), stage_bc.purpose());
+                    }
+                };
+                staged_user_post = [&, stage_bc]() {
+                    const auto& active = amr_ctrl.tree->GetActiveBlocks();
+                    for (std::size_t b = 0; b < staged_accesses.size(); ++b) {
+                        bc_handler.apply_device_post_exchange_corners(
+                            *compute_backend, *payload.store_transaction,
+                            staged_accesses[b],
+                            amr_ctrl.pool->GetBlock(active[b]).grid,
+                            stage_bc.time(), stage_bc.purpose());
+                    }
+                };
+            }
+            compute_backend->complete_staged_current_ghosts(
+                *payload.store_transaction, staged_plans.same_level,
+                staged_plans.coarse_fine, staged_plans.same_level_corners,
+                amr_ctrl.tree->GetActiveBlocks(), payload.handles,
+                &staged_plans.coordinate_seam_pre,
+                &staged_plans.coordinate_seam_post,
+                staged_user_pre, staged_user_post);
 
-                compute_backend->complete_staged_current_ghosts(
-                    *payload.store_transaction, staged_same_level, staged_coarse_fine,
-                    amr_ctrl.tree->GetActiveBlocks(), payload.handles,
-                    &staged_coordinate_seam);
-            
             prepared.CompleteDeviceMigration();
 
             // No field H2D transfer occurred: publish the actual authority of
@@ -316,6 +351,13 @@ bool DriverRuntime::execute_regrid(bool jeans_repair_only)
                             backend_storage.swap(ready.storage);
                             residency_ledger.swap(ready.ledger);
                             amr_ctrl.PublishActiveHandlesNoexcept(stage_handles);
+                            // Publish the callback identity with the migrated Ghosts.
+                            // A failed candidate must leave the old cache untouched.
+                            if (bc_handler.has_user()) {
+                                user_boundary_stamps_[static_cast<std::size_t>(StateSlot::Current)] = {
+                                    stage_handles.front().epoch, std::bit_cast<std::uint64_t>(stage_bc.time()),
+                                    stage_bc.purpose(), true};
+                            }
                         });
                 });
         } catch (...) {

@@ -7,6 +7,8 @@
  */
 #pragma once
 
+#include <unordered_map>
+
 #include "core/problem/ProblemRegistry.h"
 #include "core/config/RefinementSelection.h"
 
@@ -140,22 +142,35 @@ inline ConfigurationInput AnalyzeConfigurationInput(
 
     // The parser and case layer can both diagnose one repeated key. Preserve
     // all source positions while emitting one diagnostic for the same key/code.
+    std::unordered_map<std::string, std::vector<std::size_t>> indices_by_key;
+    indices_by_key.reserve(result.diagnostics.size()
+                           + result.model.diagnostics.size()
+                           + result.ownership.diagnostics.size());
+    for (std::size_t index = 0; index < result.diagnostics.size(); ++index)
+        indices_by_key[result.diagnostics[index].key].push_back(index);
     const auto append = [&](const ConfigInputDiagnostic& diagnostic) {
-        auto it = std::find_if(result.diagnostics.begin(), result.diagnostics.end(),
-            [&](const auto& item) { return item.key == diagnostic.key && item.code == diagnostic.code
-                    && (item.code == "DUPLICATE_PARAMETER" || item.message == diagnostic.message); });
-        if (it == result.diagnostics.end()) result.diagnostics.push_back(diagnostic);
-        else {
+        auto& bucket = indices_by_key[diagnostic.key];
+        auto match = std::find_if(bucket.begin(), bucket.end(),
+            [&](std::size_t index) {
+                const auto& item = result.diagnostics[index];
+                return item.code == diagnostic.code
+                    && (item.code == "DUPLICATE_PARAMETER" || item.message == diagnostic.message);
+            });
+        if (match == bucket.end()) {
+            bucket.push_back(result.diagnostics.size());
+            result.diagnostics.push_back(diagnostic);
+        } else {
+            auto& target = result.diagnostics[*match];
             for (const auto& key : diagnostic.related_keys)
-                if (std::find(it->related_keys.begin(), it->related_keys.end(), key) == it->related_keys.end())
-                    it->related_keys.push_back(key);
+                if (std::find(target.related_keys.begin(), target.related_keys.end(), key) == target.related_keys.end())
+                    target.related_keys.push_back(key);
             for (const auto& location : diagnostic.locations) {
-            const auto same = [&](const auto& item) {
-                return item.source == location.source && item.line == location.line
-                    && item.column == location.column && item.end_column == location.end_column;
-            };
-            if (std::none_of(it->locations.begin(), it->locations.end(), same))
-                it->locations.push_back(location);
+                const auto same = [&](const auto& item) {
+                    return item.source == location.source && item.line == location.line
+                        && item.column == location.column && item.end_column == location.end_column;
+                };
+                if (std::none_of(target.locations.begin(), target.locations.end(), same))
+                    target.locations.push_back(location);
             }
         }
     };

@@ -230,7 +230,7 @@ namespace ProblemHelper
                                     && j >= b.grid.Js() && j < b.grid.Je()
                                     && k >= b.grid.Ks() && k < b.grid.Ke()) {
                                     const double volume=GridMetrics::CellVolume(GridMetrics::make_geometry_view(b.grid),i,j,k);
-                                    if (b.fluid_state.stage_repairs.values[0] == 0.0) {
+                                    if (!b.fluid_state.stage_repairs.has_events()) {
                                         b.fluid_state.stage_repairs.position[0]=p.x;
                                         b.fluid_state.stage_repairs.position[1]=p.y;
                                         b.fluid_state.stage_repairs.position[2]=p.z;

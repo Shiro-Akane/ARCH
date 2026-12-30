@@ -34,10 +34,12 @@
 #endif
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
 #include "io/hdf5/HDF5Writer.h"
+#include "amr/topology/Morton.h"
 #include "io/chk/CheckpointCompatibility.h"
 #include "data/FluidState.h"
 #include "core/config/ConfigValidation.h"
@@ -173,6 +175,28 @@ bool has_consistent_checkpoint_payload(const CheckpointData& checkpoint)
                 : checkpoint.mass_fractions.empty());
 }
 
+/** Each field row is positional in the restored, Morton-sorted hierarchy.
+ * After checking coordinate lengths, reject unrepresentable keys before
+ * encoding and reject permutations before any live block is replaced.
+ */
+bool has_canonical_checkpoint_rows(const CheckpointData& checkpoint)
+{
+    std::uint64_t previous = 0;
+    for (size_t i = 0; i < checkpoint.levels.size(); ++i) {
+        const int level = checkpoint.levels[i];
+        const auto x = checkpoint.logical_x1[i];
+        const auto y = checkpoint.logical_x2[i];
+        const auto z = checkpoint.logical_x3[i];
+        if (level < 0 || level > amr::kMaxRefinementLevel ||
+            x > amr::kMortonCoordinateMask || y > amr::kMortonCoordinateMask ||
+            z > amr::kMortonCoordinateMask) return false;
+        const auto key = amr::encodeMorton(level, x, y, z);
+        if (i != 0 && key <= previous) return false;
+        previous = key;
+    }
+    return true;
+}
+
 bool has_consistent_checkpoint_composition(const CheckpointData& checkpoint)
 {
     // Payload dimensions must be checked first. Preserve the native fraction
@@ -250,21 +274,47 @@ bool has_consistent_checkpoint_provenance(const CheckpointData& checkpoint)
 } // namespace
 
 // Explicit close is required: HighFive destructor errors are only logged.
-class CheckedPlotFile final : public File {
+// Retain an extra HDF5 C reference across HighFive::File teardown so H5Fclose
+// is checked explicitly without inheriting from File or mutating protected _hid.
+class CheckedHdf5File final {
 public:
-    using File::File;
-    void close_checked() {
-        if (H5Fget_obj_count(getId(), H5F_OBJ_ALL | H5F_OBJ_LOCAL) != 1)
-            throw std::runtime_error("Plotfile still has open child handles.");
-        if (H5Fclose(getId()) < 0) throw std::runtime_error("Plotfile close failed.");
-        _hid = H5I_INVALID_HID;
+    CheckedHdf5File(const std::string& filename, unsigned open_flags)
+        : file_(std::in_place, filename, open_flags)
+    {
     }
+
+    File& get() { return *file_; }
+
+    void flush_and_close_checked(const char* label)
+    {
+        if (!file_.has_value()) {
+            throw std::logic_error(std::string(label) + " already closed.");
+        }
+        file_->flush();
+        const hid_t fid = file_->getId();
+        if (H5Fget_obj_count(fid, H5F_OBJ_ALL | H5F_OBJ_LOCAL) != 1) {
+            throw std::runtime_error(std::string(label) + " still has open child handles.");
+        }
+        if (H5Iinc_ref(fid) < 0) {
+            throw std::runtime_error(std::string(label) + " handle retention failed.");
+        }
+        file_.reset();
+        if (H5Fclose(fid) < 0) {
+            if (H5Iis_valid(fid) > 0) {
+                (void)H5Idec_ref(fid);
+            }
+            throw std::runtime_error(std::string(label) + " close failed.");
+        }
+    }
+
+private:
+    std::optional<File> file_;
 };
 
 void write_hdf5_plt_impl(const std::string& filepath, double current_time, int dim, const std::string& geom,
                          const std::vector<size_t>& dims,
                          const std::vector<double>& coord_x, const std::vector<double>& coord_y, const std::vector<double>& coord_z,
-                         const std::vector<int>& block_levels, const std::vector<int>& block_mortons,
+                         const std::vector<int>& block_levels, const std::vector<std::uint64_t>& block_mortons,
                          const std::map<std::string, std::vector<double>>& data_map,
                          const PlotNativeGrid* native_grid,
                          const PlotSourceIdentity* source_identity,
@@ -481,7 +531,8 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
     // Atomic visibility does not promise power-loss durability (no fsync).
     const auto temporary_path = create_plot_temporary(filepath);
     try {
-        CheckedPlotFile file(temporary_path.string(), File::ReadWrite | File::Truncate);
+        CheckedHdf5File checked_file(temporary_path.string(), File::ReadWrite | File::Truncate);
+        File& file = checked_file.get();
         file.createAttribute("time", current_time);
         file.createAttribute("dim", dim);
         file.createAttribute("geometry", geom);
@@ -640,8 +691,7 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
         }
 
         }
-        file.flush();
-        file.close_checked();
+        checked_file.flush_and_close_checked("Plotfile");
         std::filesystem::rename(temporary_path, filepath);
     } catch (...) {
         std::error_code ignored;
@@ -662,6 +712,8 @@ void write_hdf5_chk_impl(const std::string& filepath, const CheckpointData& chec
     if (!has_consistent_checkpoint_payload(checkpoint)) {
         throw std::invalid_argument("Checkpoint payload dimensions are inconsistent.");
     }
+    if (!has_canonical_checkpoint_rows(checkpoint))
+        throw std::invalid_argument("Checkpoint rows must have representable, strictly increasing Morton keys.");
     if (!has_valid_timestep_state(checkpoint)) {
         throw std::invalid_argument("Checkpoint timestep-controller state is invalid.");
     }
@@ -682,83 +734,100 @@ void write_hdf5_chk_impl(const std::string& filepath, const CheckpointData& chec
         throw std::invalid_argument(error);
     if (!has_valid_repair_ledger(checkpoint))
         throw std::invalid_argument("Checkpoint repair ledger is invalid.");
+    std::filesystem::path temporary_path;
     try {
-        File file(filepath, File::ReadWrite | File::Create | File::Truncate);
-        file.createAttribute("checkpoint_version", checkpoint_format_version);
-        file.createDataSet("state_repairs", checkpoint.repairs.values);
-        file.createAttribute("repair_semantics",std::string("existing-volume-v1"));
-        file.createDataSet("state_controls", checkpoint.state_controls);
-        file.createAttribute("repair_block_uid", checkpoint.repairs.block_uid);
-        file.createAttribute("repair_stage", checkpoint.repairs.stage);
-        file.createAttribute("repair_time", checkpoint.repairs.time);
-        file.createDataSet("repair_position", std::vector<double>(checkpoint.repairs.position, checkpoint.repairs.position+3));
-        file.createAttribute("time", checkpoint.time);
-        file.createAttribute("dt_old", checkpoint.dt_old);
-        file.createAttribute("dt_burn", checkpoint.dt_burn);
-        file.createAttribute("resume_after_regrid", checkpoint.resume_after_regrid ? 1 : 0);
-        file.createAttribute("step", checkpoint.step_count);
-        file.createAttribute("chk_index", checkpoint.chk_file_index);
-        file.createAttribute("plt_index", checkpoint.plt_file_index);
-        file.createAttribute("dim", checkpoint.dim);
-        file.createAttribute("geometry", checkpoint.geometry);
-        file.createAttribute("geometry_semantics_revision", geometry_identity.revision);
-        file.createAttribute("geometry_chart", geometry_identity.chart);
-        file.createAttribute("num_species", checkpoint.num_species);
-        file.createAttribute("cells_per_block", checkpoint.cells_per_block);
-        file.createAttribute("eos_type", checkpoint.provenance.eos_type);
-        file.createAttribute("boundary_identity", checkpoint.provenance.boundary_identity);
-        file.createAttribute("gravity_type", checkpoint.provenance.gravity_type);
-        file.createAttribute("gravity_boundary", checkpoint.provenance.gravity_boundary);
-        file.createDataSet("gravity_controls", checkpoint.provenance.gravity_controls);
-        file.createAttribute("ideal_gamma", checkpoint.provenance.ideal_gamma);
-        file.createAttribute(
-            "burn_enabled", checkpoint.provenance.burn_enabled ? 1 : 0);
-        file.createAttribute(
-            "active_network", checkpoint.provenance.active_network);
-        file.createAttribute(
-            "nse_enabled", checkpoint.provenance.nse_enabled ? 1 : 0);
-        file.createAttribute(
-            "eos_table_path", checkpoint.provenance.eos_table_path);
-        file.createAttribute(
-            "eos_table_sha256", checkpoint.provenance.eos_table_sha256);
+        temporary_path = create_plot_temporary(filepath);
+        CheckedHdf5File checked_file(temporary_path.string(), File::ReadWrite | File::Truncate);
+        File& file = checked_file.get();
+        {
+            file.createAttribute("checkpoint_version", checkpoint_format_version);
+            file.createDataSet("state_repairs", checkpoint.repairs.values);
+            file.createAttribute("repair_semantics",std::string("existing-volume-v1"));
+            file.createDataSet("state_controls", checkpoint.state_controls);
+            file.createAttribute("repair_block_uid", checkpoint.repairs.block_uid);
+            file.createAttribute("repair_stage", checkpoint.repairs.stage);
+            file.createAttribute("repair_time", checkpoint.repairs.time);
+            file.createDataSet("repair_position", std::vector<double>(checkpoint.repairs.position, checkpoint.repairs.position+3));
+            file.createAttribute("time", checkpoint.time);
+            file.createAttribute("dt_old", checkpoint.dt_old);
+            file.createAttribute("dt_burn", checkpoint.dt_burn);
+            file.createAttribute("resume_after_regrid", checkpoint.resume_after_regrid ? 1 : 0);
+            file.createAttribute("step", checkpoint.step_count);
+            file.createAttribute("chk_index", checkpoint.chk_file_index);
+            file.createAttribute("plt_index", checkpoint.plt_file_index);
+            file.createAttribute("dim", checkpoint.dim);
+            file.createAttribute("geometry", checkpoint.geometry);
+            file.createAttribute("geometry_semantics_revision", geometry_identity.revision);
+            file.createAttribute("geometry_chart", geometry_identity.chart);
+            file.createAttribute("num_species", checkpoint.num_species);
+            file.createAttribute("cells_per_block", checkpoint.cells_per_block);
+            file.createAttribute("eos_type", checkpoint.provenance.eos_type);
+            file.createAttribute("boundary_identity", checkpoint.provenance.boundary_identity);
+            file.createAttribute("gravity_type", checkpoint.provenance.gravity_type);
+            file.createAttribute("gravity_boundary", checkpoint.provenance.gravity_boundary);
+            file.createDataSet("gravity_controls", checkpoint.provenance.gravity_controls);
+            file.createAttribute("ideal_gamma", checkpoint.provenance.ideal_gamma);
+            file.createAttribute(
+                "burn_enabled", checkpoint.provenance.burn_enabled ? 1 : 0);
+            file.createAttribute(
+                "active_network", checkpoint.provenance.active_network);
+            file.createAttribute(
+                "nse_enabled", checkpoint.provenance.nse_enabled ? 1 : 0);
+            file.createAttribute(
+                "eos_table_path", checkpoint.provenance.eos_table_path);
+            file.createAttribute(
+                "eos_table_sha256", checkpoint.provenance.eos_table_sha256);
 
-        Group blocks_group = file.createGroup("Blocks");
-        blocks_group.createDataSet("level", checkpoint.levels);
-        blocks_group.createDataSet("logical_x1", checkpoint.logical_x1);
-        blocks_group.createDataSet("logical_x2", checkpoint.logical_x2);
-        blocks_group.createDataSet("logical_x3", checkpoint.logical_x3);
+            Group blocks_group = file.createGroup("Blocks");
+            blocks_group.createDataSet("level", checkpoint.levels);
+            blocks_group.createDataSet("logical_x1", checkpoint.logical_x1);
+            blocks_group.createDataSet("logical_x2", checkpoint.logical_x2);
+            blocks_group.createDataSet("logical_x3", checkpoint.logical_x3);
 
-        Group data = file.createGroup("Data");
-        const std::vector<size_t> field_dims = {blocks, checkpoint.cells_per_block};
-        const auto write_field = [&](const std::string& name, const std::vector<double>& values) {
-            DataSet dataset = data.createDataSet<double>(name, DataSpace(field_dims));
-            dataset.write_raw(values.data());
-        };
-        write_field("rho", checkpoint.rho);
-        write_field("mom_u", checkpoint.mom_u);
-        write_field("mom_v", checkpoint.mom_v);
-        write_field("mom_w", checkpoint.mom_w);
-        write_field("eng", checkpoint.eng);
-        write_field("enuc_rate", checkpoint.enuc_rate);
-        if (checkpoint.num_species > 0) {
-            const std::vector<size_t> dims = {
-                static_cast<size_t>(checkpoint.num_species), blocks, checkpoint.cells_per_block};
-            DataSet dataset = data.createDataSet<double>("rhoX", DataSpace(dims));
-            dataset.write_raw(checkpoint.rhoX.data());
-            DataSet fractions = data.createDataSet<double>("X", DataSpace(dims));
-            fractions.write_raw(checkpoint.mass_fractions.data());
-            Group species = file.createGroup("Species");
-            species.createDataSet("name", checkpoint.provenance.species_names);
-            species.createDataSet("A", checkpoint.provenance.species_A);
-            species.createDataSet("Z", checkpoint.provenance.species_Z);
-            species.createDataSet("gamma", checkpoint.provenance.species_gamma);
-            species.createDataSet("Cv", checkpoint.provenance.species_Cv);
+            Group data = file.createGroup("Data");
+            const std::vector<size_t> field_dims = {blocks, checkpoint.cells_per_block};
+            const auto write_field = [&](const std::string& name, const std::vector<double>& values) {
+                DataSet dataset = data.createDataSet<double>(name, DataSpace(field_dims));
+                dataset.write_raw(values.data());
+            };
+            write_field("rho", checkpoint.rho);
+            write_field("mom_u", checkpoint.mom_u);
+            write_field("mom_v", checkpoint.mom_v);
+            write_field("mom_w", checkpoint.mom_w);
+            write_field("eng", checkpoint.eng);
+            write_field("enuc_rate", checkpoint.enuc_rate);
+            if (checkpoint.num_species > 0) {
+                const std::vector<size_t> dims = {
+                    static_cast<size_t>(checkpoint.num_species), blocks, checkpoint.cells_per_block};
+                DataSet dataset = data.createDataSet<double>("rhoX", DataSpace(dims));
+                dataset.write_raw(checkpoint.rhoX.data());
+                DataSet fractions = data.createDataSet<double>("X", DataSpace(dims));
+                fractions.write_raw(checkpoint.mass_fractions.data());
+                Group species = file.createGroup("Species");
+                species.createDataSet("name", checkpoint.provenance.species_names);
+                species.createDataSet("A", checkpoint.provenance.species_A);
+                species.createDataSet("Z", checkpoint.provenance.species_Z);
+                species.createDataSet("gamma", checkpoint.provenance.species_gamma);
+                species.createDataSet("Cv", checkpoint.provenance.species_Cv);
+            }
         }
-        std::cout << "[IO] Saved CHK: " << filepath << " at step "
-                  << checkpoint.step_count << " with " << blocks << " AMR leaves." << std::endl;
-    } catch (const Exception& err) {
+        checked_file.flush_and_close_checked("Checkpoint");
+        std::filesystem::rename(temporary_path, filepath);
+    } catch (const std::exception& err) {
+        if (!temporary_path.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary_path, ignored);
+        }
         throw std::runtime_error("Checkpoint write failed: " + std::string(err.what()));
+    } catch (...) {
+        if (!temporary_path.empty()) {
+            std::error_code ignored;
+            std::filesystem::remove(temporary_path, ignored);
+        }
+        throw;
     }
+    std::cout << "[IO] Saved CHK: " << filepath << " at step "
+              << checkpoint.step_count << " with " << blocks << " AMR leaves." << std::endl;
 }
 
 CheckpointData read_hdf5_chk_impl(const std::string& filepath)
@@ -900,6 +969,8 @@ CheckpointData read_hdf5_chk_impl(const std::string& filepath)
         if (!has_consistent_checkpoint_payload(checkpoint)) {
             throw std::runtime_error("Checkpoint datasets have inconsistent dimensions.");
         }
+        if (!has_canonical_checkpoint_rows(checkpoint))
+            throw std::runtime_error("Checkpoint rows must have representable, strictly increasing Morton keys.");
         if (!has_consistent_checkpoint_composition(checkpoint)) {
             throw std::runtime_error(
                 "Checkpoint native mass fractions are inconsistent with rhoX.");

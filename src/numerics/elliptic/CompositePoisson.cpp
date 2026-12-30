@@ -52,14 +52,10 @@ CompositeBoundary resolve_boundary(const EllipticMesh& mesh,BoundaryKind kind) {
         result.sides[0]=mesh.origin[0]==0. ? FaceBoundaryKind::Neumann : FaceBoundaryKind::Dirichlet;
         result.sides[1]=FaceBoundaryKind::Dirichlet;
         if(mesh.dimension==3 || (mesh.geometry==Geometry::Cylindrical && mesh.dimension==2)) {
-            const bool spherical=mesh.geometry==Geometry::Spherical;
-            const double polar_high=mesh.origin[1]+mesh.cells[1]*mesh.spacing[1];
-            result.sides[2]=spherical && mesh.origin[1]==0. ? FaceBoundaryKind::Neumann : FaceBoundaryKind::Dirichlet;
-            // Within 1e-14 rad, identify the upper spherical pole as a
-            // zero-area exterior face. This boundary classification is
-            // independent of the iterative solver's residual acceptance.
-            result.sides[3]=spherical && std::abs(polar_high-arch::constants::math::pi)<1e-14
-                ? FaceBoundaryKind::Neumann : FaceBoundaryKind::Dirichlet;
+            for(int side=0;side<2;++side)
+                result.sides[2+side]=GridMetrics::IsCoordinateJoin(
+                    mesh.geometry,mesh.dimension,1,mesh.endpoint(1,side))
+                    ? FaceBoundaryKind::Neumann : FaceBoundaryKind::Dirichlet;
         }
         const auto geometry=mesh.geometry==Geometry::Cylindrical
             ? GridMetrics::Geometry::Cylindrical:GridMetrics::Geometry::Spherical;
@@ -290,6 +286,12 @@ double CompositePoisson::face_area(const CompositeFace& face) const {
     const auto geometry=base_.geometry==Geometry::Cylindrical
         ? GridMetrics::Geometry::Cylindrical : GridMetrics::Geometry::Spherical;
     auto view=GridMetrics::make_geometry_view(geometry,base_.dimension,lower,widths);
+    // Keep a polar face at its supplied coordinate. Moving it back one
+    // cell and adding the width again can round a physical wall onto pi.
+    if (high_face && face.axis==1 && base_.dimension==3 && base_.geometry==Geometry::Spherical) {
+        view.je=1;
+        view.x2_max=face.center[1];
+    }
     return GridMetrics::FaceArea(view,face.axis,0,0,0,high_face);
 }
 
@@ -316,7 +318,7 @@ void CompositePoisson::build_faces() {
                 // Dirichlet/Neumann/Robin side publishes one physical record;
                 // zero-area coordinate limits (origin/pole) stay regular.
                 if (boundary_.sides[2*a+side]==FaceBoundaryKind::Periodic) continue;
-                const double coordinate=base_.origin[a]+(side ? base_.cells[a]*base_.spacing[a] : 0.);
+                const double coordinate=base_.endpoint(a,side);
                 if(GridMetrics::IsCoordinateJoin(base_.geometry,base_.dimension,a,coordinate)) continue;
                 CompositeFace f;
                 f.left=side ? i : -1; f.right=side ? -1 : i;

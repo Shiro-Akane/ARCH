@@ -36,15 +36,31 @@ void BindRefinementThermodynamics(AmrTree& tree, const EosPolicy& eos) {
         if (gamma1) gamma1->assign(total_size, std::numeric_limits<double>::quiet_NaN());
         std::vector<double> Xi(n_species, 0.0);
         const auto evaluate = [&] {
-            for (int index = 0; index < total_size; ++index) {
-                for (int species = 0; species < n_species; ++species)
-                    Xi[species] = state.X(species, index);
-                const auto values = amr::indicator::thermodynamics(
-                    state.get(index), Xi.data(), eos,
-                    pressure != nullptr, temperature != nullptr, gamma1 != nullptr);
-                if (pressure) (*pressure)[index] = values.pressure;
-                if (temperature) (*temperature)[index] = values.temperature;
-                if (gamma1) (*gamma1)[index] = values.gamma1;
+            const int total_x = grid.GetTotalX();
+            const int total_y = grid.GetTotalY();
+            const int total_z = grid.GetTotalZ();
+            const int is = grid.Is(), ie = grid.Ie();
+            const int js = grid.Js(), je = grid.Je();
+            const int ks = grid.Ks(), ke = grid.Ke();
+            for (int k = 0; k < total_z; ++k) {
+                for (int j = 0; j < total_y; ++j) {
+                    for (int i = 0; i < total_x; ++i) {
+                        if (!amr::indicator::requires_thermodynamic_sample(
+                                grid.dim, total_x, total_y, total_z,
+                                is, ie, js, je, ks, ke, i, j, k)) {
+                            continue;
+                        }
+                        const int index = grid.GetIndex(i, j, k);
+                        for (int species = 0; species < n_species; ++species)
+                            Xi[species] = state.X(species, index);
+                        const auto values = amr::indicator::thermodynamics(
+                            state.get(index), n_species > 0 ? Xi.data() : nullptr, eos,
+                            pressure != nullptr, temperature != nullptr, gamma1 != nullptr);
+                        if (pressure) (*pressure)[index] = values.pressure;
+                        if (temperature) (*temperature)[index] = values.temperature;
+                        if (gamma1) (*gamma1)[index] = values.gamma1;
+                    }
+                }
             }
         };
         if constexpr (requires { typename EosPolicy::HostHydroScope; }) {

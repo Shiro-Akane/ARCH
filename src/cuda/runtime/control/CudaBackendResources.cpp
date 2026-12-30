@@ -19,6 +19,7 @@
 #include <string>
 
 #include "amr/exchange/BoundaryPlan.h"
+#include "amr/exchange/GhostExchange.h"
 #include "amr/storage/Block.h"
 #include "cuda/common/GridMetricsCache.h"
 #include "cuda/hydro/GridGeometryAdapter.cuh"
@@ -322,7 +323,7 @@ void enqueue_cuda_metadata_upload(void* destination, const void* source,
 CudaBlockRuntime::CudaBlockRuntime(
     const amr::Block& block, amr::BlockHandle requested_handle,
     backend::StorageGeneration requested_generation,
-    int expected_species_count, int device_ordinal,
+    int expected_species_count, int device_ordinal, std::array<bool, 6> mapped_faces,
     const boundary::BoundaryPlan& logical_boundary, std::optional<boundary::HydroBoundaryView> hydro_boundary,
     const CudaLaunchConfig& launch, cudaStream_t stream,
     backend::BackendCounters& counters)
@@ -397,7 +398,8 @@ CudaBlockRuntime::CudaBlockRuntime(
         // follow this block's normal allocation/regrid/retirement lifetime.
         const bool radial_pressure_balance = block.grid.geometry == "cylindrical"
             || (block.grid.geometry == "spherical" && block.grid.dim == 2);
-        if (launch.plan.eos != dispatch::EosId::Ideal || radial_pressure_balance) {
+        if (dispatch::eos_requires_stage_thermo_cache(launch.plan.eos)
+            || radial_pressure_balance) {
             mean_pressure.allocate(total);
             mean_sound_speed.allocate(total);
         }
@@ -441,6 +443,21 @@ CudaBlockRuntime::CudaBlockRuntime(
                            * sizeof(DeviceBoundaryTransfer),
                        stream, counters,
                    "upload boundary transfers");
+        const std::uint8_t wall_mask = amr::compute_block_physical_wall_mask(
+            block, logical_boundary.input(), mapped_faces);
+        post_boundary = compile_boundary_plan(
+            boundary::make_post_exchange_boundary_plan(
+                logical_boundary.input(), wall_mask),
+            grid);
+        if (!post_boundary.transfers.empty()) {
+            post_boundary_transfers.allocate(post_boundary.transfers.size());
+            enqueue_cuda_metadata_upload(
+                post_boundary_transfers.get(),
+                post_boundary.transfers.data(),
+                post_boundary.transfers.size() * sizeof(DeviceBoundaryTransfer),
+                stream, counters,
+                "upload post-exchange boundary transfers");
+        }
         // All asynchronous inputs/destinations are member-owned. The enclosing
         // store construction/publication fences the batch; no local Host metric
         // buffers require a normal-path fence for each individual block.
@@ -826,6 +843,8 @@ CudaBackend::Impl::Impl(
       initial_entries(make_initial_entries(bindings)),
       store(std::span<const DeviceStoreEntry>(initial_entries))
 {
+    amr::CoordinateSeamDomain domain;
+    for (const auto& binding : bindings) domain.include(binding.block->grid);
     if (device_ordinal < 0)
         throw std::invalid_argument("negative CUDA device ordinal");
     stream.create(device_ordinal);
@@ -839,7 +858,7 @@ CudaBackend::Impl::Impl(
                 throw std::logic_error("duplicate initial CUDA arena");
             slot->second = std::make_unique<CudaBlockRuntime>(
                 *binding.block, entry.record.handle, entry.record.storage,
-                species_count, device_ordinal,
+                species_count, device_ordinal, domain.mapped_faces(binding.block->grid),
                 *binding.physical_boundary, binding.hydro_boundary, launch, stream.get(), runtime_counters);
         }
         initialize_species_workspace();
@@ -857,6 +876,8 @@ CudaBackend::Impl::~Impl() noexcept
 {
     // Member resources are destroyed after this body.
     quiesce_or_terminate();
+    if (eos_owner) eos_owner->mark_stream_quiesced();
+    if (dense_network_owner) dense_network_owner->mark_stream_quiesced();
 }
 
 /** Allocate the sole bounded species arena for the actual resident consumers.

@@ -5,8 +5,11 @@
 function(arch_configure_host_test target)
     target_compile_features(${target} PRIVATE cxx_std_20)
     target_include_directories(${target} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
+        "${ARCH_CUSTOM_REGISTRY_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests" ${ARGN})
+    target_link_libraries(${target} PRIVATE arch_build_contract)
     if(WIN32)
         target_sources(${target} PRIVATE ${arch_windows_resource_sources})
     endif()
@@ -70,7 +73,7 @@ set_tests_properties(configuration_v3_contract PROPERTIES TIMEOUT 180)
 add_executable(arch_preview_parameter_reads tests/api/configuration/test_parameter_reads.cpp
     src/api/configuration/ParameterMetadata.cpp src/core/config/CompositionInput.cpp)
 arch_configure_host_test(arch_preview_parameter_reads)
-target_link_libraries(arch_preview_parameter_reads PRIVATE arch_klu)
+target_link_libraries(arch_preview_parameter_reads PRIVATE arch_build_contract)
 add_test(NAME preview_parameter_reads COMMAND arch_preview_parameter_reads
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration/sod-valid.par)
 add_test(NAME preview_parameter_metadata
@@ -100,27 +103,25 @@ set_tests_properties(tooling_contracts PROPERTIES
 
 # Syntax is checked before any model, EOS or device resource is constructed.
 add_executable(arch_config_input_records tests/host/io/test_config_input_records.cpp)
-target_link_libraries(arch_config_input_records PRIVATE arch_build_contract)
+arch_configure_host_test(arch_config_input_records)
 add_test(NAME config_input_records COMMAND arch_config_input_records
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration")
 
 add_executable(arch_input_resolution tests/host/core/test_input_resolution.cpp)
-target_link_libraries(arch_input_resolution PRIVATE arch_build_contract)
+arch_configure_host_test(arch_input_resolution)
 add_test(NAME input_resolution COMMAND arch_input_resolution
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration")
 
 add_executable(arch_case_configuration tests/host/core/test_case_configuration.cpp
     src/core/config/CompositionInput.cpp)
-target_link_libraries(arch_case_configuration PRIVATE arch_klu)
+arch_configure_host_test(arch_case_configuration)
 add_test(NAME case_configuration COMMAND arch_case_configuration)
 
 add_executable(arch_configuration_input tests/host/core/test_configuration_input.cpp
     src/core/config/CompositionInput.cpp src/core/files/FileFingerprint.cpp)
-target_include_directories(arch_configuration_input PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/simulation" "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+arch_configure_host_test(arch_configuration_input "${CMAKE_CURRENT_SOURCE_DIR}/simulation")
 target_compile_definitions(arch_configuration_input PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(arch_configuration_input PRIVATE arch_klu)
 add_test(NAME configuration_input COMMAND arch_configuration_input
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration")
 
@@ -143,25 +144,20 @@ target_sources(arch_curvilinear_metrics PRIVATE src/physics/boundary/PhysicalBou
 # The real hydro policy instantiates SelfGravity stage/source calls. Reuse its
 # existing production owner rather than test-local definitions or stubs.
 target_link_libraries(arch_curvilinear_metrics PRIVATE arch_gravity_cpu)
-target_include_directories(arch_compensated_sum PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_compile_features(arch_compensated_sum PRIVATE cxx_std_20)
+arch_configure_host_test(arch_compensated_sum)
 add_test(NAME compensated_sum COMMAND arch_compensated_sum)
 add_executable(arch_sparse_ode_continuation tests/host/burn/test_sparse_ode_continuation.cpp)
-target_include_directories(arch_sparse_ode_continuation PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(arch_sparse_ode_continuation PRIVATE arch_build_contract)
+arch_configure_host_test(arch_sparse_ode_continuation)
 add_test(NAME sparse_ode_continuation COMMAND arch_sparse_ode_continuation)
 add_executable(arch_sparse_residual tests/host/numerics/test_sparse_residual.cpp)
-target_link_libraries(arch_sparse_residual PRIVATE arch_build_contract)
+arch_configure_host_test(arch_sparse_residual)
 add_test(NAME sparse_residual COMMAND arch_sparse_residual)
 add_executable(arch_checkpoint_conservation_metrics tests/host/io/test_checkpoint_conservation_metrics.cpp)
-target_include_directories(arch_checkpoint_conservation_metrics PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_link_libraries(arch_checkpoint_conservation_metrics PRIVATE arch_build_contract)
+arch_configure_host_test(arch_checkpoint_conservation_metrics)
 add_test(NAME checkpoint_conservation_metrics COMMAND arch_checkpoint_conservation_metrics)
 add_executable(arch_burn_mainline_reference
     tests/host/burn/test_burn_mainline_reference.cpp src/core/files/FileFingerprint.cpp)
-target_include_directories(arch_burn_mainline_reference PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_compile_features(arch_burn_mainline_reference PRIVATE cxx_std_20)
-target_link_libraries(arch_burn_mainline_reference PRIVATE arch_klu)
+arch_configure_host_test(arch_burn_mainline_reference)
 target_compile_definitions(arch_burn_mainline_reference PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 # This independent stiff reference evaluates full networks many times. Keep
@@ -301,12 +297,11 @@ target_link_libraries(arch_device_block_store_lifecycle PRIVATE
 add_test(NAME device_block_store_lifecycle
     COMMAND arch_device_block_store_lifecycle)
 
-# These targets require HDF5/HighFive and the resolved KLU provider.
+# These targets require arch_hdf5_adapter and/or the resolved KLU provider.
 function(arch_register_io_regression_tests)
     add_executable(arch_preview_mesh_checkpoint tests/api/preview/read_mesh_checkpoint.cpp)
-    arch_configure_host_test(arch_preview_mesh_checkpoint
-        "${highfive_SOURCE_DIR}/include" ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(arch_preview_mesh_checkpoint PRIVATE ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES})
+    arch_configure_host_test(arch_preview_mesh_checkpoint)
+    target_link_libraries(arch_preview_mesh_checkpoint PRIVATE arch_hdf5_adapter)
     add_test(NAME ui_expansion_contract
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/preview/test_ui_expansion.py
             $<TARGET_FILE:ARCH> ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:arch_preview_mesh_checkpoint>)
@@ -318,10 +313,8 @@ function(arch_register_io_regression_tests)
         src/physics/eos/sources/Tabular4DEOS.cpp src/physics/eos/sources/TabularBaryonSource.cpp
         src/physics/eos/sources/TabularCompletion.cpp)
     arch_configure_host_test(arch_preview_cellular_reference
-        "${CMAKE_CURRENT_SOURCE_DIR}/simulation"
-        "${highfive_SOURCE_DIR}/include" ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(arch_preview_cellular_reference PRIVATE
-        arch_klu ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        "${CMAKE_CURRENT_SOURCE_DIR}/simulation")
+    target_link_libraries(arch_preview_cellular_reference PRIVATE arch_hdf5_adapter)
     add_test(NAME preview_cellular_2d
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/preview/test_cellular_preview.py
             $<TARGET_FILE:ARCH> ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:arch_preview_cellular_reference>)
@@ -330,8 +323,7 @@ function(arch_register_io_regression_tests)
     add_executable(arch_plotfile_publication
         tests/host/io/test_plotfile_publication.cpp src/io/hdf5/HDF5Writer.cpp
         src/core/files/FileFingerprint.cpp)
-    arch_configure_host_test(arch_plotfile_publication
-        "${highfive_SOURCE_DIR}/include" ${HDF5_INCLUDE_DIRS})
+    arch_configure_host_test(arch_plotfile_publication)
     if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
        AND CMAKE_CXX_COMPILER_VERSION VERSION_EQUAL "16.2.0")
         # Locally reproduced UCRT64/GCC 16.2 LTO failure: this TU's valid UUID
@@ -342,7 +334,7 @@ function(arch_register_io_regression_tests)
             APPEND PROPERTY COMPILE_OPTIONS -fno-lto)
     endif()
     target_link_libraries(arch_plotfile_publication PRIVATE
-        arch_run_identity ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_run_identity arch_hdf5_adapter)
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         target_compile_definitions(arch_plotfile_publication PRIVATE ARCH_PLOT_FAILURE_TEST=1)
         target_link_options(arch_plotfile_publication PRIVATE
@@ -359,11 +351,9 @@ function(arch_register_io_regression_tests)
         src/io/chk/CheckpointCompatibility.cpp
         src/io/chk/ChkIO.cpp
         src/io/hdf5/HDF5Writer.cpp)
-    arch_configure_host_test(arch_checkpoint_compatibility
-        "${highfive_SOURCE_DIR}/include"
-        ${HDF5_INCLUDE_DIRS})
+    arch_configure_host_test(arch_checkpoint_compatibility)
     target_link_libraries(arch_checkpoint_compatibility PRIVATE
-        arch_run_identity ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_run_identity arch_hdf5_adapter)
     add_test(NAME checkpoint_compatibility
         COMMAND arch_checkpoint_compatibility
                 "${CMAKE_CURRENT_BINARY_DIR}/checkpoint-compatibility-data")
@@ -376,11 +366,8 @@ function(arch_register_io_regression_tests)
         src/physics/eos/eosdispatch.cpp
         src/physics/eos/sources/TabularBaryonSource.cpp
         src/physics/eos/sources/TabularCompletion.cpp)
-    arch_configure_host_test(tabular_eos_regression
-        "${highfive_SOURCE_DIR}/include"
-        ${HDF5_INCLUDE_DIRS})
-    target_link_libraries(tabular_eos_regression PRIVATE
-        ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+    arch_configure_host_test(tabular_eos_regression)
+    target_link_libraries(tabular_eos_regression PRIVATE arch_hdf5_adapter)
     add_test(NAME tabular_eos_ideal_gas
         COMMAND tabular_eos_regression
                 "${CMAKE_CURRENT_BINARY_DIR}/tabular-eos-test-data")
@@ -393,10 +380,9 @@ function(arch_register_io_regression_tests)
         src/physics/eos/sources/TabularBaryonSource.cpp
         src/physics/eos/sources/TabularCompletion.cpp)
     arch_configure_host_test(arch_native_tabular
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-        "${highfive_SOURCE_DIR}/include" ${HDF5_INCLUDE_DIRS})
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_link_libraries(arch_native_tabular PRIVATE
-        arch_build_contract ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_build_contract arch_hdf5_adapter)
     add_test(NAME native_tabular_eos COMMAND arch_native_tabular
         "${CMAKE_CURRENT_BINARY_DIR}/native-tabular-test-data")
 
@@ -406,10 +392,9 @@ function(arch_register_io_regression_tests)
         src/physics/eos/sources/Tabular3DEOS.cpp src/physics/eos/sources/Tabular4DEOS.cpp
         src/physics/eos/sources/TabularBaryonSource.cpp src/physics/eos/sources/TabularCompletion.cpp)
     arch_configure_host_test(arch_tabular_completion
-        "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-        "${highfive_SOURCE_DIR}/include" ${HDF5_INCLUDE_DIRS})
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_link_libraries(arch_tabular_completion PRIVATE arch_build_contract
-        ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_hdf5_adapter)
     add_test(NAME tabular_component_completion COMMAND arch_tabular_completion
         "${CMAKE_CURRENT_BINARY_DIR}/component-completion-test-data"
         "${CMAKE_CURRENT_SOURCE_DIR}/EOS_toolkit/tables/helmholtz/helm_table.dat")
@@ -422,10 +407,9 @@ function(arch_register_io_regression_tests)
         src/core/files/FileFingerprint.cpp src/physics/eos/eosdispatch.cpp
         src/physics/eos/sources/Tabular3DEOS.cpp src/physics/eos/sources/Tabular4DEOS.cpp
         src/physics/eos/sources/TabularBaryonSource.cpp src/physics/eos/sources/TabularCompletion.cpp)
-    arch_configure_host_test(arch_baryon_eos "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-        "${highfive_SOURCE_DIR}/include" ${HDF5_INCLUDE_DIRS})
+    arch_configure_host_test(arch_baryon_eos "${CMAKE_CURRENT_SOURCE_DIR}/tests")
     target_link_libraries(arch_baryon_eos PRIVATE arch_build_contract
-        ${HDF5_LIBRARIES} ${HDF5_CXX_LIBRARIES} ${HDF5_HL_LIBRARIES})
+        arch_hdf5_adapter)
 
     if(ARCH_KLU_TARGET)
         add_executable(sparse_klu_regression tests/host/numerics/SparseKLURegression.cpp)
@@ -438,9 +422,9 @@ endfunction()
 # Observed inputs and real Init sinks, separate from reviewed dimensional evidence.
 add_executable(arch_initialization_probe tests/api/inspection/test_initialization_probe.cpp
     src/api/configuration/ParameterMetadata.cpp src/api/inspection/CaseUnitEvidence.cpp
-    src/core/config/CompositionInput.cpp)
+    src/core/config/CompositionInput.cpp src/interface/ProblemGenerator.cpp)
 arch_configure_host_test(arch_initialization_probe)
-target_link_libraries(arch_initialization_probe PRIVATE arch_klu)
+target_link_libraries(arch_initialization_probe PRIVATE arch_build_contract)
 add_test(NAME initialization_probe COMMAND arch_initialization_probe
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/fixtures/configuration/sod-valid.par)
 add_test(NAME case_inspection_contract
@@ -541,7 +525,8 @@ set_tests_properties(self_gravity_physics PROPERTIES TIMEOUT 300 ENVIRONMENT "OM
 # installed publisher, and neither target links numerical or scientific I/O code.
 if(WIN32)
     add_executable(arch_windows_build_publish_test src/core/files/WindowsBuildPublish.cpp)
-    target_link_libraries(arch_windows_build_publish_test PRIVATE ntdll advapi32)
+    target_include_directories(arch_windows_build_publish_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(arch_windows_build_publish_test PRIVATE arch_build_contract ntdll advapi32)
     target_compile_definitions(arch_windows_build_publish_test PRIVATE
         _WIN32_WINNT=0x0A00 ARCH_BUILD_PUBLISH_TEST)
     target_link_options(arch_windows_build_publish_test PRIVATE

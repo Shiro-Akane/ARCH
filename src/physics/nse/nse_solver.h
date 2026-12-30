@@ -296,13 +296,11 @@ struct NSESolver
         // is a residual test, not a small-energy or small-delta-X cutoff.
         for (int i = 0; i < NUM_SPEC; ++i) solution[i] = X_old[i];
         const bool input_conserved = check_conservation(solution, Ye);
-        if constexpr (generated_data) {
-            // A mass-based source is gauge-independent only for a conserved
-            // increment. Never silently normalize an invalid input or change
-            // its charge while interpreting the change as nuclear burning.
-            if (!input_conserved) return false;
-        }
-        if (input_conserved && input_is_equilibrium(log_base, solution, q_span)) {
+        // A binding- or mass-based source is well-defined only for a conserved
+        // increment. Never silently normalize an invalid input or change its
+        // charge while interpreting the drift as nuclear burning.
+        if (!input_conserved) return false;
+        if (input_is_equilibrium(log_base, solution, q_span)) {
             for (int i = 0; i < NUM_SPEC; ++i) X_out[i] = solution[i];
             return true; // enuc was initialized to exactly zero.
         }

@@ -191,11 +191,12 @@ struct NetAprox21 : timmes::TimmesNetworkSupport<NetAprox21> {
             timmes::screen_extended_rates<RateIds>(rate, screening);
             timmes::screen_aprox21_extra_rates<RateIds>(rate, screening);
 
-            // ecapnuc supplies the proton-electron and neutron-positron weak rates.
-            Scalar rpen, rnep, spenc, snepc;
-            timmes::ecapnuc(eta, temperature, rpen, rnep, spenc, snepc);
-            rate[RateIds::irpen] = rpen;
-            rate[RateIds::irnep] = rnep;
+            (void)eta;
+            // Keep eta_e-dependent free-nucleon weak rates disabled per
+            // docs/physics/TimmesNetworks.md Section 11.2 so electron fraction
+            // and first-law energy remain strictly closed.
+            rate[RateIds::irpen] = Scalar(0.0);
+            rate[RateIds::irnep] = Scalar(0.0);
             // Ni56 electron capture remains on the network's dedicated tabular path.
         }
     }

@@ -14,9 +14,10 @@
  */
 #pragma once
 
+#include "core/ArchPortability.h"
 #include <stdexcept>
 #include <vector>
-#ifdef _OPENMP
+#if ARCH_USE_OPENMP
 #include <omp.h>
 #endif
 
@@ -57,9 +58,9 @@ void compute_fluxes(const FluidState& state, const EosType& eos, const Grid& gri
     const int nk = k_end - k_start;
     const int nj = j_end - j_start;
     // A patch called by the outer Hydro OMP team consumes its faces serially.
-    bool parallel_rows = nk * nj > 1;
-#ifdef _OPENMP
-    parallel_rows = parallel_rows && !omp_in_parallel();
+    bool parallel_rows = false;
+#if ARCH_USE_OPENMP
+    parallel_rows = (nk * nj > 1) && !omp_in_parallel();
 #endif
     // Flat flags require real upstream authority; this is only dimensional
     // preflight, never a grant from a bare bool or inferred endpoint/velocity.

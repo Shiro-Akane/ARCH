@@ -1,8 +1,14 @@
-# The checkout owns both node_modules and dist. Keep their lock until publication.
+# The checkout owns node_modules; compiled Vite output lives under STUDIO_BUILD_DIR.
 include("${CMAKE_CURRENT_LIST_DIR}/EnsureDependencies.cmake")
-set(dist "${STUDIO_ROOT}/dist")
-set(stage "${STUDIO_ROOT}/.local/assets-stage")
-set(previous "${STUDIO_ROOT}/.local/assets-previous")
+if(DEFINED STUDIO_BUILD_DIR AND NOT "${STUDIO_BUILD_DIR}" STREQUAL "")
+    set(studio_output_root "${STUDIO_BUILD_DIR}")
+else()
+    set(studio_output_root "${STUDIO_ROOT}")
+endif()
+file(MAKE_DIRECTORY "${studio_output_root}/.local")
+set(dist "${studio_output_root}/dist")
+set(stage "${studio_output_root}/.local/assets-stage")
+set(previous "${studio_output_root}/.local/assets-previous")
 
 # An interrupted directory swap can leave the last complete build in .local.
 if(EXISTS "${previous}")

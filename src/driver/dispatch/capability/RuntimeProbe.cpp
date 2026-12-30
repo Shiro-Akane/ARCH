@@ -23,7 +23,8 @@
 #define ARCH_CUDA_PTX_VERSION 0
 #endif
 
-// Exact runtime libraries selected by the configured optional provider.
+// ABI SONAMEs (or Windows DLL identifiers) and optional uninstalled toolkit
+// directories selected by the configured optional provider.
 #ifndef ARCH_CUDSS_RUNTIME_LIBRARY
 #define ARCH_CUDSS_RUNTIME_LIBRARY ""
 #endif
@@ -33,11 +34,21 @@
 #ifndef ARCH_CUBLASLT_RUNTIME_LIBRARY
 #define ARCH_CUBLASLT_RUNTIME_LIBRARY ""
 #endif
+#ifndef ARCH_CUDSS_LIBRARY_DIR
+#define ARCH_CUDSS_LIBRARY_DIR ""
+#endif
+#ifndef ARCH_CUBLAS_LIBRARY_DIR
+#define ARCH_CUBLAS_LIBRARY_DIR ""
+#endif
+#ifndef ARCH_CUBLASLT_LIBRARY_DIR
+#define ARCH_CUBLASLT_LIBRARY_DIR ""
+#endif
 
 #if defined(_WIN32)
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#include <link.h>
 #endif
 
 namespace arch::dispatch
@@ -116,15 +127,31 @@ Function load_symbol(LibraryHandle handle, const char* name) noexcept
 }
 #endif
 
-LibraryHandle open_bound_library(const char* path) noexcept
+#if !defined(_WIN32)
+bool verify_loaded_regular_file(LibraryHandle handle) noexcept
+{
+    if (handle == nullptr) return false;
+    struct link_map* map = nullptr;
+    if (dlinfo(handle, RTLD_DI_LINKMAP, &map) != 0 || map == nullptr
+        || map->l_name == nullptr || map->l_name[0] == '\0')
+        return false;
+    std::error_code error;
+    return std::filesystem::is_regular_file(map->l_name, error) && !error;
+}
+#endif
+
+LibraryHandle open_bound_library(const char* name_or_path,
+                                 const char* configured_dir = "") noexcept
 {
     LibraryHandle library = nullptr;
     try {
+        if (name_or_path == nullptr || name_or_path[0] == '\0') return nullptr;
         std::error_code error;
 #if defined(_WIN32)
+        (void)configured_dir;
         // Windows imports the provider at startup. Validate the module actually
         // loaded for that import, including a legitimate relocated deployment.
-        const std::string_view configured(path);
+        const std::string_view configured(name_or_path);
         const auto separator = configured.find_last_of("/\\");
         const std::string basename(configured.substr(separator == std::string_view::npos
             ? 0 : separator + 1));
@@ -141,10 +168,28 @@ LibraryHandle open_bound_library(const char* path) noexcept
         }
         return library;
 #else
-        // dlopen may return an already-loaded image after its file was deleted.
-        // Linux's provider loads this exact configured path on demand.
-        if (!std::filesystem::is_regular_file(path, error) || error) return nullptr;
-        return open_library(path);
+        // Prefer ABI SONAME resolution through the system dynamic loader
+        // (LD_LIBRARY_PATH, RUNPATH/RPATH, ld.so.cache), verifying the resolved
+        // image still exists on disk. Check the build-time directory only when
+        // the dynamic loader search path does not expose an uninstalled toolkit.
+        library = open_library(name_or_path);
+        if (library != nullptr) {
+            if (verify_loaded_regular_file(library)) return library;
+            close_library(library);
+            library = nullptr;
+        }
+        if (configured_dir != nullptr && configured_dir[0] != '\0') {
+            const auto candidate = std::filesystem::path(configured_dir) / name_or_path;
+            if (std::filesystem::is_regular_file(candidate, error) && !error) {
+                library = open_library(candidate.c_str());
+                if (library != nullptr) {
+                    if (verify_loaded_regular_file(library)) return library;
+                    close_library(library);
+                    library = nullptr;
+                }
+            }
+        }
+        return nullptr;
 #endif
     } catch (...) {
         close_library(library);
@@ -157,11 +202,14 @@ class NativeRuntimeLoader final : public RuntimeLoader
 public:
     bool cudss_available() noexcept override
     {
-        // Retain BLAS while loading cuDSS, as the production provider does for
-        // toolkit installs whose directory is not on the dynamic loader path.
-        const auto blas_lt = open_bound_library(ARCH_CUBLASLT_RUNTIME_LIBRARY);
-        const auto blas = blas_lt ? open_bound_library(ARCH_CUBLAS_RUNTIME_LIBRARY) : nullptr;
-        const auto sparse = blas ? open_bound_library(ARCH_CUDSS_RUNTIME_LIBRARY) : nullptr;
+        // Retain BLAS while loading cuDSS, preferring system SONAME resolution
+        // with an optional configured directory for uninstalled toolkits.
+        const auto blas_lt = open_bound_library(
+            ARCH_CUBLASLT_RUNTIME_LIBRARY, ARCH_CUBLASLT_LIBRARY_DIR);
+        const auto blas = blas_lt ? open_bound_library(
+            ARCH_CUBLAS_RUNTIME_LIBRARY, ARCH_CUBLAS_LIBRARY_DIR) : nullptr;
+        const auto sparse = blas ? open_bound_library(
+            ARCH_CUDSS_RUNTIME_LIBRARY, ARCH_CUDSS_LIBRARY_DIR) : nullptr;
         bool ready = blas_lt && blas && sparse;
         if (ready) {
             ready = load_symbol<void (*)()>(blas_lt, "cublasLtCreate")

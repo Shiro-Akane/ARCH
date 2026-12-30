@@ -1,6 +1,6 @@
 /** IEEE classification across host C++ and the native Windows CUDA frontend. */
 #pragma once
-#include "core/ArchPortability.h"
+#include "ArchPortability.h"
 #include <cmath>
 #if defined(__CUDACC__) && defined(_WIN32)
 #include <cuda/std/cmath>

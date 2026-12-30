@@ -23,6 +23,15 @@ struct EllipticMesh {
     std::array<double, 3> spacing{1., 1., 1.};
     std::array<double, 3> origin{};
     Geometry geometry = Geometry::Cartesian;
+    // A native spherical grid supplies the exact end of its theta range.
+    // Standalone meshes defined by spacing alone have no supplied endpoint.
+    double polar_upper = 0.;
+    double endpoint(int axis, int side) const {
+        if (!side) return origin[axis];
+        if (axis == 1 && geometry == Geometry::Spherical && dimension == 3 && polar_upper != 0.)
+            return polar_upper;
+        return origin[axis] + cells[axis] * spacing[axis];
+    }
     /** Return the number of root logical cells. */
     ARCH_HOST_DEVICE int size() const { return cells[0] * cells[1] * cells[2]; }
     /** Flatten x-fast logical cell coordinates. */

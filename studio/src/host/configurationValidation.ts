@@ -49,7 +49,7 @@ function parameterList(v:unknown,caseId:string|null){
   if(record(p.presentation)){
    if(p.presentation.enabledBy!==undefined&&typeof p.presentation.enabledBy!=='string')fail('Invalid parameter enablement.');
    const t=p.presentation.toggle;
-   if(t!==undefined&&(!record(t)||t.enabledWhen!=='value > 0'||typeof t.offValue!=='number'||!Number.isFinite(t.offValue)||t.enabledValueRequired!==true||t.preserveUneditedInput!==true))fail('Unsupported parameter toggle.');
+   if(t!==undefined&&(!record(t)||(t.enabledWhen!=='value > 0'&&t.enabledWhen!=='value >= 0')||typeof t.offValue!=='number'||!Number.isFinite(t.offValue)||t.enabledValueRequired!==true||t.preserveUneditedInput!==true))fail('Unsupported parameter toggle.');
   }
   validateUnit(p.units);path(p.path);keys.add(String(p.key));
  }

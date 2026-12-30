@@ -217,7 +217,12 @@ struct Solver_BD
                 c.phase = Phase::AwaitSolve;
                 return OdeLinearRequest::SolveWithFactors;
             case Phase::SolveReady: {
-                if (!c.linear_success) {
+                bool simpr_failed = !c.linear_success;
+#pragma omp simd
+                for (int i = 0; i < NEQ; ++i) {
+                    if (!arch::math::isfinite(c.b[i])) simpr_failed = true;
+                }
+                if (simpr_failed) {
                     c.phase = Phase::FinishMacro;
                     continue;
                 }
@@ -230,16 +235,10 @@ struct Solver_BD
                     materialize_midpoint_state(c, X_ODE, burn_cfg);
                     c.j = 1;
                 } else if (c.stage == 1) {
-                    bool simpr_failed = false;
 #pragma omp simd
                     for (int i = 0; i < NEQ; ++i) {
-                        if (!arch::math::isfinite(c.b[i])) simpr_failed = true;
                         c.increment[i] += c.delta[i] + 2.0 * c.b[i];
                         c.delta[i] += 2.0 * c.b[i];
-                    }
-                    if (simpr_failed) {
-                        c.phase = Phase::FinishMacro;
-                        continue;
                     }
                     materialize_midpoint_state(c, X_ODE, burn_cfg);
                     ++c.j;

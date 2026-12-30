@@ -7,8 +7,8 @@
  * Backend/resource readiness is established separately by runtime dispatch.
  */
 #pragma once
-#include "data/GlobalDefs.h"
-#include "physics/species/Species.h"
+#include "../../data/GlobalDefs.h"
+#include "../../physics/species/Species.h"
 
 class ProblemGenerator;
 

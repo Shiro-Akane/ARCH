@@ -11,9 +11,7 @@
 #include "numerics/curvilinear/GeometricSources.h"
 #include "numerics/integrator/HydroSolverImpl.h"
 #include "numerics/integrator/HydroGeometryBinding.h"
-#include "numerics/integrator/TimeIntegratorEuler.h"
-#include "numerics/integrator/TimeIntegratorRK2.h"
-#include "numerics/integrator/TimeIntegratorRK3.h"
+#include "numerics/integrator/HostHydroIntegrator.h"
 #include "numerics/reconstruction/Reconstruction.h"
 #include "numerics/flux/FluxHLLC.h"
 #include "math/geometry/CurvilinearMetricCases.h"
@@ -791,6 +789,40 @@ int main(int argc,char** argv) try
     std::cout << "INDEPENDENT_METRIC_MAX_RELATIVE_ERROR=" << conditioning << '\n';
     // Same existing arithmetic metric gate; no new production science budget.
     const double pi = arch::constants::math::pi;
+    // The final cell of the southern block used to reconstruct pi + 1 ULP.
+    for (double upper : {pi, std::nextafter(pi, 0.)}) {
+        Grid south(amr::MAX_NG, 1., 2., upper == pi ? 1.059 + (pi - 1.059)/2 : .95,
+                   upper, 0., 2*pi);
+        south.dim = 3;
+        south.geometry = "spherical";
+        south.InitializeTopology();
+        const int j = south.Je()-1;
+        const auto area = [&](int cell, bool high) {
+            return FaceArea(south, 1, south.Is(), cell, south.Ks(), high);
+        };
+        if (upper == pi ? area(j, true) != 0. : !(area(j, true) > 0.))
+            throw std::runtime_error("South pole and near-pole wall areas");
+        if (area(j-1, true) != area(j, false))
+            throw std::runtime_error("Shared polar face has two areas");
+        CurvilinearViscousStress::Vector rows{};
+        if (!CurvilinearViscousStress::face_row_sums(make_geometry_view(south), south.Is(),
+                j, south.Ks(), 1, true, 1., 1., 1., rows)
+            || (upper == pi ? rows[0] != 0. : !(rows[0] > 0.)))
+            throw std::runtime_error("Viscous bound lost the near-pole wall");
+        // A unit radial velocity jump produces nonzero shear at a physical wall.
+        const auto view = make_geometry_view(south);
+        const auto shear = [view](int cell) {
+            struct State { double rho, mom_u, mom_v, mom_w; };
+            const int row = (cell % view.stride_z) / view.stride_y;
+            return State{1., row >= view.je ? 1. : 0., 0., 0.};
+        };
+        CurvilinearViscousStress::Vector traction{}, work{};
+        if (!CurvilinearViscousStress::face_traction(shear,
+                south.GetIndex(south.Is(), south.Je(), south.Ks()), view, 1,
+                south.Is(), south.Je(), 1., 1., traction, work)
+            || (upper == pi ? traction[0] != 0. : !(traction[0] > 0.)))
+            throw std::runtime_error("Viscous shear lost the near-pole wall");
+    }
     for (Geometry geometry : {Geometry::Cartesian, Geometry::Cylindrical, Geometry::Spherical})
     for (int dimension : {1, 2, 3})
     for (double radius : {0.0, 1.0, 10.0})

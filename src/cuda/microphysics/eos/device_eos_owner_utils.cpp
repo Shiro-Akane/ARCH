@@ -27,17 +27,24 @@ void check_cuda(cudaError_t status, const char *operation)
             std::string(operation) + ": " + cudaGetErrorString(status));
 }
 
-void allocate_and_copy(double *&device, const std::vector<double> &staging,
-                       cudaStream_t stream, const char *label)
+int current_device_ordinal(const char *operation)
 {
-    if (staging.empty()) {
-        device = nullptr;
-        return;
-    }
-    check_cuda(cudaMalloc(reinterpret_cast<void **>(&device),
-                          staging.size() * sizeof(double)), label);
-    check_cuda(cudaMemcpyAsync(device, staging.data(),
-                               staging.size() * sizeof(double),
+    int device = -1;
+    check_cuda(cudaGetDevice(&device), operation);
+    if (device < 0)
+        throw std::runtime_error(std::string(operation) + ": negative CUDA device ordinal");
+    return device;
+}
+
+void DeviceTableBuffer::upload(const double *host, std::size_t extent,
+                               cudaStream_t stream, const char *label)
+{
+    allocation_.reset();
+    if (host == nullptr || extent == 0) return;
+    allocation_.emplace();
+    allocation_->allocate(extent);
+    check_cuda(cudaMemcpyAsync(allocation_->get(), host,
+                               extent * sizeof(double),
                                cudaMemcpyHostToDevice, stream), label);
 }
 
@@ -54,21 +61,6 @@ std::size_t checked_extent(std::initializer_list<int> dimensions)
         extent *= value;
     }
     return extent;
-}
-
-void stage_required(std::vector<double> &staging, const double *host,
-                    std::size_t extent, const char *label)
-{
-    if (host == nullptr)
-        throw std::invalid_argument(std::string(label) + " is null.");
-    staging.assign(host, host + extent);
-}
-
-void stage_optional(std::vector<double> &staging, const double *host,
-                    std::size_t extent)
-{
-    if (host == nullptr) staging.clear();
-    else staging.assign(host, host + extent);
 }
 
 void validate_species_upload(SpeciesHostView species)

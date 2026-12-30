@@ -92,7 +92,8 @@ arch::cuda::CudaLaunchConfig launch_config(const SimConfig& config)
     return arch::cuda::make_cuda_launch_config({FluxId::Hllc,
         ReconstructionId::Ppm, LimiterId::MinMod, TimeIntegratorId::Euler,
         EosId::Ideal, NetworkId::None, OdeSolverId::None, LinearSolverId::None,
-        DiffusionIntegratorId::None}, config);
+        config.physics.diffusion.use_diffusion ? DiffusionIntegratorId::Rkl2
+                                               : DiffusionIntegratorId::None}, config);
 }
 
 // Actual Runtime ledger -> real CudaBackend -> original device Jeans owner.
@@ -634,6 +635,329 @@ void run(int species_count)
               << " survivor=1 refine=1 restrict=1 rollback=1 stale_host=1\n";
 }
 
+// JENS itself reads interiors. Its resulting prolongation also needs the
+// accepted time's Hydro ghost when the preceding half-step was Diffusion.
+void run_jeans_boundary_slope()
+{
+    using namespace arch::boundary;
+    auto config = configuration();
+    config.grid.nblockx1 = 4;
+    config.grid.x1_min = 0.;
+    config.grid.x1_max = 1.;
+    config.grid.x1l_boundary_type = "user";
+    config.physics.gravity.type = "self";
+    config.physics.diffusion.use_diffusion = true;
+    config.physics.diffusion.use_viscous_diffusion = true;
+    config.physics.diffusion.nu_visc = .05;
+    config.physics.diffusion.integrator = "RKL2";
+    config.amr.refine_on_jeans = true;
+    config.amr.jeans_cells = 160.;
+    config.execution.compute_backend = "cuda";
+    SpeciesManager species;
+    species.add_species("gas", 1., 1., 5./3., 1.);
+    IdealGas eos(5./3., species);
+    amr::AMRControl control(32, 1);
+    control.tree->InitRootGrid(config, 1);
+    control.flux_register.EnsureSpecies(1);
+    for (int id : control.tree->GetActiveBlocks()) {
+        auto& b = control.pool->GetBlock(id);
+        for (int i = b.grid.Is(); i < b.grid.Ie(); ++i) {
+            const int c = b.grid.GetIndex(i,0,0);
+            const double mx = b.logical_x1 == 0 && i == b.grid.Is() ? 0. : 1.e5;
+            b.fluid_state.set(c, {1.e7, mx, 0., 0., 1.e7});
+            b.fluid_state.X(0,c) = 1.;
+        }
+    }
+    ResolvedUserBoundaries callbacks;
+    callbacks.identity = "jeans-source-wall";
+    callbacks.physical = [](const PhysicalBoundaryContext& ctx) {
+        PhysicalBoundaryData out;
+        if (ctx.purpose == BoundaryPurpose::Hydro) {
+            out.hydro = ctx.interior;
+            out.hydro->u = ctx.time > 0. ? -.01 : .01;
+        } else {
+            out.velocity[0] = {ScalarBoundaryKind::Value, .01};
+        }
+        return out;
+    };
+    BCHandler bc(config, callbacks);
+    bc.bind(eos, species);
+    RunState start{};
+    start.repairs.reset(1);
+    SimulationController clock(config, start);
+    arch::driver::DriverRuntime runtime(control, bc, config, species, clock);
+    runtime.initialize_topology();
+    runtime.ensure_fluid_ghosts();
+    runtime.install_backend(arch::cuda::make_cuda_backend(
+        runtime.prepare_backend_bindings(), 0, launch_config(config), species, eos));
+    runtime.upload_initial_state();
+    bc.configure_stage(.125, BoundaryPurpose::Diffusion);
+    runtime.ensure_fluid_ghosts();
+    bc.configure_stage(.25, BoundaryPurpose::Hydro);
+    runtime.ensure_jeans_resolution(1, .25);
+    runtime.materialize_current_for_host();
+    const int id = control.tree->FindBlock(1,0,0,0);
+    require(id >= 0, "JENS did not refine at the moving wall");
+    const auto& b = control.pool->GetBlock(id);
+    // Linear parent momentum stencil (-1e5, 0, 1e5) gives +/- one quarter.
+    const auto* mx = &b.fluid_state.mom_u[b.grid.GetIndex(b.grid.Is(),0,0)];
+    require(std::abs(mx[0]+2.5e4) < 1.e-9 && std::abs(mx[1]-2.5e4) < 1.e-9,
+            "JENS prolongation consumed stale parent ghosts");
+    std::cout << "CUDA_JEANS_SOURCE_HYDRO_SLOPE_PASS\n";
+}
+
+// The first published ghost must be correct before any Host materialization
+// or boundary cache miss can silently perform the exchange a second time.
+void run_staged_user_boundary()
+{
+    using namespace arch::boundary;
+    auto config = configuration();
+    config.grid.dim = 2;
+    config.physics.diffusion.use_diffusion = true;
+    config.physics.diffusion.use_viscous_diffusion = true;
+    config.physics.diffusion.nu_visc = .05;
+    config.physics.diffusion.integrator = "RKL2";
+    config.grid.nblockx2 = 1;
+    config.grid.x1_min = 0.; config.grid.x1_max = 2.;
+    config.grid.x2_min = 0.; config.grid.x2_max = 1.;
+    config.grid.x2l_boundary_type = "outflow";
+    config.grid.x2r_boundary_type = "user";
+    config.amr.refine_threshold = .1;
+    config.amr.derefine_threshold = .02;
+    config.execution.compute_backend = "cuda";
+    SpeciesManager species;
+    species.add_species("gas", 1., 1., 1.4, 1.);
+    IdealGas eos(1.4, species);
+    amr::AMRControl control(32, 2);
+    control.tree->InitRootGrid(config, 1);
+    control.flux_register.EnsureSpecies(1);
+    for (const int id : control.tree->GetActiveBlocks()) {
+        auto& b = control.pool->GetBlock(id);
+        const auto& g = b.grid;
+        for (int j = g.Js(); j < g.Je(); ++j)
+            for (int i = g.Is(); i < g.Ie(); ++i) {
+                const int c = g.GetIndex(i, j, 0);
+                const bool peak = i == g.Is()+6 && j == g.Js()+6 && b.logical_x1 == 0;
+                b.fluid_state.set(c, {peak ? 2. : 1., 0., 0., 0., 15.});
+                b.fluid_state.X(0,c) = 1.;
+            }
+    }
+    constexpr double t = .375;
+    // Two centers found only on the refined top-right child of the left
+    // root. One needs an active donor, the other a coarse-fine ghost donor.
+    const double half_dx = .25 / amr::BLOCK_NX;
+    double fail_at = -1.;
+    ResolvedUserBoundaries callbacks;
+    callbacks.identity = "staged-time-dependent-wall";
+    callbacks.physical = [&](const PhysicalBoundaryContext& ctx) {
+        if (ctx.ghost_point.x == fail_at)
+            throw std::runtime_error("injected staged boundary failure");
+        PhysicalBoundaryData out;
+        if (ctx.purpose == BoundaryPurpose::Hydro) {
+            auto state = ctx.interior;
+            state.u = ctx.time + ctx.ghost_point.x;
+            out.hydro = std::move(state);
+        } else {
+            out.velocity[0] = {ScalarBoundaryKind::Value, ctx.time};
+        }
+        return out;
+    };
+    BCHandler bc(config, callbacks);
+    bc.bind(eos, species);
+    bc.configure_stage(t, BoundaryPurpose::Hydro);
+    RunState start{};
+    start.repairs.reset(1);
+    SimulationController clock(config, start);
+    arch::driver::DriverRuntime runtime(control, bc, config, species, clock);
+    runtime.initialize_topology();
+    const auto bindings = runtime.prepare_backend_bindings();
+    runtime.install_backend(arch::cuda::make_cuda_backend(
+        bindings, 0, launch_config(config), species, eos));
+    runtime.upload_initial_state();
+    runtime.ensure_fluid_ghosts();
+    const auto roots = control.tree->GetActiveBlocks();
+    const auto old = runtime.backend_access(0, Slot::Current);
+    // A failed in-place refresh has already touched the old ghost strip.
+    // Neither a borrowed reader nor a retry at the old time may reuse it.
+    auto context = runtime.stage_context();
+    const auto version = context.ledger.inspect({old.block, Slot::Current}).interior.version;
+    bc.configure_stage(.625, BoundaryPurpose::Hydro);
+    fail_at = 1. - 2. * half_dx;
+    bool failed_refresh = false;
+    try { (void)runtime.perform_regrid(1, .625); }
+    catch (const std::runtime_error& error) {
+        failed_refresh = std::string(error.what()).find("injected staged boundary failure") != std::string::npos;
+    }
+    require(failed_refresh && roots == control.tree->GetActiveBlocks(),
+            "failed source refresh published new topology");
+    context.ledger.require_readable({old.block, Slot::Current}, {context.side, version, true, false});
+    bool stale_read = false;
+    try { context.ledger.require_readable({old.block, Slot::Current}, {context.side, version, true, true}); }
+    catch (const std::logic_error&) { stale_read = true; }
+    require(stale_read, "failed in-place refresh left the source ghost readable");
+    fail_at = -1.;
+    bc.configure_stage(t, BoundaryPurpose::Hydro);
+    runtime.ensure_fluid_ghosts();
+    const auto& root = control.pool->GetBlock(roots.front()).grid;
+    const std::array root_probe{root.GetIndex(root.Ie()-1,root.Je(),0)};
+    const auto ghost = runtime.backend()->read_boundary_cells(old, root_probe, Region::Ghost);
+    require(ghost.conserved.front().mom_u == t + (1. - 2. * half_dx),
+            "failed source refresh reused the previous boundary stamp");
+    for (double x : {1. - half_dx, 1. + half_dx}) {
+        fail_at = x;
+        bool rejected = false;
+        try { (void)runtime.perform_regrid(1, t); }
+        catch (const std::runtime_error& error) {
+            rejected = std::string(error.what()).find("injected staged boundary failure") != std::string::npos;
+        }
+        require(rejected && roots == control.tree->GetActiveBlocks()
+                && old.block == runtime.handles().front()
+                && old.storage == runtime.backend_access(0, Slot::Current).storage,
+                "staged user boundary failure published the candidate");
+    }
+    fail_at = -1.;
+    require(runtime.perform_regrid(1, t) && runtime.handles().size() == 5,
+            "user boundary must refine one root and retain the other");
+    const int child = control.tree->FindBlock(1,1,1,0);
+    require(child >= 0, "expected the child next to the upper wall");
+    const auto& b = control.pool->GetBlock(child);
+    const auto& g = b.grid;
+    const std::array cells{g.GetIndex(g.Ie()-1,g.Je(),0), g.GetIndex(g.Ie(),g.Je(),0)};
+    const auto sampled = runtime.backend()->read_boundary_cells(
+        runtime.backend_access(b.active_index, Slot::Current), cells, Region::Ghost);
+    for (int c = 0; c < 2; ++c) {
+        const auto& u = sampled.conserved[c];
+        require(u.rho == 1. && u.mom_u == t + (1. + (2*c-1)*half_dx),
+                "first published Current lost the staged boundary time or donor");
+    }
+    const auto before = runtime.backend()->counters();
+    runtime.ensure_fluid_ghosts();
+    require(runtime.backend()->counters().kernel_count == before.kernel_count,
+            "published user boundary did not retain its completion context");
+
+    // A uniform ENUC indicator requests sibling restriction at a different
+    // boundary stage. A stale Hydro stamp must not satisfy this transaction.
+    config.amr.refine_on_rho = false;
+    config.amr.refine_on_enuc = true;
+    bc.configure_stage(.625, BoundaryPurpose::Diffusion);
+    require(runtime.perform_regrid(2, .625) && runtime.handles().size() == 2,
+            "user boundary restriction failed");
+    const auto& coarse = control.pool->GetBlock(control.tree->GetActiveBlocks().front());
+    const std::array probe{coarse.grid.GetIndex(coarse.grid.Ie(), coarse.grid.Je(), 0)};
+    const auto result = runtime.backend()->read_boundary_cells(
+        runtime.backend_access(coarse.active_index, Slot::Current), probe, Region::Ghost);
+    require(result.conserved[0].mom_u == 1.25, "staged diffusion boundary lost its time or purpose");
+    std::cout << "CUDA_STAGED_USER_BOUNDARY first_publication=1 failures=2 restriction=1\n";
+}
+
+void run_periodic_diagonal_only_staged_regrid()
+{
+    // Reviewer P1-02 witness: 2x2 periodic root grid where ONLY (0,0) and (1,1)
+    // refine to L1. Across periodic boundaries, L1 blocks touch ONLY diagonally
+    // while every periodic face neighbor is coarse L0!
+    SimConfig config{};
+    config.grid.dim = 2;
+    config.grid.geometry = "cartesian";
+    config.grid.nblockx1 = 2;
+    config.grid.nblockx2 = 2;
+    config.grid.nblockx3 = 0;
+    config.grid.x1_min = 0.0; config.grid.x1_max = 2.0;
+    config.grid.x2_min = 0.0; config.grid.x2_max = 2.0;
+    config.grid.x1l_boundary_type = config.grid.x1r_boundary_type = "periodic";
+    config.grid.x2l_boundary_type = config.grid.x2r_boundary_type = "periodic";
+    config.grid.amr_max_blocks = 32;
+    config.amr.lrefinemin = 0;
+    config.amr.lrefinemax = 1;
+    config.amr.refine_on_rho = true;
+    config.amr.refine_threshold = 0.1;
+    config.amr.derefine_threshold = 0.02;
+    config.numerics.sml_rho = 1.0e-24;
+    config.numerics.min_eint = 1.0e-14;
+    config.numerics.max_eint = 1.0e10;
+    config.execution.compute_backend = "cuda";
+
+    SpeciesManager species;
+    species.add_species("sp0", 1.0, 1.0, 1.4, 1.0);
+    species.add_species("sp1", 4.0, 2.0, 1.4, 1.0);
+    IdealGas eos(1.4, species);
+
+    const auto init_periodic_roots = [&](amr::AMRControl& ctrl) {
+        ctrl.tree->InitRootGrid(config, 2);
+        ctrl.flux_register.EnsureSpecies(2);
+        for (const int id : ctrl.tree->GetActiveBlocks()) {
+            auto& b = ctrl.pool->GetBlock(id);
+            const auto& g = b.grid;
+            for (auto* st : {&b.fluid_state, &b.state_next, &b.state_scratch}) {
+                st->InitSpecies(2);
+                st->stage_repairs.reset(2);
+            }
+            for (int j = g.Js(); j < g.Je(); ++j) {
+                for (int i = g.Is(); i < g.Ie(); ++i) {
+                    const double x = g.GetCellCenterX(i);
+                    const double y = g.GetCellCenterY(j);
+                    // Compact smooth Gaussian bumps strictly inside (0,0) [0,1]^2
+                    // and (1,1) [1,2]^2 so ONLY those two diagonal roots refine!
+                    const double r0_sq = (x - 0.5) * (x - 0.5) + (y - 0.5) * (y - 0.5);
+                    const double r1_sq = (x - 1.5) * (x - 1.5) + (y - 1.5) * (y - 1.5);
+                    double rho = 1.0;
+                    if (b.logical_x1 == 0 && b.logical_x2 == 0 && r0_sq < 0.09)
+                        rho += 4.0 * std::exp(-40.0 * r0_sq);
+                    if (b.logical_x1 == 1 && b.logical_x2 == 1 && r1_sq < 0.09)
+                        rho += 4.0 * std::exp(-40.0 * r1_sq);
+                    const int c = g.GetIndex(i, j, 0);
+                    b.fluid_state.set(c, {rho, 0.3 * rho, -0.2 * rho, 0.0, 15.0});
+                    b.fluid_state.enuc_rate[c] = 0.1;
+                    b.fluid_state.X(0, c) = 0.6;
+                    b.fluid_state.X(1, c) = 0.4;
+                }
+            }
+        }
+    };
+
+    amr::AMRControl host_ctrl(32, 2), cuda_ctrl(32, 2);
+    init_periodic_roots(host_ctrl);
+    init_periodic_roots(cuda_ctrl);
+
+    RunState hs{}, cs{};
+    hs.repairs.reset(2); cs.repairs.reset(2);
+    SimulationController h_sc(config, hs), c_sc(config, cs);
+    BCHandler h_bc(config), c_bc(config);
+    h_bc.bind(eos, species);
+    c_bc.bind(eos, species);
+
+    arch::driver::DriverRuntime h_rt(host_ctrl, h_bc, config, species, h_sc);
+    arch::driver::DriverRuntime c_rt(cuda_ctrl, c_bc, config, species, c_sc);
+    h_rt.initialize_topology();
+    c_rt.initialize_topology();
+    h_rt.ensure_fluid_ghosts();
+    c_rt.ensure_fluid_ghosts();
+
+    const auto bindings = c_rt.prepare_backend_bindings();
+    c_rt.install_backend(arch::cuda::make_cuda_backend(
+        bindings, 0, launch_config(config), species, eos));
+    c_rt.upload_initial_state();
+
+    // Execute real production perform_regrid on both Host and CUDA!
+    const bool h_changed = h_rt.perform_regrid(0, 0.0);
+    const bool c_changed = c_rt.perform_regrid(0, 0.0);
+    require(h_changed && c_changed, "2D periodic diagonal regrid did not change topology");
+    require(cuda_ctrl.tree->GetActiveBlocks().size() == 10
+            && host_ctrl.tree->GetActiveBlocks().size() == 10,
+            "2D periodic diagonal regrid expected 8 L1 + 2 L0 leaves");
+
+    // Materialize WITHOUT triggering a second device ghost exchange:
+    // DriverRegrid published staged Current ghosts as DeviceValid!
+    h_rt.ensure_fluid_ghosts();
+    c_rt.materialize_current_for_host();
+
+    const auto& h_act = host_ctrl.tree->GetActiveBlocks();
+    const auto& c_act = cuda_ctrl.tree->GetActiveBlocks();
+    for (std::size_t idx = 0; idx < h_act.size(); ++idx) {
+        compare(host_ctrl.pool->GetBlock(h_act[idx]).fluid_state,
+                cuda_ctrl.pool->GetBlock(c_act[idx]).fluid_state, false);
+    }
+}
+
 } // namespace
 
 int main()
@@ -651,6 +975,9 @@ int main()
         run_jeans_runtime_transactions(2,true,true);
         run(4);
         run(41);
+        run_periodic_diagonal_only_staged_regrid();
+        run_staged_user_boundary();
+        run_jeans_boundary_slope();
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "FAIL: " << error.what() << '\n';

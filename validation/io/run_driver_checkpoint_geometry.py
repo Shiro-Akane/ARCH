@@ -5,20 +5,20 @@ No configure, production rebuild or timestep evolution. Raw evidence stays local
 import argparse,json,pathlib,subprocess,os,sys
 root=pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(root/"tools"))
-from validation_fixture_build import build_cpu_fixture,verify_fixture_inputs,RUNTIME_SOURCES
+from validation_fixture_build import build_cpu_fixture,verify_fixture_inputs,RUNTIME_SOURCES,REUSABLE_SOURCES
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument("--build",type=pathlib.Path,required=True)
 p.add_argument("--output-root",type=pathlib.Path,required=True)
 a=p.parse_args();build=a.build.resolve();out=a.output_root.resolve()
 if out.exists():p.error("output-root must be new")
 source="tests/host/io/test_driver_checkpoint_geometry.cpp"
-providers={name:"ARCH" for name in ["src/io/chk/ChkIO.cpp",
+providers={name:REUSABLE_SOURCES[name] for name in ["src/io/chk/ChkIO.cpp",
     "src/io/chk/CheckpointCompatibility.cpp","src/io/hdf5/HDF5Writer.cpp","src/io/plot/PlotIO.cpp",
     "src/core/files/FileFingerprint.cpp","src/core/files/BuildIdentity.cpp",
     "src/core/config/ConfigurationIdentity.cpp","src/physics/eos/eosdispatch.cpp",
     "src/physics/eos/sources/TabularBaryonSource.cpp","src/physics/eos/sources/TabularCompletion.cpp",
-    "src/physics/eos/sources/Tabular3DEOS.cpp","src/physics/eos/sources/Tabular4DEOS.cpp"]}
-providers["src/driver/io/DriverIO.cpp"]="arch_solver_dispatch"
+    "src/physics/eos/sources/Tabular3DEOS.cpp","src/physics/eos/sources/Tabular4DEOS.cpp",
+    "src/driver/io/DriverIO.cpp"]}
 headers=["tests/math/io/PlotIdentityFixture.h","src/driver/io/DriverIO.h",
          "src/driver/runtime/DriverRuntime.h","src/numerics/state/StateAdmissibility.h",
          "src/numerics/curvilinear/GridMetrics.h","src/physics/boundary/PhysicalBoundaryHandler.h"]

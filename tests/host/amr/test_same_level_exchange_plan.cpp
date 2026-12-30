@@ -31,9 +31,9 @@ void require(bool condition, const char* message)
     if (!condition) throw std::runtime_error(message);
 }
 
-LogicalBlockKey key(int dimension, std::uint32_t x, std::uint32_t y = 0)
+LogicalBlockKey key(int dimension, std::uint32_t x, std::uint32_t y = 0, std::uint32_t z = 0)
 {
-    return {dimension, 0, x, y, 0};
+    return {dimension, 0, x, y, z};
 }
 
 SameLevelTopologyEntry entry(
@@ -379,7 +379,7 @@ void test_mixed_face_corner_completion()
         entry(key(2,0,0),51,13),entry(key(2,1,0),52,13)};
     connect(topology[0],ExchangeFace::X1Upper,topology[1],ExchangeFace::X1Lower);
     const auto faces=amr::make_same_level_exchange_plan(topology,2,{4,4,1},2,TopologyEpoch{13});
-    const auto corners=amr::make_same_level_corner_completion_plan(faces);
+    const auto corners=amr::make_same_level_corner_completion_plan(faces, {0, 0, 0});
     require(corners.fingerprint==amr::compute_same_level_exchange_fingerprint(corners),"corner fingerprint drifted");
     std::array<OwnedHostBlock,2> blocks;
     for(int n=0;n<2;++n) {
@@ -413,6 +413,235 @@ void test_mixed_face_corner_completion()
     require(before[0].conserved[4][6]!=blocks[0].conserved[4][6],"poisoned corner negative control was ineffective");
 }
 
+void test_3d_corner_and_isolated_diagonal_completion()
+{
+    // 3D L-shaped chain (0,0,0) --X-- (1,0,0) --Y-- (1,1,0) plus an isolated
+    // checkerboard diagonal block (0,1,1) that shares no face with (1,0,0).
+    std::vector<SameLevelTopologyEntry> topology{
+        entry(key(3, 0, 0, 0), 61, 17),
+        entry(key(3, 1, 0, 0), 62, 17),
+        entry(key(3, 1, 1, 0), 63, 17),
+        entry(key(3, 0, 1, 1), 64, 17)};
+    connect(topology[0], ExchangeFace::X1Upper, topology[1], ExchangeFace::X1Lower);
+    connect(topology[1], ExchangeFace::X2Upper, topology[2], ExchangeFace::X2Lower);
+
+    const auto faces = amr::make_same_level_exchange_plan(
+        topology, 3, {4, 4, 4}, 2, TopologyEpoch{17});
+    const auto corners = amr::make_same_level_corner_completion_plan(faces, {0, 0, 0});
+    require(corners.fingerprint == amr::compute_same_level_exchange_fingerprint(corners),
+            "3D corner completion fingerprint drifted");
+
+    std::array<OwnedHostBlock, 4> blocks;
+    for (int n = 0; n < 4; ++n) {
+        auto& block = blocks[n];
+        block.logical = topology[n].logical;
+        block.handle = topology[n].handle;
+        const int pitch = 10;
+        const int stride_z = 8 * pitch;
+        const int total = 8 * stride_z;
+        block.layout = {3, {2, 2, 2}, {8, 8, 8}, {1, pitch, stride_z}, total};
+        block.species_count = 1;
+        for (auto& field : block.conserved) field.assign(total, -900.0 - n);
+        block.species.assign(total, -500.0 - n);
+
+        // Populate active interiors and fresh Z-face halos (simulating coarse-fine Z fill).
+        for (int k = -2; k < 6; ++k) {
+            for (int j = 0; j < 4; ++j) {
+                for (int i = 0; i < 4; ++i) {
+                    const int cell = (k + 2) * stride_z + (j + 2) * pitch + (i + 2);
+                    for (int f = 0; f < 6; ++f) {
+                        block.conserved[f][cell] =
+                            100000.0 * (n + 1) + 10000.0 * f + 100.0 * (k + 2) + 10.0 * j + i;
+                    }
+                    block.species[cell] = 0.25 * (n + 1);
+                }
+            }
+        }
+    }
+
+    const auto before = blocks;
+    std::array<amr::HostExchangeBlockView, 4> views{
+        blocks[0].view(), blocks[1].view(), blocks[2].view(), blocks[3].view()};
+    const auto compiled_faces = amr::compile_host_exchange_plan(faces, views);
+    const auto compiled_corners = amr::compile_host_exchange_plan(corners, views);
+    amr::execute_host_exchange_plan(compiled_faces, views);
+    amr::execute_host_exchange_plan(compiled_corners, views);
+
+    // 1. Verify (1,0,0) received (1,1,0)'s +Z face halo into its (+Y, +Z) edge.
+    {
+        const auto& dst = blocks[1];
+        const auto& donor = before[2];
+        for (int k : {-2, -1, 4, 5}) {
+            for (int j : {4, 5}) {
+                for (int i = 0; i < 4; ++i) {
+                    const int dst_cell = (k + 2) * dst.layout.stride[2] + (j + 2) * dst.layout.stride[1] + (i + 2);
+                    const int src_cell = (k + 2) * donor.layout.stride[2] + (j - 4 + 2) * donor.layout.stride[1] + (i + 2);
+                    require(bits(dst.conserved[0][dst_cell]) == bits(donor.conserved[0][src_cell]),
+                            "3D (+Y, +-Z) tangential edge ghost was not completed");
+                }
+            }
+        }
+    }
+
+    // 2. Verify isolated diagonal (0,1,1) -> (1,0,0)'s (-X, +Y, +Z) 3D corner
+    //    AND (0,0,0)'s (+Y, +Z) 3D edge!
+    {
+        const auto& dst_corner = blocks[1];
+        const auto& dst_edge = blocks[0];
+        const auto& donor = before[3];
+        for (int k : {4, 5}) {
+            for (int j : {4, 5}) {
+                for (int i : {-2, -1}) {
+                    const int dst_cell = (k + 2) * dst_corner.layout.stride[2]
+                        + (j + 2) * dst_corner.layout.stride[1] + (i + 2);
+                    const int src_cell = (k - 4 + 2) * donor.layout.stride[2]
+                        + (j - 4 + 2) * donor.layout.stride[1] + (i + 4 + 2);
+                    require(bits(dst_corner.conserved[0][dst_cell]) == bits(donor.conserved[0][src_cell]),
+                            "3D isolated diagonal corner was not completed");
+                }
+                for (int i = 0; i < 4; ++i) {
+                    const int dst_cell = (k + 2) * dst_edge.layout.stride[2]
+                        + (j + 2) * dst_edge.layout.stride[1] + (i + 2);
+                    const int src_cell = (k - 4 + 2) * donor.layout.stride[2]
+                        + (j - 4 + 2) * donor.layout.stride[1] + (i + 2);
+                    require(bits(dst_edge.conserved[0][dst_cell]) == bits(donor.conserved[0][src_cell]),
+                            "3D isolated diagonal edge was not completed");
+                }
+            }
+        }
+    }
+
+    // 3. Active interiors must remain bit-identical across all blocks.
+    for (int n = 0; n < 4; ++n) {
+        for (int k = 0; k < 4; ++k) {
+            for (int j = 0; j < 4; ++j) {
+                for (int i = 0; i < 4; ++i) {
+                    const int cell = (k + 2) * blocks[n].layout.stride[2]
+                        + (j + 2) * blocks[n].layout.stride[1] + (i + 2);
+                    require(bits(blocks[n].conserved[0][cell]) == bits(before[n].conserved[0][cell]),
+                            "3D corner completion mutated active interior cell");
+                }
+            }
+        }
+    }
+}
+
+void test_single_writer_negative_and_3d_axis_permutations()
+{
+    // 1. Negative controls: overlapping destination writes inside any phase must be rejected.
+    {
+        std::vector<SameLevelTopologyEntry> topology{
+            entry(key(2, 0, 0), 71, 21), entry(key(2, 1, 0), 72, 21)};
+        connect(topology[0], ExchangeFace::X1Upper, topology[1], ExchangeFace::X1Lower);
+        const auto faces = amr::make_same_level_exchange_plan(
+            topology, 2, {4, 4, 1}, 2, TopologyEpoch{21});
+        auto corrupted = amr::make_same_level_corner_completion_plan(faces, {0, 0, 0});
+        amr::validate_same_level_phase_unique_writers(faces);
+        amr::validate_same_level_phase_unique_writers(corrupted);
+
+        // Inject a duplicate operation in Phase 0 so two operations write the same ghost cells.
+        require(corrupted.phases[0].count > 0, "2D corner plan Phase X unexpectedly empty");
+        const auto dup_op = corrupted.operations[corrupted.phases[0].first];
+        corrupted.operations.insert(
+            corrupted.operations.begin() + static_cast<std::ptrdiff_t>(corrupted.phases[0].first),
+            dup_op);
+        corrupted.phases[0].count += 1;
+        for (std::size_t p = 1; p < corrupted.phases.size(); ++p)
+            if (corrupted.phases[p].count > 0) corrupted.phases[p].first += 1;
+
+        bool rejected = false;
+        try {
+            amr::validate_same_level_phase_unique_writers(corrupted);
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        require(rejected, "single-writer verifier accepted duplicate phase destination");
+    }
+
+    // 2. All 6 axis permutations in 3D: O(0,0,0) --a0-- A --a1-- B plus diagonal D at +a1,+a2.
+    const std::array<std::array<int, 3>, 6> perms{{
+        {0, 1, 2}, {0, 2, 1}, {1, 0, 2}, {1, 2, 0}, {2, 0, 1}, {2, 1, 0}}};
+    const std::array<ExchangeFace, 3> upper_face{
+        ExchangeFace::X1Upper, ExchangeFace::X2Upper, ExchangeFace::X3Upper};
+    const std::array<ExchangeFace, 3> lower_face{
+        ExchangeFace::X1Lower, ExchangeFace::X2Lower, ExchangeFace::X3Lower};
+
+    for (std::size_t pidx = 0; pidx < perms.size(); ++pidx) {
+        const auto [a0, a1, a2] = perms[pidx];
+        std::array<std::array<std::uint32_t, 3>, 4> coords{};
+        coords[0] = {0, 0, 0};
+        coords[1] = {0, 0, 0}; coords[1][a0] = 1;
+        coords[2] = coords[1]; coords[2][a1] = 1;
+        coords[3] = {0, 0, 0}; coords[3][a1] = 1; coords[3][a2] = 1;
+
+        std::vector<SameLevelTopologyEntry> topology{
+            entry(key(3, coords[0][0], coords[0][1], coords[0][2]), 80 + 4 * pidx, 23),
+            entry(key(3, coords[1][0], coords[1][1], coords[1][2]), 81 + 4 * pidx, 23),
+            entry(key(3, coords[2][0], coords[2][1], coords[2][2]), 82 + 4 * pidx, 23),
+            entry(key(3, coords[3][0], coords[3][1], coords[3][2]), 83 + 4 * pidx, 23)};
+        connect(topology[0], upper_face[a0], topology[1], lower_face[a0]);
+        connect(topology[1], upper_face[a1], topology[2], lower_face[a1]);
+
+        const auto faces = amr::make_same_level_exchange_plan(
+            topology, 3, {4, 4, 4}, 2, TopologyEpoch{23});
+        const auto corners = amr::make_same_level_corner_completion_plan(faces, {0, 0, 0});
+        amr::validate_same_level_phase_unique_writers(faces);
+        amr::validate_same_level_phase_unique_writers(corners);
+
+        std::array<OwnedHostBlock, 4> blocks;
+        for (int n = 0; n < 4; ++n) {
+            auto& b = blocks[n];
+            b.logical = topology[n].logical;
+            b.handle = topology[n].handle;
+            const int pitch = 10, stride_z = 8 * pitch, total = 8 * stride_z;
+            b.layout = {3, {2, 2, 2}, {8, 8, 8}, {1, pitch, stride_z}, total};
+            b.species_count = 1;
+            for (auto& field : b.conserved) field.assign(total, -950.0 - n);
+            b.species.assign(total, -450.0 - n);
+            // Populate active interiors and fresh a2-face halos (simulating coarse-fine a2 fill).
+            for (int k = (a2 == 2 ? -2 : 0); k < (a2 == 2 ? 6 : 4); ++k) {
+                for (int j = (a2 == 1 ? -2 : 0); j < (a2 == 1 ? 6 : 4); ++j) {
+                    for (int i = (a2 == 0 ? -2 : 0); i < (a2 == 0 ? 6 : 4); ++i) {
+                        const int cell = (k + 2) * stride_z + (j + 2) * pitch + (i + 2);
+                        b.conserved[0][cell] = 10000.0 * (n + 1) + 100.0 * (k + 2)
+                            + 10.0 * (j + 2) + (i + 2);
+                        b.species[cell] = 0.2 * (n + 1);
+                    }
+                }
+            }
+        }
+        const auto before = blocks;
+        std::array<amr::HostExchangeBlockView, 4> views{
+            blocks[0].view(), blocks[1].view(), blocks[2].view(), blocks[3].view()};
+        amr::execute_host_exchange_plan(amr::compile_host_exchange_plan(faces, views), views);
+        amr::execute_host_exchange_plan(amr::compile_host_exchange_plan(corners, views), views);
+
+        // Check A's (-a0, +a1, +a2) corner copied directly from isolated diagonal D's interior.
+        std::array<int, 3> dst_c{0, 0, 0};
+        dst_c[a0] = -1; dst_c[a1] = 4; dst_c[a2] = 4;
+        std::array<int, 3> src_c = dst_c;
+        src_c[a0] += 4; src_c[a1] -= 4; src_c[a2] -= 4;
+        const int dst_idx = (dst_c[2] + 2) * blocks[1].layout.stride[2]
+            + (dst_c[1] + 2) * blocks[1].layout.stride[1] + (dst_c[0] + 2);
+        const int src_idx = (src_c[2] + 2) * before[3].layout.stride[2]
+            + (src_c[1] + 2) * before[3].layout.stride[1] + (src_c[0] + 2);
+        require(bits(blocks[1].conserved[0][dst_idx]) == bits(before[3].conserved[0][src_idx]),
+                "3D axis-permutation corner was not completed from isolated diagonal octant");
+
+        // Check A's (+a1, +a2) tangential edge copied from B's fresh +a2 halo.
+        std::array<int, 3> edge_dst{1, 1, 1};
+        edge_dst[a1] = 4; edge_dst[a2] = 5;
+        std::array<int, 3> edge_src = edge_dst;
+        edge_src[a1] -= 4;
+        const int ed_idx = (edge_dst[2] + 2) * blocks[1].layout.stride[2]
+            + (edge_dst[1] + 2) * blocks[1].layout.stride[1] + (edge_dst[0] + 2);
+        const int es_idx = (edge_src[2] + 2) * before[2].layout.stride[2]
+            + (edge_src[1] + 2) * before[2].layout.stride[1] + (edge_src[0] + 2);
+        require(bits(blocks[1].conserved[0][ed_idx]) == bits(before[2].conserved[0][es_idx]),
+                "3D axis-permutation tangential edge missed fresh coarse-fine face donor");
+    }
+}
+
 } // namespace
 
 int main()
@@ -425,6 +654,8 @@ int main()
         test_logical_only_bootstrap_plan();
         test_host_executor_bitwise_and_pitch();
         test_mixed_face_corner_completion();
+        test_3d_corner_and_isolated_diagonal_completion();
+        test_single_writer_negative_and_3d_axis_permutations();
         std::cout << "same-level exchange plan contract passed\n";
         return 0;
     } catch (const std::exception& error) {
