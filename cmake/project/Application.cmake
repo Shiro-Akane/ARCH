@@ -28,6 +28,13 @@ endif()
 file(GLOB_RECURSE ARCH_CASE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/simulation/*.cpp")
 list(SORT ARCH_CASE_SOURCES)
+# An unannotated case keeps its Newtonian registration. Include only the
+# reviewed case directories (and their boundary helpers) in an SR-only build.
+if(NOT ARCH_HAS_NEWTONIAN)
+    list(FILTER ARCH_CASE_SOURCES INCLUDE REGEX "/simulation/(SrWave)/")
+elseif(NOT ARCH_HAS_SRHD)
+    list(FILTER ARCH_CASE_SOURCES EXCLUDE REGEX "/simulation/SrWave/")
+endif()
 
 # Bind reviewed unit evidence to the case source actually compiled. Edits
 # invalidate evidence until Core re-audits it; no declarations in user cases.
@@ -50,6 +57,7 @@ endforeach()
 include("${CMAKE_CURRENT_LIST_DIR}/../CustomNetworks.cmake")
 
 set(ARCH_CORE_SOURCES
+    src/core/policy/HydroModel.cpp
     src/core/config/CompositionInput.cpp
     src/core/config/ConfigurationIdentity.cpp
     src/core/files/BuildIdentity.cpp
@@ -114,6 +122,29 @@ set(ARCH_API_SOURCES
     src/api/session/PreviewSession.cpp)
 
 set(ARCH_APPLICATION_SOURCES src/main.cpp)
+
+# Select model-specific implementations before declaring targets, PCHs,
+# scheduling, identity and installation. SR-only never instantiates the
+# Newtonian driver, flux policies, gravity or time-stepping adapters.
+if(NOT ARCH_HAS_NEWTONIAN)
+    set(ARCH_NUMERICS_SOURCES "")
+    set(ARCH_DRIVER_RUNTIME_SOURCES "")
+    set(ARCH_IO_SOURCES src/io/hdf5/HDF5Writer.cpp src/io/chk/CheckpointCompatibility.cpp)
+    list(REMOVE_ITEM ARCH_DISPATCH_SOURCES
+        src/driver/io/DriverIO.cpp src/driver/stages/DriverBackendStartup.cpp)
+endif()
+if(ARCH_HAS_SRHD)
+    list(APPEND ARCH_NUMERICS_SOURCES src/numerics/srhd/StateAccess.cpp)
+    list(APPEND ARCH_DRIVER_RUNTIME_SOURCES src/driver/srhd/Host.cpp)
+    list(APPEND ARCH_IO_SOURCES src/io/srhd/Publication.cpp src/io/srhd/Checkpoint.cpp)
+    list(APPEND ARCH_DISPATCH_SOURCES src/driver/srhd/Evolution.cpp)
+endif()
+# A build choice must never change the inline definition of a public type.
+set_property(SOURCE src/core/policy/HydroModel.cpp src/driver/SolverDispatch.cpp
+    src/core/problem/ProblemHelper.cpp src/api/preview/Preview.cpp
+    APPEND PROPERTY COMPILE_DEFINITIONS
+    ARCH_REGISTER_NEWTONIAN=${ARCH_HAS_NEWTONIAN}
+    ARCH_REGISTER_SRHD=${ARCH_HAS_SRHD})
 
 # ==============================================================================
 # Shared Strict Floating-Point & Language Contract (Zero Include Directories)
@@ -233,6 +264,10 @@ if("NEWTONIAN" IN_LIST ARCH_ENABLED_HYDRO_MODELS)
     include("${CMAKE_CURRENT_LIST_DIR}/Newtonian.cmake")
 endif()
 
+if(ARCH_HAS_SRHD)
+    include("${CMAKE_CURRENT_LIST_DIR}/Srhd.cmake")
+endif()
+
 add_library(arch_api STATIC ${ARCH_API_SOURCES})
 target_include_directories(arch_api PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -327,11 +362,17 @@ install(TARGETS ARCH
     COMPONENT Runtime)
 
 set(ARCH_INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/arch")
+if(ARCH_HAS_NEWTONIAN)
 install(FILES
     simulation/Sod/Sod_beginner.par
     simulation/Sod/Sod.par
     DESTINATION "${ARCH_INSTALL_DATADIR}/simulation/Sod"
     COMPONENT Runtime)
+endif()
+if(ARCH_HAS_SRHD)
+    install(FILES simulation/SrWave/SrWave.par
+        DESTINATION "${ARCH_INSTALL_DATADIR}/simulation/SrWave" COMPONENT Runtime)
+endif()
 install(FILES
     EOS_toolkit/tables/helmholtz/helm_table.dat
     DESTINATION "${ARCH_INSTALL_DATADIR}/EOS_toolkit/tables/helmholtz"

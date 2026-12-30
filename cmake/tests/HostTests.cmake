@@ -9,7 +9,7 @@ function(arch_configure_host_test target)
         "${CMAKE_CURRENT_SOURCE_DIR}/src"
         "${ARCH_CUSTOM_REGISTRY_DIR}"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests" ${ARGN})
-    target_link_libraries(${target} PRIVATE arch_build_contract)
+    target_link_libraries(${target} PRIVATE arch_build_contract arch_core)
     if(WIN32)
         target_sources(${target} PRIVATE ${arch_windows_resource_sources})
     endif()
@@ -435,6 +435,8 @@ add_test(NAME execution_preflight_contract
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/inspection/test_execution_preflight.py
         $<TARGET_FILE:ARCH> ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(execution_preflight_contract PROPERTIES TIMEOUT 600)
+set_property(TEST configuration_v3_contract execution_preflight_contract APPEND PROPERTY
+    ENVIRONMENT "ARCH_TEST_SRHD=${ARCH_HAS_SRHD}")
 add_executable(arch_execution_preflight_limits tests/host/driver/test_execution_preflight_limits.cpp
     src/api/resources/WorkerLimits.cpp)
 arch_configure_host_test(arch_execution_preflight_limits)

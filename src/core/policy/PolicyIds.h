@@ -180,7 +180,7 @@ constexpr ParseResult<HydroModelId> parse_hydro_model(std::string_view value) no
 {
     for (const auto id : hydro_model_ids)
         if (ascii_iequals(value, canonical_hydro_model_name(id))) return {id, true, {}};
-    return {HydroModelId::Unknown, false, hydro_model_error_message(HydroModelId::Unknown)};
+    return {HydroModelId::Unknown, false, "Unknown hydro_model. Recognized values are newtonian and srhd."};
 }
 
 namespace policy_lexicon_detail

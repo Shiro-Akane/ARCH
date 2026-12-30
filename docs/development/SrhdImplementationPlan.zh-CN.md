@@ -4,6 +4,8 @@
 
 本计划覆盖单进程 CPU、CUDA 和 Studio。MPI 单独验收。遵循[实现所有权](ImplementationOwnership.md)、[配置契约](ConfigurationContractPlan.zh-CN.md)、[数值验收标准](CudaReleaseStandard.md)和[验证模块](../../validation/README.md)。
 
+第 4–7 步的方程、预设门槛、验证入口和逐步实测结果见 [SRHD 的 CPU 验收](SrhdCpuAcceptance.zh-CN.md)。下文保留原始设计和待验收组合。
+
 ## 1　建议定下的三件事
 
 1. **每次运行只选一种方程，每个状态槽只持有一份主量。** 保留现有 Block、AMR 树、Driver 调度和内存布局。方程拥有守恒量、原始量恢复、特征速度、通量、允许状态与源项写回。微物理接收局域物质状态。CPU 在运行或批次入口分派，CUDA 在 kernel 启动前分派。

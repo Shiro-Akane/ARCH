@@ -23,6 +23,24 @@ boundary::ResolvedUserBoundaries ResolveEvolutionBoundaries(
     const ProblemGenerator& problem, const SimConfig& config)
 {
     arch::config::ValidateHydroModel(config.physics.hydro_model);
+    if (config.physics.hydro_model == HydroModelId::Srhd) {
+        if (!ascii_iequals(config.physics.gravity.type, "none"))
+            throw std::invalid_argument("SRHD cannot use Newtonian gravity. Select gravity_type=none "
+                "only for a gravity-free case. Self-gravitating cases require hydro_model=newtonian.");
+        if (problem.RegisteredName() != "SrWave")
+            throw std::invalid_argument("Case '" + problem.RegisteredName()
+                + "' has no SRHD initial-state contract. Select SrWave or a compatible Newtonian build.");
+        if (config.numerics.hll_roe_wave_speed)
+            throw std::invalid_argument("SRHD requires hll_wave_speed=davis for relativistic HLLE signal bounds.");
+        if (!(config.physics.gamma > 1 && config.physics.gamma <= 2))
+            throw std::invalid_argument("SRHD requires 1 < gamma <= 2 for its ideal gas.");
+        if (config.io.vars.vort || config.io.vars.divv || config.io.vars.entr || config.io.vars.jens)
+            throw std::invalid_argument("SRHD cannot publish VORT, DIVV, ENTR or JENS. Review plt_variables.");
+        const auto left = parse_boundary(config.grid.x1l_boundary_type);
+        const auto right = parse_boundary(config.grid.x1r_boundary_type);
+        if ((left.value == BoundaryFeature::Periodic) != (right.value == BoundaryFeature::Periodic))
+            throw std::invalid_argument("SRHD periodic boundaries must be selected on both x1 faces.");
+    }
     auto callbacks = boundary::ResolveCaseBoundaries(
         problem.RegisteredName(), problem.SourceFile(), config);
     if (callbacks.physical || callbacks.gravity)
@@ -111,7 +129,7 @@ ExecutionPreflight ResolveExecutionPreflight(
     startup_order.record(StartupEvent::RequirementsBuilt);
 
     const RuntimeProbeResult probe = probe_runtime_native({
-        requested_backend.value,
+        parsed_plan.value.hydro_model == HydroModelId::Srhd ? ComputeBackend::Cpu : requested_backend.value,
         static_cast<bool>(ARCH_CUDA_BUILD_ENABLED),
         effective.execution.cuda_device,
         cuda_candidate.value.linear_solver == LinearSolverId::CuDss

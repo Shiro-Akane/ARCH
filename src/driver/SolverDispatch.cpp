@@ -21,6 +21,9 @@
 
 #include "driver/initialization/InitialMesh.h"
 #include "driver/SolverDispatch.h"
+#if ARCH_REGISTER_SRHD
+#include "driver/srhd/Evolution.h"
+#endif
 
 #include "amr/AMRControl.h"
 #include "core/config/RuntimeParams.h"
@@ -196,6 +199,16 @@ void DispatchSolver(ProblemGenerator &problem,
     const auto& plan = preflight.plan;
     const auto& requirements = preflight.requirements;
     const auto& backend = preflight.backend;
+#if ARCH_REGISTER_SRHD
+    if (plan.hydro_model == HydroModelId::Srhd) {
+        arch::srhd::evolve(problem, runtime, preflight, startup_order, [&] {
+            open_output();
+            write_backend_sidecar(config, plan, backend);
+        });
+        return;
+    }
+#endif
+#if !ARCH_REGISTER_SRHD || ARCH_REGISTER_NEWTONIAN
     // Reject a mismatched model before either root initialization or restart.
     (void)arch::state::NewtonianState::bind(config.physics.hydro_model, plan.hydro_model);
     const ProblemInitializationContext initialization{plan.eos, plan.hydro_model};
@@ -275,4 +288,7 @@ void DispatchSolver(ProblemGenerator &problem,
     }
 
     DispatchHydro(amr_ctrl, runtime, run_state, preflight, startup_order, boundary_selection);
+#else
+    throw std::logic_error("The preflight result has no compiled evolution binding.");
+#endif
 }

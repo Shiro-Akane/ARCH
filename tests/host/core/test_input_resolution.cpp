@@ -66,11 +66,17 @@ int main(int argc, char** argv) {
                 && explicit_record.resolved == default_model.resolved,
                 "canonical selection must preserve explicit input spelling");
         const auto sr = resolve(valid + "\nhydro_model=SRHD\n", sod);
-        require(sr.hydro_model == HydroModelId::Srhd && sr.diagnostics.size() == 1
-                && error(sr, "hydro_model", "HYDRO_MODEL_NOT_IMPLEMENTED")
-                && !sr.parameters.at("hydro_model").resolved
-                && sr.diagnostics.front().locations.size() == 1,
-                "recognized SRHD must fail with a located implementation diagnostic");
+        if (arch::dispatch::hydro_model_available(HydroModelId::Srhd)) {
+            require(sr.hydro_model == HydroModelId::Srhd && sr.requirements_satisfied()
+                    && std::get<std::string>(*sr.parameters.at("hydro_model").resolved) == "srhd",
+                    "compiled SRHD selection was lost");
+        } else {
+            require(sr.hydro_model == HydroModelId::Srhd && sr.diagnostics.size() == 1
+                    && error(sr, "hydro_model", "HYDRO_MODEL_NOT_COMPILED")
+                    && !sr.parameters.at("hydro_model").resolved
+                    && sr.diagnostics.front().locations.size() == 1,
+                    "uncompiled SRHD must carry a located build diagnostic");
+        }
         for (const auto token : {"", "grhd", "srhd-typo", "auto"}) {
             const auto invalid = resolve(valid + "\nhydro_model=" + token + "\n", sod);
             require(invalid.hydro_model == HydroModelId::Unknown

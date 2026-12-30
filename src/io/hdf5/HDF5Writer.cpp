@@ -39,6 +39,7 @@
 #include <string>
 
 #include "io/hdf5/HDF5Writer.h"
+#include "io/hdf5/AtomicFile.h"
 #include "amr/topology/Morton.h"
 #include "io/chk/CheckpointCompatibility.h"
 #include "data/FluidState.h"
@@ -311,6 +312,22 @@ private:
     std::optional<File> file_;
 };
 
+void write_atomic_hdf5(const std::string& filepath, const char* label,
+                       const std::function<void(HighFive::File&)>& populate)
+{
+    const auto temporary = create_plot_temporary(filepath);
+    try {
+        CheckedHdf5File file(temporary.string(), File::ReadWrite | File::Truncate);
+        populate(file.get());
+        file.flush_and_close_checked(label);
+        std::filesystem::rename(temporary, filepath);
+    } catch (...) {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        throw;
+    }
+}
+
 void write_hdf5_plt_impl(const std::string& filepath, double current_time, int dim, const std::string& geom,
                          const std::vector<size_t>& dims,
                          const std::vector<double>& coord_x, const std::vector<double>& coord_y, const std::vector<double>& coord_z,
@@ -424,7 +441,11 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
         arch::config::require_configuration_identity_coverage(config_fields);
         const auto eos_fields=arch::config::decode_identity_record(id.eos_identity_record);
         if(arch::config::identity_value(config_fields,"version",'s')!=arch::config::effective_configuration_version
-            || arch::config::identity_value(config_fields,"physics.hydro_model",'s')!="newtonian"
+            || arch::config::identity_value(config_fields,"physics.hydro_model",'s')!=id.hydro_model
+            || (id.hydro_model!="newtonian" && id.hydro_model!="srhd")
+            || (id.hydro_model=="srhd" && (geom!="cartesian" || dim!=1 || !field_metadata
+                || !data_map.contains("D") || !data_map.contains("SX") || !data_map.contains("SY")
+                || !data_map.contains("SZ") || !data_map.contains("TAU") || !data_map.contains("W")))
             || arch::config::identity_value(config_fields,"case.id",'s')!=id.case_id
             || arch::config::identity_value(config_fields,"case.compiled-source",'s')!=id.case_source_sha256
             || arch::config::identity_value(config_fields,"backend",'s')!=id.resolved_backend
@@ -548,6 +569,10 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
         const bool formal=source_identity && source_identity->formal;
         file.createAttribute("plot_publication_version", std::string(formal?"arch-plot-publication-1":"candidate-1"));
         file.createAttribute("plot_publication_state", std::string("complete"));
+        if (source_identity && source_identity->formal && source_identity->hydro_model == "srhd") {
+            file.createAttribute("hydro_model", std::string("srhd"));
+            file.createAttribute("energy_reference", std::string("total-minus-D-c2"));
+        }
         file.createAttribute("plot_publication_method", std::string("checked-close-atomic-replace"));
         file.createAttribute("plot_storage_order", std::string("x1-fastest"));
         file.createAttribute("plot_identity_state", std::string(formal?"recorded":"unknown"));
@@ -838,6 +863,9 @@ CheckpointData read_hdf5_chk_impl(const std::string& filepath)
         CheckpointData checkpoint;
         int version = 0;
         file.getAttribute("checkpoint_version").read(version);
+        if (version == 8)
+            throw std::runtime_error("SRHD checkpoint v8 cannot initialize a Newtonian run. "
+                                     "Provide a Newtonian checkpoint or start from initial data.");
         if (version != checkpoint_format_version)
             throw std::runtime_error("Unsupported checkpoint format version.");
         file.getDataSet("state_repairs").read(checkpoint.repairs.values);

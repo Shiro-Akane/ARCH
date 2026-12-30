@@ -103,7 +103,8 @@ inline ConfigurationInput AnalyzeConfigurationInput(
         const auto* backend=input_detail::get<std::string>(result.standard,"compute_backend");
         try {
             ResolveRefinementSelection(selection, *x3 > 0 ? 3 : *x2 > 0 ? 2 : 1, *burn, false,
-                gravity && *gravity=="self",backend && SupportsJeansBackend(*backend,*geometry),*geometry);
+                gravity && *gravity=="self",backend && SupportsJeansBackend(*backend,*geometry),*geometry,
+                result.standard.hydro_model == dispatch::HydroModelId::Srhd);
             result.refinement_selection = std::move(selection);
         } catch (const std::invalid_argument& error) {
             auto& record = result.standard.parameters.at("refine_var");

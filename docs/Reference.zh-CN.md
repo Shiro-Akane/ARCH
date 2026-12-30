@@ -320,7 +320,7 @@ REGISTER_PROBLEM("RuntimeName", setup_function, init_function);
 
 | 键 | 类型 | 缺项策略 | 契约 |
 | --- | --- | --- | --- |
-| `hydro_model` | string | 缺省 `newtonian` | 选择流体方程，独立于 EOS、通量与后端。本版本识别 `srhd`，求解器尚未实现，算例初始化前会明确报错。重新编译无法启用。 |
+| `hydro_model` | string | 缺省 `newtonian` | 选择流体方程。CPU 算例 SrWave 需要含 `srhd` 的构建。用 `--check-run` 核对组合。重启文件只能沿用原模型。 |
 | `solver` | string | 必填 | `SW`、`VL`、`Roe`、`HLL`、`HLLC` |
 | `hll_wave_speed` | string | 条件必填：HLL/HLLC | HLL/HLLC 的 Roe–Glaister 或 `davis` 端点波速；其他通量拒绝非默认选择 |
 | `reconstruct` | string | 必填 | `pcm`、`donor_cell`、`muscl`、`plm`、`ppm` |

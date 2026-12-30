@@ -65,8 +65,13 @@ test('model-aware preflight must agree with inspection, including missing identi
  assert.throws(()=>validateRunPreparation(good,expected),/hydrodynamic model/);
  const reply=(hydroModel:string)=>({...good,backend:{...good.backend,data:{...good.backend.data,hydroModel}}});
  assert.equal(validateRunPreparation(reply('newtonian'),expected).backend?.data?.hydroModel,'newtonian');
- assert.throws(()=>validateRunPreparation(reply('srhd'),expected),/selection/);
+ assert.throws(()=>validateRunPreparation(reply('srhd'),expected),/hydrodynamic model/);
  model.resolvedValue='srhd';
+ assert.equal(validateRunPreparation(reply('srhd'),expected).backend?.data?.hydroModel,'srhd');
+ const bad=reply('srhd');
+ Object.assign(bad.backend.data,{requestedBackend:'cuda',resolvedBackend:'cuda'});
+ assert.throws(()=>validateRunPreparation(bad,expected),/selection/);
+ assert.throws(()=>validateRunPreparation(reply('grhd'),expected),/selection/);
  assert.throws(()=>validateRunPreparation(reply('newtonian'),expected),/hydrodynamic model/);
 });
 test('client handoff/status keeps exact run ownership and verified completion semantics',()=>{

@@ -130,6 +130,7 @@ struct PlotSourceIdentity {
     std::vector<std::string> species_names;
     // Exact resolved constituents; absent vectors remain unknown for legacy callers.
     std::vector<double> species_A, species_Z, species_gamma, species_Cv;
+    std::string hydro_model = "newtonian";
 };
 
 // Candidate native metadata for retained leaf interiors.

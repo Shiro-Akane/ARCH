@@ -45,8 +45,8 @@ Options retain canonical value and acceptedNames. The optional `hydro_model`
 parameter defaults to `newtonian`. Its options include `available` and, for an
 unavailable equation, an English `unavailableReason`. Preserve explicit input
 when displaying an unavailable option. The Core rejects an unknown model with
-`UNKNOWN_HYDRO_MODEL` and a reserved SRHD selection with
-`HYDRO_MODEL_NOT_IMPLEMENTED` before creating the case. Other methods retain
+`UNKNOWN_HYDRO_MODEL` and a known but omitted solver with
+`HYDRO_MODEL_NOT_COMPILED` before creating the case. Other methods retain
 their existing option schema. Units preserve known/dimensionless/not-applicable/
 coordinate-dependent/mixed-state/not-specified distinction, including null unit.
 

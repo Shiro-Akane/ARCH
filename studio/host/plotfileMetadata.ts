@@ -198,8 +198,20 @@ function sourceEvidence(file:InstanceType<typeof h5.File>){
   const eos=typedRecord(identityRecord(e,'eos_identity_record',evidence.eosIdentitySha256));
   // v1 predates model selection. A model field in v1 is a contradictory claim.
   const legacy=evidence.effectiveConfigVersion==='arch-effective-configuration-1';
-  if(legacy?cfg.has('physics.hydro_model'):cfg.get('physics.hydro_model')?.value!=='newtonian')
+  const model=legacy?'newtonian':cfg.get('physics.hydro_model')?.value;
+  if((legacy&&cfg.has('physics.hydro_model'))||(model!=='newtonian'&&model!=='srhd')||
+     (file.attrs.hydro_model&&scalar(file,'hydro_model')!==model))
    throw Error('Invalid hydrodynamic model in the formal configuration record.');
+  if(model==='srhd'){
+   if(!file.attrs.hydro_model||scalar(file,'dim')!==1||scalar(file,'geometry')!=='cartesian'||
+      scalar(file,'energy_reference')!=='total-minus-D-c2'||read('resolved_backend')!=='cpu')
+    throw Error('Invalid hydrodynamic model or missing SRHD layout identity.');
+   const data=group(file,'Data');
+   for(const [key,meaning] of [['D','lab_baryon_mass_density'],['SX','momentum_density_component'],
+       ['SY','momentum_density_component'],['SZ','momentum_density_component'],
+       ['TAU','lab_energy_density_minus_D_c2'],['W','lorentz_factor']] as const)
+    if(fieldDeclaration(dataset(data,key))?.meaning!==meaning)throw Error('Invalid SRHD field declaration for '+key);
+  }
   for(const [key,type] of effectiveConfigurationFields){
    if(legacy&&key==='physics.hydro_model')continue;
    if(cfg.get(key)?.type!==type)throw Error('Incomplete formal effective configuration: '+key);

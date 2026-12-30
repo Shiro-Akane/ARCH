@@ -32,7 +32,8 @@ export function validateExecutionPreflight(v:unknown,expected:{caseId:string;con
   if(v.data!==null||!v.diagnostics.some(d=>record(d)&&d.severity==='error'))throw new Error('Invalid execution preflight failure.');
  }else{
   const d=v.data;
-  if(!record(d)||(d.hydroModel!==undefined&&d.hydroModel!=='newtonian')||
+  if(!record(d)||(d.hydroModel!==undefined&&d.hydroModel!=='newtonian'&&d.hydroModel!=='srhd')||
+   (d.hydroModel==='srhd'&&d.resolvedBackend!=='cpu')||
    !['cpu','cuda','auto'].includes(String(d.requestedBackend))||!['cpu','cuda'].includes(String(d.resolvedBackend))||
    !['none','denselu','sparseklu','cudss'].includes(String(d.linearSolver))||typeof d.fallbackReason!=='string'||d.fallbackReason.length>65536||
    v.diagnostics.some(x=>record(x)&&x.severity==='error')||

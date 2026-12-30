@@ -278,16 +278,19 @@ void test_aliases_rejection_and_plan()
     auto sr_config = factory_config;
     sr_config.physics.eos_type = "tabular";
     sr_config.physics.hydro_model = HydroModelId::Srhd;
-    const auto unavailable = resolve_execution_plan(sr_config, no_table);
-    expect(!unavailable.ok && unavailable.error == hydro_model_error_message(HydroModelId::Srhd)
-           && !resolve_execution_requirements(sr_config, 0).ok,
-           "unavailable model must fail before EOS table inspection");
+    const bool compiled = hydro_model_available(HydroModelId::Srhd);
+    if (!compiled) {
+        const auto unavailable = resolve_execution_plan(sr_config, no_table);
+        expect(!unavailable.ok && unavailable.error == hydro_model_error_message(HydroModelId::Srhd)
+               && !resolve_execution_requirements(sr_config, 0).ok,
+               "unavailable model must fail before EOS table inspection");
+    }
     auto forged = factory_alias.value;
     forged.hydro_model = HydroModelId::Srhd;
     for (const auto backend : {ComputeBackend::Cpu, ComputeBackend::Cuda}) {
         const auto plan = materialize_execution_plan(factory_alias.value, backend, 0);
         expect(plan.ok && plan.value.hydro_model == factory_alias.value.hydro_model
-               && !materialize_execution_plan(forged, backend, 0).ok,
+               && materialize_execution_plan(forged, backend, 0).ok == compiled,
                "concrete backend changed or ignored the selected equations");
     }
     factory_config.numerics.solver_name = "unknown";

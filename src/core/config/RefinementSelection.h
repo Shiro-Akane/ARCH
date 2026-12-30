@@ -35,7 +35,7 @@ inline constexpr const char* JeansBackendRequirement =
 inline void ResolveRefinementSelection(AmrConfig& a, int dimension,
                                        bool burn_enabled, bool emit_warnings = true,
                                        bool self_gravity = false, bool jeans_backend = false,
-                                       std::string_view geometry = {}) {
+                                       std::string_view geometry = {}, bool three_velocities = false) {
         std::replace(a.refine_var.begin(), a.refine_var.end(), '+', ',');
         a.refine_on_rho = false;
         a.refine_on_p = false;
@@ -91,8 +91,8 @@ inline void ResolveRefinementSelection(AmrConfig& a, int dimension,
         if (a.refine_on_enuc && !burn_enabled) {
             warn_amr_disabled("ENUC", "the nuclear reaction network is not enabled"); a.refine_on_enuc = false;
         }
-        if (a.refine_on_vely && dimension < 2) { warn_amr_disabled("VELY", "the simulation is one-dimensional"); a.refine_on_vely = false; }
-        if (a.refine_on_velz && dimension < 3 && !(dimension == 2 && dispatch::ascii_iequals(geometry,"cylindrical"))) { warn_amr_disabled("VELZ", "the simulation has fewer than three dimensions"); a.refine_on_velz = false; }
+        if (a.refine_on_vely && !three_velocities && dimension < 2) { warn_amr_disabled("VELY", "the simulation is one-dimensional"); a.refine_on_vely = false; }
+        if (a.refine_on_velz && !three_velocities && dimension < 3 && !(dimension == 2 && dispatch::ascii_iequals(geometry,"cylindrical"))) { warn_amr_disabled("VELZ", "the simulation has fewer than three dimensions"); a.refine_on_velz = false; }
         if (a.refine_on_jeans) {
             if (!self_gravity || !jeans_backend)
                 throw std::invalid_argument(std::string("JENS refinement ") + JeansBackendRequirement + ".");

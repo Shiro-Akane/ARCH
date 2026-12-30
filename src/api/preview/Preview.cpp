@@ -23,6 +23,9 @@
 #include "api/configuration/ParameterMetadata.h"
 #include "api/configuration/ValueDomain.h"
 #include "api/preview/InitialMesh.h"
+#if ARCH_REGISTER_SRHD
+#include "driver/srhd/Host.h"
+#endif
 #include "api/preview/Sampling.h"
 #include "api/preview/StateSnapshot.h"
 #include "api/protocol/Json.h"
@@ -196,7 +199,15 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         ReportStage(request, result, "eos");
         error_code = "EOS_FAILED";
         state["eos"]["status"] = "error";
-        const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model);
+        const bool relativistic = config.physics.hydro_model == dispatch::HydroModelId::Srhd;
+#if ARCH_REGISTER_SRHD
+        std::optional<srhd::Material> sr_material;
+        if (relativistic) {
+            if (request.case_id != "SrWave")
+                throw std::invalid_argument("This case has no SRHD initial-state contract.");
+            sr_material.emplace(config, specs);
+        }
+#endif
         const auto selected_eos = EOSDispatcher::configured_eos(config);
         if (!selected_eos) throw std::invalid_argument("Unknown EOS type: " + config.physics.eos_type);
         const auto eos_id = *selected_eos;
@@ -209,7 +220,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         std::vector<double> x_coordinates, y_coordinates, z_coordinates;
         // A three-axis mesh carries three physical velocity components; a
         // two-axis mesh carries two and a single-axis mesh carries one.
-        const std::size_t field_count = preview_field_count(config.grid.dim, config.grid.geometry == "cylindrical");
+        const std::size_t field_count = relativistic ? 8 : preview_field_count(config.grid.dim, config.grid.geometry == "cylindrical");
         std::vector<std::vector<double>> values(field_count);
         for (auto &field_values : values) field_values.reserve(sampling.count);
         EOSDispatcher::dispatch_eos(eos_id, config, specs, [&](auto &&eos, std::string_view fingerprint) {
@@ -220,7 +231,24 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
             if (request.initial_mesh) {
                 ReportStage(request, result, "initial-refinement");
                 error_code = "INITIAL_MESH_FAILED"; exit_code = 6;
+#if ARCH_REGISTER_SRHD
+                if (relativistic) {
+                    mesh = BuildBoundedMesh(config, specs, request,
+                        [&](amr::AMRControl& control, int, int&, const auto& check_time) {
+                            if (config.amr.lrefinemax != 0 || config.grid.nblockx1 != 1)
+                                throw std::invalid_argument("This SRHD preview requires a single uniform block.");
+                            check_time();
+                            control.tree->InitRootGrid(config, specs.count());
+                            problem->InitializeData(control, config, specs, {eos_id, config.physics.hydro_model});
+                        });
+                    return;
+                }
+#endif
+#if !ARCH_REGISTER_SRHD || ARCH_REGISTER_NEWTONIAN
                 mesh = BuildInitialMesh(*problem, config, specs, eos_id, eos, request, callbacks);
+#else
+                throw std::logic_error("Missing initial mesh implementation for this model.");
+#endif
                 return;
             }
             ReportStage(request, result, "sampling");
@@ -246,7 +274,16 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
                             throw std::runtime_error("Initial density must be finite and positive.");
                         for (double fraction : data.mass_fractions)
                             if (!std::isfinite(fraction)) throw std::runtime_error("Non-finite initial composition");
-                        const auto row = conversions.evaluate(data, [&] {
+                        const auto row = conversions.evaluate(data, [&]() -> InitialSampleCache::Row {
+#if ARCH_REGISTER_SRHD
+                            if (relativistic) {
+                                const auto u = srhd::conserved(sr_material->initial(data, point.x));
+                                const auto v = sr_material->recover(u);
+                                return {v.rho, v.pressure, v.temperature, v.vx, u.tau, v.energy, v.vy, v.vz};
+                            }
+#endif
+#if !ARCH_REGISTER_SRHD || ARCH_REGISTER_NEWTONIAN
+                            const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model);
                             const FluidVector conserved = ProblemHelper::detail::InitialConservedState(model, data, eos, config.numerics);
                             const double pressure = eos.get_pressure(conserved, data.mass_fractions.data());
                             const auto recovered = arch::state::recover_point(model, conserved, data.mass_fractions, eos);
@@ -259,6 +296,9 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
                             for (double value : converted)
                                 if (!std::isfinite(value)) throw std::runtime_error("Non-finite initial field value");
                             return converted;
+#else
+                            throw std::logic_error("Missing point conversion for this model.");
+#endif
                         });
                         for (std::size_t f = 0; f < values.size(); ++f) {
                             values[f].push_back(row[f]);
@@ -313,6 +353,8 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         const char *names[] = {"Density", "Pressure", "Temperature", "X velocity", "Total energy density", "Specific internal energy", "Y velocity", "Z velocity"};
         for (std::size_t j = 0; j < values.size(); ++j) {
             std::string display_name = names[j];
+            if (relativistic && j == 0) display_name = "Proper baryon density";
+            if (relativistic && j == 4) display_name = "Energy density excluding reference rest mass";
             if (config.grid.geometry != "cartesian" && (j == 3 || j == 6 || j == 7)) {
                 const int axis = j == 3 ? 0 : j == 6 ? 1 : 2;
                 display_name = "Native " + (config.grid.geometry == "cylindrical" && axis == 2
@@ -431,7 +473,8 @@ std::string PreviewCapabilities() {
             for (int value : preview.supported_shock_directions) directions.push(value);
             row["supportedShockDirections"] = directions;
         }
-        const int field_count = preview_field_count(largest_dimension, domain.curved);
+        const int field_count = dispatch::hydro_model_available(dispatch::HydroModelId::Srhd)
+            && entry.name == "SrWave" ? 8 : preview_field_count(largest_dimension, domain.curved);
         row["maxFields"] = field_count;
         auto fields = Json::array();
         for (int i = 0; i < field_count; ++i) fields.push(field_keys[i]);

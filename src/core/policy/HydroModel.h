@@ -24,23 +24,27 @@ constexpr std::string_view canonical_hydro_model_name(HydroModelId id) noexcept
 }
 
 // Recognizing a requested model does not establish an executable route.
-constexpr bool hydro_model_available(HydroModelId id) noexcept
-{
-    return id == HydroModelId::Newtonian;
-}
+bool hydro_model_available(HydroModelId id) noexcept;
 
-constexpr std::string_view hydro_model_error_code(HydroModelId id) noexcept
+inline std::string_view hydro_model_error_code(HydroModelId id) noexcept
 {
     if (hydro_model_available(id)) return {};
-    return id == HydroModelId::Srhd ? "HYDRO_MODEL_NOT_IMPLEMENTED" : "UNKNOWN_HYDRO_MODEL";
+    return canonical_hydro_model_name(id).empty()
+        ? "UNKNOWN_HYDRO_MODEL" : "HYDRO_MODEL_NOT_COMPILED";
 }
 
-constexpr std::string_view hydro_model_error_message(HydroModelId id) noexcept
+inline std::string_view hydro_model_error_message(HydroModelId id) noexcept
 {
     if (hydro_model_available(id)) return {};
-    return id == HydroModelId::Srhd
-        ? "This release does not implement hydro_model=srhd. Use hydro_model=newtonian only for Newtonian calculations."
-        : "Unknown hydro_model. Recognized values are newtonian and srhd. Only newtonian is available in this release.";
+    if (id == HydroModelId::Srhd)
+        return "This binary was built without SRHD. Reconfigure from the source root with "
+               "cmake -S . -B build -DARCH_HYDRO_MODELS=BOTH and run cmake --build build --target ARCH. "
+               "For SRHD alone use -DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_CUDA=OFF.";
+    if (id == HydroModelId::Newtonian)
+        return "This binary was built without Newtonian hydrodynamics. An omitted hydro_model "
+               "requests newtonian. Reconfigure with cmake -S . -B build -DARCH_HYDRO_MODELS=BOTH "
+               "and run cmake --build build --target ARCH. For Newtonian alone use -DARCH_HYDRO_MODELS=NEWTONIAN.";
+    return "Unknown hydro_model. Recognized values are newtonian and srhd.";
 }
 
 } // namespace arch::dispatch

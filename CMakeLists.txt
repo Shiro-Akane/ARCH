@@ -12,6 +12,10 @@ project(ARCH LANGUAGES C CXX)
 # source properties, output paths and target-explicit numerical contracts.
 # See cmake/README.md for module ownership and extension points.
 include(cmake/project/BuildOptions.cmake)
+if(ARCH_ENABLE_CUDA AND NOT ARCH_HAS_NEWTONIAN)
+    message(FATAL_ERROR "SRHD supports CPU only. Reconfigure with -DARCH_ENABLE_CUDA=OFF "
+        "or select -DARCH_HYDRO_MODELS=BOTH for Newtonian CUDA and SRHD CPU.")
+endif()
 include(cmake/project/BuildScheduling.cmake)
 if(ARCH_ENABLE_CUDA)
     arch_configure_cuda_pools()
@@ -20,7 +24,12 @@ include(cmake/project/Application.cmake)
 
 include(CTest)
 if(BUILD_TESTING)
-    include(cmake/tests/HostTests.cmake)
+    if(ARCH_HAS_NEWTONIAN)
+        include(cmake/tests/HostTests.cmake)
+    endif()
+    if(ARCH_HAS_SRHD)
+        include(cmake/tests/SrhdTests.cmake)
+    endif()
 endif()
 
 if(ARCH_ENABLE_CUDA)
@@ -44,7 +53,7 @@ if(WIN32)
 endif()
 include(cmake/studio/Studio.cmake)
 include(cmake/project/BuildIdentity.cmake)
-if(BUILD_TESTING)
+if(BUILD_TESTING AND ARCH_HAS_NEWTONIAN)
     arch_register_io_regression_tests()
 endif()
 

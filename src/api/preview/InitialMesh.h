@@ -22,14 +22,11 @@ namespace arch::api {
 struct MeshResult { detail::Json data; bool complete; bool constructed; };
 struct MeshBudgetStop : std::runtime_error { using std::runtime_error::runtime_error; };
 
-template<class Eos>
-/** Construct the requested bounded initial AMR mesh without entering Driver time stepping. */
-MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
-                           const SpeciesManager& species, dispatch::EosId eos_id,
-                           const Eos& eos, const PreviewRequest& request,
-                           const arch::boundary::ResolvedUserBoundaries& user_boundaries = {}) {
+/** Share the preview budget and geometry serialization across model owners. */
+template<class Initialize>
+MeshResult BuildBoundedMesh(const SimConfig& config, const SpeciesManager& species,
+                            const PreviewRequest& request, Initialize initialize) {
     using detail::Json;
-    const auto model = state::NewtonianState::bind(config.physics.hydro_model);
     const auto start = std::chrono::steady_clock::now();
     const auto check_time = [&] {
         if (std::chrono::steady_clock::now() - start > std::chrono::seconds(contract::mesh_seconds))
@@ -64,17 +61,63 @@ MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
     }
     amr::AMRControl control(capacity, config.grid.dim);
     control.tree->ConfigureRefinementSpecies(config.amr, species);
-    driver::InitializeRootState(control, problem, config, species,
-        {eos_id, config.physics.hydro_model});
-    // Initialize through the shared point-state owner, then bind the same
-    // EOS used by the bounded refinement pass. Preview enters no time loop.
-    amr::BindRefinementThermodynamics(*control.tree, model, eos, species.count());
-    BCHandler boundaries(config, user_boundaries);
-    boundaries.bind(eos, species);
     bool complete = true;
     int passes = 0;
-    std::uint64_t epoch = 1;
     try {
+        initialize(control, capacity, passes, check_time);
+    } catch (const MeshBudgetStop& stop) {
+        complete = false;
+        result["limitedReason"] = stop.what();
+    }
+    auto leaves = Json::array();
+    auto counts = Json::array();
+    std::vector<int> level_counts(config.amr.lrefinemax + 1, 0);
+    for (int id : control.tree->GetActiveBlocks()) {
+        const auto& block = control.pool->GetBlock(id);
+        ++level_counts.at(block.level);
+        const auto& g = block.grid;
+        const std::string key = std::to_string(block.level) + ":" + std::to_string(block.logical_x1)
+            + ":" + std::to_string(block.logical_x2) + ":" + std::to_string(block.logical_x3);
+        auto lower = Json::array({g.x1_min}); auto upper = Json::array({g.x1_max});
+        auto shape = Json::array({amr::BLOCK_NX}); auto spacing = Json::array({(g.x1_max-g.x1_min)/amr::BLOCK_NX});
+        if (config.grid.dim >= 2) {
+            lower.push(g.x2_min); upper.push(g.x2_max); shape.push(amr::BLOCK_NY);
+            spacing.push((g.x2_max-g.x2_min)/amr::BLOCK_NY);
+        }
+        if (config.grid.dim == 3) {
+            lower.push(g.x3_min); upper.push(g.x3_max); shape.push(amr::BLOCK_NZ);
+            spacing.push((g.x3_max-g.x3_min)/amr::BLOCK_NZ);
+        }
+        leaves.push(Json::object({{"logicalKey", key}, {"level", block.level},
+            {"logicalIndex", Json::array({std::int64_t(block.logical_x1), std::int64_t(block.logical_x2), std::int64_t(block.logical_x3)})},
+            {"lower", lower}, {"upper", upper}, {"cellShape", shape}, {"cellSpacing", spacing}}));
+    }
+    for (int level = 0; level <= config.amr.lrefinemax; ++level)
+        counts.push(Json::object({{"level", level}, {"leafBlocks", level_counts[level]}}));
+    result["leaves"] = leaves; result["levelCounts"] = counts;
+    result["leafCount"] = std::int64_t(control.tree->GetActiveBlocks().size());
+    result["complete"] = complete; result["completedPasses"] = passes;
+    result["snapshot"] = "last-completed-balanced-hierarchy";
+    return {std::move(result), complete, true};
+}
+
+template<class Eos>
+/** Construct the requested bounded initial AMR mesh without entering Driver time stepping. */
+MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
+                           const SpeciesManager& species, dispatch::EosId eos_id,
+                           const Eos& eos, const PreviewRequest& request,
+                           const arch::boundary::ResolvedUserBoundaries& user_boundaries = {}) {
+    const auto model = state::NewtonianState::bind(config.physics.hydro_model);
+    return BuildBoundedMesh(config, species, request, [&](amr::AMRControl& control,
+        int capacity, int& passes, const auto& check_time) {
+        driver::InitializeRootState(control, problem, config, species,
+            {eos_id, config.physics.hydro_model});
+        // Initialize through the shared point-state owner, then bind the same
+        // EOS used by the bounded refinement pass. Preview enters no time loop.
+        amr::BindRefinementThermodynamics(*control.tree, model, eos, species.count());
+        BCHandler boundaries(config, user_boundaries);
+        boundaries.bind(eos, species);
+        std::uint64_t epoch = 1;
         for (int pass = 0;
              pass < config.amr.lrefinemax; ++pass) {
             check_time();
@@ -110,39 +153,6 @@ MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
             ++passes; ++epoch;
             if (!changed) break;
         }
-    } catch (const MeshBudgetStop& stop) {
-        complete = false;
-        result["limitedReason"] = stop.what();
-    }
-    auto leaves = Json::array();
-    auto counts = Json::array();
-    std::vector<int> level_counts(config.amr.lrefinemax + 1, 0);
-    for (int id : control.tree->GetActiveBlocks()) {
-        const auto& block = control.pool->GetBlock(id);
-        ++level_counts.at(block.level);
-        const auto& g = block.grid;
-        const std::string key = std::to_string(block.level) + ":" + std::to_string(block.logical_x1)
-            + ":" + std::to_string(block.logical_x2) + ":" + std::to_string(block.logical_x3);
-        auto lower = Json::array({g.x1_min}); auto upper = Json::array({g.x1_max});
-        auto shape = Json::array({amr::BLOCK_NX}); auto spacing = Json::array({(g.x1_max-g.x1_min)/amr::BLOCK_NX});
-        if (config.grid.dim >= 2) {
-            lower.push(g.x2_min); upper.push(g.x2_max); shape.push(amr::BLOCK_NY);
-            spacing.push((g.x2_max-g.x2_min)/amr::BLOCK_NY);
-        }
-        if (config.grid.dim == 3) {
-            lower.push(g.x3_min); upper.push(g.x3_max); shape.push(amr::BLOCK_NZ);
-            spacing.push((g.x3_max-g.x3_min)/amr::BLOCK_NZ);
-        }
-        leaves.push(Json::object({{"logicalKey", key}, {"level", block.level},
-            {"logicalIndex", Json::array({std::int64_t(block.logical_x1), std::int64_t(block.logical_x2), std::int64_t(block.logical_x3)})},
-            {"lower", lower}, {"upper", upper}, {"cellShape", shape}, {"cellSpacing", spacing}}));
-    }
-    for (int level = 0; level <= config.amr.lrefinemax; ++level)
-        counts.push(Json::object({{"level", level}, {"leafBlocks", level_counts[level]}}));
-    result["leaves"] = leaves; result["levelCounts"] = counts;
-    result["leafCount"] = std::int64_t(control.tree->GetActiveBlocks().size());
-    result["complete"] = complete; result["completedPasses"] = passes;
-    result["snapshot"] = "last-completed-balanced-hierarchy";
-    return {std::move(result), complete, true};
+    });
 }
 } // namespace arch::api

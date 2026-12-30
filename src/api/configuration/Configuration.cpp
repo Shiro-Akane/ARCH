@@ -499,7 +499,8 @@ PreviewResponse InspectConfiguration(const PreviewRequest& request) {
         result["amrIndicators"] = RefinementMetadata(
             *analysis.refinement_selection, x3 > 0 ? 3 : x2 > 0 ? 2 : 1, burn,
             config::input_detail::choice(analysis.standard,"gravity_type",{"self"}).value.value_or(false),
-            backend && geometry && config::SupportsJeansBackend(*backend,*geometry),geometry ? *geometry : std::string_view{});
+            backend && geometry && config::SupportsJeansBackend(*backend,*geometry),geometry ? *geometry : std::string_view{},
+            analysis.standard.hydro_model == dispatch::HydroModelId::Srhd);
     }
     return SerializePreviewResponse(result, complete ? 0 : 3);
 }

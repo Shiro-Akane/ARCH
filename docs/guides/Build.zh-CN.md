@@ -322,9 +322,9 @@ Windows 换成对应 profile 和构建目录。`ARCH_REQUIRE_CUDSS=ON` 会让缺
 
 ### 流体模型与分段编译
 
-所有 profile 默认编译牛顿流体，沿用现有的准备、配置与编译命令。CMake 缓存项 `ARCH_HYDRO_MODELS` 接受一个区分大小写的值。本版本仅支持 `NEWTONIAN`。在 SRHD 求解器可用之前，配置阶段会拒绝预留值 `SRHD` 和 `BOTH`。CPU／CUDA、KLU 和自定义反应网络继续使用原有选项。
+默认值 `-DARCH_HYDRO_MODELS=NEWTONIAN` 保留原有 CPU 或 CUDA 编译方式。只编译 SRHD 的 CPU 程序用 `-DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_CUDA=OFF`。需要运行时用 `hydro_model` 切换时选 `-DARCH_HYDRO_MODELS=BOTH`。CMake 的模型名区分大小写。牛顿流体可继续独立选择 KLU 和自定义反应网络。
 
-如果曾请求未支持的模型，在同一构建目录用 `-DARCH_HYDRO_MODELS=NEWTONIAN` 重新配置即可。下面以已完成准备的 Linux Core 目录为例，演示如何分两次完成编译。
+后续需要增加一个求解器时，换用相应选项重新配置同一目录，重新构建 ARCH 即可。下面以已完成准备的 Linux Core 目录为例，演示分段编译。
 
 ```bash
 cmake -S . -B build/linux-core -DARCH_HYDRO_MODELS=NEWTONIAN

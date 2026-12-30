@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 class HydroBuildTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required")
     def test_model_request_fails_before_toolchain_and_downloads(self):
-        for value in ("SRHD", "BOTH", "NEWTONIAN;SRHD", "", "OFF", "newtonian", "GRHD"):
+        for value in ("NEWTONIAN;SRHD", "", "OFF", "newtonian", "GRHD", "srhd", "Both"):
             with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
                 command = ["cmake", "-S", str(ROOT), "-B", directory,
                            "-DARCH_HYDRO_MODELS=" + value,
@@ -23,7 +23,7 @@ class HydroBuildTests(unittest.TestCase):
                 result = subprocess.run(command, text=True, capture_output=True, timeout=30)
                 self.assertNotEqual(result.returncode, 0)
                 output = " ".join(result.stderr.split())
-                expected = "not implemented" if value in ("SRHD", "BOTH") else "Invalid ARCH_HYDRO_MODELS"
+                expected = "Invalid ARCH_HYDRO_MODELS"
                 self.assertIn(expected, output)
                 self.assertIn("-DARCH_HYDRO_MODELS=NEWTONIAN", output)
                 self.assertNotIn("deliberately-missing-compiler", output)

@@ -64,15 +64,25 @@ class ExecutionPreflight(unittest.TestCase):
             self.assertEqual((row['resolvedValue'], row['valueSource']), ('newtonian', source))
 
     def test_hydro_errors_match_cli_and_queries_before_setup(self):
-        for value, code in [('srhd', 'HYDRO_MODEL_NOT_IMPLEMENTED'), ('newtonain', 'UNKNOWN_HYDRO_MODEL')]:
+        errors = [('newtonain', 'UNKNOWN_HYDRO_MODEL')]
+        if os.environ.get('ARCH_TEST_SRHD', '0') == '1':
+            out = self.call(edit(BASE, hydro_model='srhd'), 3)
+            self.assertIn('no SRHD initial-state contract', str(out['diagnostics']))
+        else:
+            errors.append(('srhd', 'HYDRO_MODEL_NOT_COMPILED'))
+        for value, code in errors:
             with self.subTest(model=value):
                 text = edit(BASE, hydro_model=value, compute_backend='auto', out_dir='must-not-exist')
                 for command in ['--inspect-config', '--check-run']:
                     out = self.call(text, 3, command=command)
                     error = next(d for d in out['diagnostics'] if d['code'] == code)
                     self.assertEqual(error['parameterKey'], 'hydro_model')
-                    self.assertIn('newtonian', error['message'])
-                    self.assertNotIn('cmake', error['message'].lower())
+                    if value == 'srhd':
+                        self.assertIn('-DARCH_HYDRO_MODELS=BOTH', error['message'])
+                        self.assertIn('cmake --build', error['message'])
+                    else:
+                        self.assertIn('newtonian', error['message'])
+                        self.assertNotIn('cmake', error['message'].lower())
                 path = self.cwd / 'unavailable.par'
                 path.write_text(text)
                 result = subprocess.run([str(ARCH), 'Sod', str(path)], capture_output=True,

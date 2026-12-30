@@ -52,6 +52,8 @@ enum class BackendCapabilityCode : std::uint16_t
     UnsupportedStateLayout,
     UnsupportedBoundaryFeature,
     CuDssRuntimeUnavailable,
+    SrhdCpuOnly,
+    SrhdCombination,
 };
 
 struct CapabilityResult
@@ -112,7 +114,7 @@ private:
 namespace detail
 {
 
-constexpr bool execution_plan_is_valid(const ResolvedExecutionPlan& plan) noexcept
+inline bool execution_plan_is_valid(const ResolvedExecutionPlan& plan) noexcept
 {
     if (!hydro_model_available(plan.hydro_model)
         || !policy_id_registered<FluxPolicies>(plan.flux)
@@ -260,6 +262,12 @@ constexpr std::string_view capability_name(BackendCapabilityCode code) noexcept
         return "cuDSS or its cuBLAS runtime libraries are unavailable. "
                "Restore the configured cuDSS/CUDA installation. If it moved, reconfigure with "
                "-DCUDSS_ROOT=<cuDSS-prefix> -DARCH_ENABLE_CUDSS=ON and rebuild ARCH.";
+    case BackendCapabilityCode::SrhdCpuOnly:
+        return "SRHD is qualified on CPU only. Select compute_backend=cpu or auto.";
+    case BackendCapabilityCode::SrhdCombination:
+        return "SRHD requires a single 1D Cartesian block, ideal gas, solver=HLL, "
+               "reconstruct=pcm, time_integrator=rk2, and periodic, outflow or reflecting faces. "
+               "Gravity, AMR, burning and diffusion have no SRHD binding in this build.";
     case BackendCapabilityCode::UnsupportedDimension: return "dimension unsupported";
     case BackendCapabilityCode::UnsupportedRootTopology: return "root topology unsupported";
     case BackendCapabilityCode::UnsupportedAmr: return "AMR unsupported";
@@ -290,6 +298,24 @@ inline CapabilityResult query_support(
         || cpu_plan.hydro_model != requirements.hydro_model
         || !detail::plans_share_non_linear_policy(cpu_plan, cuda_plan))
         return result;
+
+    if (cpu_plan.hydro_model == HydroModelId::Srhd) {
+        using Code = BackendCapabilityCode;
+        const bool supported = requirements.dimension == 1
+            && requirements.geometry == GeometryId::Cartesian && requirements.root_blocks_x1 == 1
+            && !requirements.uniform_multiblock && !requirements.amr
+            && !requirements.burn && !requirements.diffusion && !requirements.use_nse
+            && requirements.gravity == GravityId::None && requirements.species_count == 0
+            && !(requirements.boundary_features & (boundary_bit(BoundaryFeature::User)
+                                               | boundary_bit(BoundaryFeature::Unknown)))
+            && cpu_plan.eos == EosId::Ideal && cpu_plan.flux == FluxId::Hll
+            && cpu_plan.reconstruction == ReconstructionId::Pcm
+            && cpu_plan.time_integrator == TimeIntegratorId::Rk2
+            && cpu_plan.network == NetworkId::None && cpu_plan.ode_solver == OdeSolverId::None
+            && cpu_plan.linear_solver == LinearSolverId::None
+            && cpu_plan.diffusion_integrator == DiffusionIntegratorId::None;
+        return {supported, false, supported ? Code::Supported : Code::SrhdCombination, Code::SrhdCpuOnly};
+    }
 
     if (cpu_plan.linear_solver == LinearSolverId::CuDss) {
         result.cpu_code = BackendCapabilityCode::CuDssRequiresCuda;

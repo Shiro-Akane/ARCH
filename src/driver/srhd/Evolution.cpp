@@ -1,0 +1,155 @@
+/**
+ * @file Evolution.cpp
+ * @brief Allocate the Host mesh after preflight, run accepted SRHD steps,
+ * and publish only a recovered current state. No model selection in stages.
+ */
+#include "driver/srhd/Evolution.h"
+
+#include <cmath>
+#include <iostream>
+#include <optional>
+#include <stdexcept>
+#include "core/config/ConfigurationIdentity.h"
+#include "core/config/RuntimeConfiguration.h"
+#include "core/files/RunIdentity.h"
+#include "driver/dispatch/ExecutionPreflight.h"
+#include "driver/schedule/DriverControl.h"
+#include "driver/srhd/Step.h"
+#include "interface/ProblemGenerator.h"
+#include "io/chk/CheckpointCompatibility.h"
+#include "io/srhd/Publication.h"
+
+namespace arch::srhd {
+namespace {
+
+io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, SrState model)
+{
+    io::sr::Frame out;
+    for (int id : mesh.tree->GetActiveBlocks()) {
+        const auto& block = mesh.pool->GetBlock(id);
+        const auto& grid = block.grid;
+        const auto slot = model.read(block.fluid_state, grid.GetTotalSize());
+        out.level.push_back(block.level);
+        out.logical.push_back(block.logical_x1);
+        for (int i = grid.Is(); i < grid.Ie(); ++i) {
+            const int idx = grid.GetIndex(i);
+            const auto u = slot.load(idx);
+            const auto v = material.recover(u);
+            if (!std::isfinite(slot.enuc(idx)))
+                throw std::runtime_error("Non-finite ENUC in the SRHD output state.");
+            out.cells.push_back(u);
+            out.primitives.push_back(v);
+            out.enuc.push_back(slot.enuc(idx));
+        }
+    }
+    return out;
+}
+
+void restore(amr::AMRControl& mesh, const SimConfig& cfg, SrState model, const io::sr::Frame& frame)
+{
+    const std::vector<std::uint32_t> inactive(frame.level.size());
+    mesh.tree->LoadLeafGrid(cfg, 0, frame.level, frame.logical, inactive, inactive);
+    std::size_t row = 0, cell = 0;
+    for (int id : mesh.tree->GetActiveBlocks()) {
+        auto& block = mesh.pool->GetBlock(id);
+        if (frame.level.at(row) != block.level || frame.logical.at(row) != block.logical_x1)
+            throw std::invalid_argument("SRHD checkpoint leaf order is inconsistent with its topology.");
+        ++row;
+        const auto& grid = block.grid;
+        const auto slot = model.write(block.fluid_state, grid.GetTotalSize());
+        for (int i = grid.Is(); i < grid.Ie(); ++i, ++cell) {
+            slot.store(grid.GetIndex(i), frame.cells.at(cell));
+            slot.set_enuc(grid.GetIndex(i), frame.enuc.at(cell));
+        }
+    }
+}
+
+} // namespace
+
+void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runtime,
+            const dispatch::ExecutionPreflight& preflight, dispatch::StartupOrder& order,
+            const std::function<void()>& open_output)
+{
+    using dispatch::StartupEvent;
+    const auto& cfg = runtime.config();
+    const auto& species = runtime.species();
+    const auto& plan = preflight.plan;
+    const auto model = SrState::bind(cfg.physics.hydro_model, plan.hydro_model, species.count());
+    if (preflight.backend.resolved_backend != dispatch::ComputeBackend::Cpu)
+        throw std::logic_error("SRHD execution requires the CPU binding.");
+    const Material material(cfg, species);
+    const auto provenance = io::inspect_checkpoint_provenance(cfg, species, plan.eos, false, "none", false);
+    auto identity = config::make_plot_source_identity(cfg, provenance, plan, preflight.backend.resolved_backend);
+    identity.run_id = core::new_run_identity();
+    order.record(StartupEvent::Constructed);
+
+    RunState run;
+    std::optional<io::sr::Resume> saved;
+    if (cfg.io.restart) {
+        saved = io::sr::read(cfg, identity);
+        for (const auto& u : saved->frame.cells) (void)material.recover(u);
+        for (double rate : saved->frame.enuc)
+            if (!std::isfinite(rate)) throw std::invalid_argument("Invalid SRHD restart ENUC.");
+        run = saved->run;
+    }
+    const int capacity = cfg.grid.amr_max_blocks > 0 ? cfg.grid.amr_max_blocks : 10000;
+    amr::AMRControl mesh(capacity, cfg.grid.dim);
+    if (saved) {
+        restore(mesh, cfg, model, saved->frame);
+        saved.reset();
+    } else {
+        mesh.tree->InitRootGrid(cfg, species.count());
+        problem.InitializeData(mesh, cfg, species, {plan.eos, plan.hydro_model});
+    }
+    Step step(cfg, material, model);
+    order.record(StartupEvent::Allocated);
+    SimulationController ctrl(cfg, run);
+    open_output();
+    order.record(StartupEvent::Running);
+    const auto publish = [&](bool plot, bool checkpoint) {
+        if (!plot && !checkpoint) return;
+        const auto frame = snapshot(mesh, material, model);
+        run.time = ctrl.t_current;
+        run.step = ctrl.step_count;
+        run.dt_old = run.step ? ctrl.dt_old : 0;
+        run.plt_idx = ctrl.plt_file_index;
+        run.chk_idx = ctrl.chk_file_index;
+        if (plot) {
+            io::sr::plot(cfg, mesh, frame, run, identity);
+            run.plt_idx = ++ctrl.plt_file_index;
+        }
+        if (checkpoint) {
+            io::sr::checkpoint(cfg, frame, run, identity);
+            ++ctrl.chk_file_index;
+        }
+    };
+    if (ctrl.should_write_initial_output()) publish(true, true);
+    ctrl.print_header(false, false);
+    int retries = 0;
+    while (!ctrl.is_finished()) {
+        bool plt, chk;
+        ctrl.check_io(plt, chk);
+        publish(plt, chk);
+        const double hydro = step.courant(mesh, cfg.numerics.cfl);
+        double dt = ctrl.sync_dt(ctrl.calculate_next_dt(hydro, 1e99));
+        for (int trial = 0; ; ++trial) {
+            try {
+                step.advance(mesh, dt);
+                break;
+            } catch (const std::domain_error&) {
+                if (trial >= 12 || 0.5*dt < cfg.numerics.dt_min || !(ctrl.t_current+0.5*dt > ctrl.t_current))
+                    throw;
+                dt *= 0.5;
+                ctrl.dt_old = dt;
+                ++retries;
+            }
+        }
+        ctrl.advance(dt);
+        ctrl.print_step(dt, hydro, 0, 0, false, false);
+    }
+    if (ctrl.step_count > run.step) publish(true, true);
+    std::cout << "[SRHD] Accepted steps=" << ctrl.step_count << " time=" << ctrl.t_current
+              << " rejected=" << retries << " repairs=0\n";
+}
+
+} // namespace arch::srhd

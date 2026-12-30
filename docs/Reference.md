@@ -435,7 +435,7 @@ and any other spelling are rejected with the parameter name in the error.
 
 | Key | Type | Missing-input policy | Contract |
 | --- | --- | --- | --- |
-| `hydro_model` | string | Defaults to `newtonian` | Selects the fluid equations independently of the EOS, flux and backend. This release recognizes `srhd` but rejects it before setup because the solver is not implemented. Rebuilding cannot enable it. |
+| `hydro_model` | string | Defaults to `newtonian` | Selects the fluid equations. Use a build containing `srhd` for the CPU SrWave example. Run `--check-run` to check the combination. Restart files are model-specific. |
 | `solver` | string | Required | `SW`, `VL`, `Roe`, `HLL`, `HLLC` |
 | `hll_wave_speed` | string | Required: HLL/HLLC | HLL/HLLC Roe–Glaister or `davis` endpoint signal speeds; other fluxes reject a nondefault choice |
 | `reconstruct` | string | Required | `pcm`, `donor_cell`, `muscl`, `plm`, `ppm` |

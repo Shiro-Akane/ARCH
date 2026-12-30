@@ -95,8 +95,13 @@ int main(int argc, char** argv) {
                     && implicit_model.physics == explicit_model.physics
                     && StateControlIdentity(implicit_model) == StateControlIdentity(explicit_model),
                     "explicit Newtonian selection changed physics or checkpoint controls");
-            for (const auto& [value, code] : {std::pair{"srhd", "HYDRO_MODEL_NOT_IMPLEMENTED"},
+            for (const auto& [value, code] : {std::pair{"srhd", "HYDRO_MODEL_NOT_COMPILED"},
                                              std::pair{"bogus", "UNKNOWN_HYDRO_MODEL"}}) {
+                if (std::string_view(value) == "srhd" && arch::dispatch::hydro_model_available(HydroModelId::Srhd)) {
+                    require(RuntimeParams::LoadText(fixture + "\nhydro_model=srhd\n", "declared-test", purpose)
+                            .physics.hydro_model == HydroModelId::Srhd, "SRHD input lost the model");
+                    continue;
+                }
                 bool rejected = false;
                 try {
                     (void)RuntimeParams::LoadText(fixture + "\nhydro_model=" + value + "\n",
@@ -111,9 +116,10 @@ int main(int argc, char** argv) {
             bool rejected = false;
             try { ValidateControls(mutated); }
             catch (const ConfigValueError& e) {
-                rejected = e.key == "hydro_model" && e.code == "HYDRO_MODEL_NOT_IMPLEMENTED";
+                rejected = e.key == "hydro_model" && e.code == "HYDRO_MODEL_NOT_COMPILED";
             }
-            require(rejected, "typed controls bypassed the executable model gate");
+            require(rejected != arch::dispatch::hydro_model_available(HydroModelId::Srhd),
+                    "typed controls bypassed the executable model gate");
         }
         const auto invalid_amr = inspect(without(without(fixture, "refine_var"), "cfl")
             + "refine_var=JENS\n");

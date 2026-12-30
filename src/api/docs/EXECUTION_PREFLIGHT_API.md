@@ -23,7 +23,7 @@ stdin 上限为 1 MiB；单个 JSON 响应上限为 8 MiB。正常完成返回 0
 | `identity.caseId` | 本次查询的注册模型 |
 | `identity.configRevision` | 原始输入字节的 SHA-256 |
 | `identity.requestId` | 调用方提供的请求标识 |
-| `data.hydroModel` | 与配置解析一致的流体方程标识。当前为 `newtonian`，旧版接口可能省略 |
+| `data.hydroModel` | 与配置解析一致的流体方程标识。取 `newtonian` 或 `srhd`，旧版接口可能省略 |
 | `data.requestedBackend` | 输入请求的 `cpu`、`cuda` 或 `auto` |
 | `data.resolvedBackend` | 实际选定的 `cpu` 或 `cuda` |
 | `data.linearSolver` | `none`、`denselu`、`sparseklu` 或 `cudss` |
@@ -34,7 +34,7 @@ stdin 上限为 1 MiB；单个 JSON 响应上限为 8 MiB。正常完成返回 0
 
 ## 后端选择与运行确认
 
-配置错误保留 Core 的 `code`、`parameterKey` 和英文修复提示。超过 125 条输入错误时，最后附 `DIAGNOSTICS_TRUNCATED`。使用 `--inspect-config` 查看参数来源和具体位置。未知流体模型报告 `UNKNOWN_HYDRO_MODEL`。本版识别但尚未实现的 SRHD 报告 `HYDRO_MODEL_NOT_IMPLEMENTED`。
+配置错误保留 Core 的 `code`、`parameterKey` 和英文修复提示。超过 125 条输入错误时，最后附 `DIAGNOSTICS_TRUNCATED`。使用 `--inspect-config` 查看参数来源和具体位置。未知流体模型报告 `UNKNOWN_HYDRO_MODEL`。未编入的已知流体模型报告 `HYDRO_MODEL_NOT_COMPILED` 和构建选项。已编入的模型仍需通过组合预检。
 
 查询和正式启动共用 Core 的能力检查与后端选择。正式启动只执行一次算例准备。算例、边界与执行预检通过后才创建输出和日志目录，此时尚未读取重启状态、初始化网格或推进时间。
 

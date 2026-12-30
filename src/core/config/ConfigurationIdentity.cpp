@@ -319,6 +319,7 @@ io::PlotSourceIdentity make_plot_source_identity(
         throw std::invalid_argument("Output identity requires a matching executable hydro_model");
     io::PlotSourceIdentity result;
     result.formal=true;
+    result.hydro_model=canonical_hydro_model_name(plan.hydro_model);
     const auto input=config.LoadedInput();
     result.effective_config_version=effective_configuration_version;
     result.effective_config_record=canonical_configuration_record(config);

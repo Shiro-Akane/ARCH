@@ -25,6 +25,9 @@
 
 #include "core/problem/ProblemHelper.h"
 #include "core/problem/InitialStateConversion.h"
+#if ARCH_REGISTER_SRHD
+#include "driver/srhd/Host.h"
+#endif
 
 #include "amr/AMRControl.h"
 #include "amr/topology/AmrDefines.h"
@@ -176,6 +179,11 @@ namespace ProblemHelper
                        ProblemInitializationContext context,
                        std::function<void(const PointCoords&, PrimitiveData&)> init_callback)
     {
+#if ARCH_REGISTER_SRHD
+        if (context.hydro_model == arch::dispatch::HydroModelId::Srhd)
+            return arch::srhd::populate(amr_ctrl, config, specs, context, init_callback);
+#endif
+#if !ARCH_REGISTER_SRHD || ARCH_REGISTER_NEWTONIAN
         const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model, context.hydro_model);
         arch::config::ValidateControls(config, specs.count());
         int n_species = specs.count();
@@ -258,6 +266,9 @@ namespace ProblemHelper
             }
             if (initialization_failure) std::rethrow_exception(initialization_failure);
         });
+#else
+        throw std::invalid_argument("This build has no Newtonian initialization binding.");
+#endif
     }
     } // namespace detail
 } // namespace ProblemHelper

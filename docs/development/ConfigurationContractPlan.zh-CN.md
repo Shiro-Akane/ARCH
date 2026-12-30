@@ -17,7 +17,7 @@
 
 ## 解析与准备
 
-`hydro_model` 独立于 EOS、通量、网络和后端。旧输入沿用登记的 `newtonian` 默认值，算例不能改写方程选择。解析结果、执行需求、CPU/CUDA 候选和运行记录必须一致。正式 Plotfile 的生效配置版本 2 增加 `physics.hydro_model`，版本 1 只用于读取旧牛顿记录。当前 checkpoint v7 的格式与控制量版本保持不变。
+`hydro_model` 独立于 EOS、通量、网络和后端。旧输入沿用登记的 `newtonian` 默认值，算例不能改写方程选择。解析结果、执行需求、CPU/CUDA 候选和运行记录必须一致。正式 Plotfile 的生效配置版本 2 增加 `physics.hydro_model`，版本 1 只用于读取旧牛顿记录。牛顿 checkpoint v7 的格式与控制量版本保持不变。SRHD 使用独立的 v8 身份与字段校验，两者禁止互读。
 
 `ConfigParser` 保留输入 token 与位置，拒绝重复键和非法格式。标准参数、所选 case 和组分声明共同决定可消费的键；未识别的键报告错误。运行时配置只在相应条件检查完成后进入准备和执行流程。
 

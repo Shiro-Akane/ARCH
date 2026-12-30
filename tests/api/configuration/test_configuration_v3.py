@@ -111,8 +111,12 @@ class ConfigurationV3(unittest.TestCase):
         choices = {c["value"]: c for c in hydro["options"]["choices"]}
         self.assertTrue(choices["newtonian"]["available"])
         self.assertIsNone(choices["newtonian"]["unavailableReason"])
-        self.assertFalse(choices["srhd"]["available"])
-        self.assertIn("does not implement", choices["srhd"]["unavailableReason"])
+        compiled = os.environ.get("ARCH_TEST_SRHD", "0") == "1"
+        self.assertEqual(choices["srhd"]["available"], compiled)
+        if compiled:
+            self.assertIsNone(choices["srhd"]["unavailableReason"])
+        else:
+            self.assertIn("-DARCH_HYDRO_MODELS=BOTH", choices["srhd"]["unavailableReason"])
         self.assertIsNone(p["jeans_cells"]["allowedDefault"])
         self.assertEqual(p["jeans_cells"]["requirement"]["condition"]["dependencies"], ["refine_var"])
         self.assertEqual(sum(v["allowedDefault"] is not None for v in p.values()), 28)
