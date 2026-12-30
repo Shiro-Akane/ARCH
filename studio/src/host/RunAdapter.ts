@@ -15,7 +15,7 @@ function scope(v:unknown,projectId:string){if(!record(v)||v.protocolVersion!==PR
 // Compile options are display hints. They never authorize a build.
 function validBuildHint(code:unknown,hint:unknown){
  if(hint===undefined)return true;
- if(!record(hint)||hint.value!=='ON')return false;
+ if(!record(hint)||hint.value!=='ON'||Object.keys(hint).some(key=>key!=='option'&&key!=='value'))return false;
  return (code==='CUDA_NOT_BUILT'&&hint.option==='ARCH_ENABLE_CUDA')||
   (code==='KLU_NOT_BUILT'&&hint.option==='ARCH_ENABLE_KLU')||
   (code==='CUDSS_NOT_BUILT'&&hint.option==='ARCH_ENABLE_CUDSS');
@@ -25,7 +25,7 @@ export function validateExecutionPreflight(v:unknown,expected:{caseId:string;con
   !record(v.identity)||v.identity.caseId!==expected.caseId||v.identity.configRevision!==expected.configRevision||v.identity.requestId!==expected.requestId||
   !record(v.execution)||v.execution.meshConstruction!=='not_executed'||v.execution.timeStepping!=='not_executed'||
   !Array.isArray(v.diagnostics)||v.diagnostics.length>128||v.diagnostics.some(d=>!record(d)||!['info','warning','error'].includes(String(d.severity))||
-   (d.parameterKey!=null&&typeof d.parameterKey!=='string')||!validBuildHint(d.code,d.remediation)||
+   (d.parameterKey!=null&&typeof d.parameterKey!=='string')||(d.remediation!==undefined&&d.severity!=='error')||!validBuildHint(d.code,d.remediation)||
    !text(d.code)||String(d.code).length>256||typeof d.message!=='string'||d.message.length>65536))
   throw new Error('Core execution preflight does not match the saved input.');
  if(v.status==='error'){

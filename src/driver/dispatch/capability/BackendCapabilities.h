@@ -253,9 +253,13 @@ constexpr std::string_view capability_name(BackendCapabilityCode code) noexcept
         return "SparseKLU was selected, but this ARCH build has KLU disabled. "
                "Select a KLU-enabled ARCH binary or reconfigure with -DARCH_ENABLE_KLU=ON and rebuild ARCH.";
     case BackendCapabilityCode::CuDssProviderUnavailable:
-        return "cuDSS was selected, but this ARCH build has no CUDA cuDSS provider. Install cuDSS, set CUDSS_ROOT to its installation prefix and reconfigure with ARCH_ENABLE_CUDSS=ON, or select CPU KLU";
+        return "cuDSS was selected, but this ARCH build has no CUDA cuDSS provider. "
+               "Select a cuDSS-enabled ARCH binary or install cuDSS, set CUDSS_ROOT to its installation "
+               "prefix, reconfigure with -DARCH_ENABLE_CUDSS=ON and rebuild ARCH.";
     case BackendCapabilityCode::CuDssRuntimeUnavailable:
-        return "cuDSS or its cuBLAS runtime libraries are unavailable. Restore the configured cuDSS/CUDA installation; if paths changed, reconfigure with CUDSS_ROOT=<cuDSS-prefix> and ARCH_ENABLE_CUDSS=ON, or select CPU KLU";
+        return "cuDSS or its cuBLAS runtime libraries are unavailable. "
+               "Restore the configured cuDSS/CUDA installation. If it moved, reconfigure with "
+               "-DCUDSS_ROOT=<cuDSS-prefix> -DARCH_ENABLE_CUDSS=ON and rebuild ARCH.";
     case BackendCapabilityCode::UnsupportedDimension: return "dimension unsupported";
     case BackendCapabilityCode::UnsupportedRootTopology: return "root topology unsupported";
     case BackendCapabilityCode::UnsupportedAmr: return "AMR unsupported";

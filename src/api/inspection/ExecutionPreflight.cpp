@@ -69,9 +69,11 @@ Json backend_diagnostic(const dispatch::BackendSelectionError& error)
         break;
     case Code::RuntimeUnavailable:
         result["code"] = "CUDA_RUNTIME_UNAVAILABLE";
+        result["parameterKey"] = "cuda_device";
         break;
     case Code::CuDssRuntimeUnavailable:
         result["code"] = "CUDSS_RUNTIME_UNAVAILABLE";
+        result["parameterKey"] = "linear_solver";
         break;
     default:
         result["code"] = "BACKEND_SELECTION_FAILED";

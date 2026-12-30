@@ -87,7 +87,7 @@ class ExecutionPreflight(unittest.TestCase):
         self.call(BASE, 3, case='NoSuchRegisteredCase')
 
     def test_missing_boundary_callback_rejects_check_and_run_before_output(self):
-        text = edit(BASE, x1l_boundary_type='user', out_dir='rejected-output')
+        text = edit(BASE, x1l_boundary_type='user', out_dir='rejected-output', log_dir='rejected-logs')
         error = "no physical boundary callback registered for case 'Sod'"
         out = self.call(text, 3)
         self.assertTrue(any(error in d['message'] for d in out['diagnostics']))
@@ -110,11 +110,14 @@ class ExecutionPreflight(unittest.TestCase):
             self.assertIn('-DARCH_ENABLE_CUDA=ON', error['message'])
         else:
             self.assertEqual(error['code'], 'CUDA_RUNTIME_UNAVAILABLE')
+            self.assertEqual(error['parameterKey'], 'cuda_device')
+            self.assertIn('cuda_device', error['message'])
             self.assertNotIn('remediation', error)
         config = self.cwd / 'invalid-device.par'
         config.write_text(text)
         process = subprocess.run([str(ARCH), 'Sod', str(config)], cwd=self.cwd,
-                                 capture_output=True, text=True, timeout=360)
+                                 capture_output=True, text=True, timeout=360,
+                                 env=dict(os.environ, OMP_NUM_THREADS='1'))
         self.assertNotEqual(process.returncode, 0)
         self.assertIn(error['message'], process.stderr)
         self.assertFalse((self.cwd / 'invalid-device').exists())
@@ -137,6 +140,25 @@ class ExecutionPreflight(unittest.TestCase):
             self.assertEqual(plan['resolved'], expected['resolvedBackend'])
             plans.append(plan)
         self.assertEqual(plans[0], plans[1])
+
+    def test_successful_cli_runs_setup_once_then_opens_logs(self):
+        text = edit(BASE, out_dir='accepted-output', log_dir='accepted-logs', tmax=0, plt_dt=-1)
+        selected = self.call(text)['data']
+        config = self.cwd / 'successful.par'
+        config.write_text(text)
+        process = subprocess.run([str(ARCH), 'Sod', str(config)], cwd=self.cwd,
+                                 capture_output=True, text=True, timeout=90,
+                                 env=dict(os.environ, OMP_NUM_THREADS='1'))
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stdout.count('[Problem] Sod shock tube:'), 1)
+        self.assertTrue((self.cwd / 'accepted-output').is_dir())
+        logs = self.cwd / 'accepted-logs'
+        log = (logs / 'Sod_log.dat').read_text()
+        self.assertEqual(log.count('[Dispatch] Initializing System...'), 1)
+        self.assertIn('[Main] Problem created: Sod', log)
+        plan = dict(line.split('=', 1) for line in (logs / 'Sod_backend_plan.txt').read_text().splitlines())
+        self.assertEqual(plan['resolved'], selected['resolvedBackend'])
+        self.assertEqual(plan['requested'], selected['requestedBackend'])
 
     def test_auto_reports_cpu_reason(self):
         out = self.call(edit(BASE, compute_backend='auto', cuda_device=2147483647))

@@ -29,6 +29,14 @@ test('build hints must match the missing capability and cannot enable an unimple
  assert.throws(()=>check('CUDA_NOT_BUILT','ARCH_ENABLE_KLU'));
  assert.throws(()=>check('CUDSS_NOT_BUILT','ARCH_ENABLE_CUDSS','OFF'));
  assert.throws(()=>check('HYDRO_MODEL_NOT_IMPLEMENTED','ARCH_ENABLE_SRHD'));
+ assert.throws(()=>check('CUDA_RUNTIME_UNAVAILABLE','ARCH_ENABLE_CUDA'));
+ assert.throws(()=>check('CUDSS_RUNTIME_UNAVAILABLE','ARCH_ENABLE_CUDSS'));
+ const withHint=(overrides:Record<string,unknown>)=>validateExecutionPreflight({...backend,status:'error',data:null,
+  diagnostics:[{severity:'error',code:'CUDA_NOT_BUILT',message:'Missing CUDA',
+   remediation:{option:'ARCH_ENABLE_CUDA',value:'ON'},...overrides}]},backend.identity);
+ assert.throws(()=>withHint({parameterKey:42}));
+ assert.throws(()=>withHint({remediation:{option:'ARCH_ENABLE_CUDA',value:'ON',command:'unexpected'}}));
+ assert.equal(withHint({remediation:undefined}).status,'error');
 });
 test('client Run plan rejects stale input/project/binary and false readiness claims',async()=>{
  const good=await fixture();assert.equal(validateRunPreparation(good,expected).planId,id);
