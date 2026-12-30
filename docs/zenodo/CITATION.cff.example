@@ -5,6 +5,7 @@ title: "ARCH: Adaptive Reactive CUDA Hydrodynamics"
 version: 1.4.4
 date-released: 2026-12-30
 license: MIT
+doi: 10.5281/zenodo.25780296
 repository-code: "https://github.com/Shiro-Akane/ARCH"
 url: "https://github.com/Shiro-Akane/ARCH/releases/tag/v1.4.4"
 authors:
