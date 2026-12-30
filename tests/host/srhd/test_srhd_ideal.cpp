@@ -108,6 +108,18 @@ void limits()
     check(!gas.primitive(1,0.8*c,0.8*c,0,1) && !gas.primitive(1,0,0,-c,1),
           "transverse speed check");
     check(!gas.recover({1,0,c,0,1}) && !gas.recover({1,0,0,c,0}), "cold bound");
+    for (double tail : {1.9596919516887288e-313,-1.3546835349885723e-318,
+                        std::numeric_limits<double>::denorm_min()}) {
+        const SrConserved u{5.267347429238046,276271971718.28192,-139653872421.28629,
+                            tail,8.8976846311309401e21};
+        const auto result = gas.recover(u);
+        check(bool(result),"representable transverse momentum tail");
+        auto v = result.point;
+        const double inertia = v.W*v.W*(v.rho+(v.rho*v.energy+v.pressure)/c2);
+        check(v.vz==tail/inertia && u.sz==tail,"nearest velocity without changing S");
+        v.vz += 5*std::numeric_limits<double>::denorm_min();
+        check(perfect_fluid_residual(u,v)>0,"wrong subnormal velocity must fail exact test");
+    }
     check(!Ideal{1,1}.valid() && !Ideal{2.1,1}.valid(), "unphysical gamma");
     const auto state = conserved(rest.point);
     check(!Hlle{1,2}.solve(0.,0.,0.,1.) && Hlle{-2,-1}.solve(0.,0.,0.,1.) == 1.,

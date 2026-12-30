@@ -1,0 +1,226 @@
+/** Transactional SRHD AMR and slot-lifetime probes with real Host pool blocks. */
+#include "driver/srhd/Step.h"
+
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+using namespace arch::srhd;
+using arch::dispatch::HydroModelId;
+
+void require(bool ok, const char* message)
+{
+    if (!ok) throw std::runtime_error(message);
+}
+
+SimConfig make_config(int blocks, int levels)
+{
+    SimConfig cfg;
+    cfg.physics.hydro_model = HydroModelId::Srhd;
+    cfg.physics.gamma = 5./3;
+    cfg.grid.dim = 1;
+    cfg.grid.geometry = "cartesian";
+    cfg.grid.nblockx1 = blocks;
+    cfg.grid.nblockx2 = cfg.grid.nblockx3 = 0;
+    cfg.grid.x1_min = 0;
+    cfg.grid.x1_max = blocks*c;
+    cfg.grid.x1l_boundary_type = cfg.grid.x1r_boundary_type = "periodic";
+    cfg.numerics.max_eint = 1e25;
+    cfg.numerics.reconstruction = "plm";
+    cfg.numerics.limiter = "mc";
+    cfg.amr.lrefinemax = levels;
+    cfg.amr.refine_threshold = 0.45;
+    cfg.amr.derefine_threshold = 0.2;
+    return cfg;
+}
+
+struct Line {
+    SimConfig cfg;
+    SpeciesManager species;
+    Material material;
+    SrState model = SrState::bind(HydroModelId::Srhd, HydroModelId::Srhd, 0);
+    amr::AMRControl mesh;
+    Step step;
+
+    Line(int blocks, int levels)
+        : cfg(make_config(blocks,levels)), material(cfg,species), mesh(64,1), step(cfg,material,model)
+    {
+        mesh.tree->InitRootGrid(cfg,0);
+    }
+
+    template<class Primitive>
+    void fill(Primitive primitive)
+    {
+        for (int id : mesh.tree->GetActiveBlocks()) {
+            auto& b = mesh.pool->GetBlock(id);
+            const auto& g = b.grid;
+            const auto out = model.write(b.fluid_state,g.GetTotalSize());
+            for (int k = 0; k < amr::BLOCK_NX; ++k) {
+                auto v = primitive(material.gas,int(b.logical_x1),k);
+                require(bool(v),"invalid fixture primitive");
+                const int idx = g.GetIndex(g.Is()+k);
+                out.store(idx,conserved(v.point));
+                out.set_enuc(idx,0);
+            }
+        }
+    }
+
+    std::vector<SrConserved> values() const
+    {
+        std::vector<SrConserved> ret;
+        for (int id : mesh.tree->GetActiveBlocks()) {
+            const auto& b = mesh.pool->GetBlock(id);
+            const auto& g = b.grid;
+            auto input = model.read(b.fluid_state,g.GetTotalSize());
+            for (int k = g.Is(); k < g.Ie(); ++k) ret.push_back(input.load(g.GetIndex(k)));
+        }
+        return ret;
+    }
+
+    std::vector<const void*> roles() const
+    {
+        std::vector<const void*> ret;
+        for (int id : mesh.tree->GetActiveBlocks()) {
+            const auto& b = mesh.pool->GetBlock(id);
+            for (auto* slot : {&b.fluid_state,&b.state_next,&b.state_scratch})
+                ret.push_back(slot->rho.data());
+        }
+        return ret;
+    }
+
+    SrConserved integral() const
+    {
+        SrConserved sum{};
+        auto cells = values();
+        int row = 0;
+        for (int id : mesh.tree->GetActiveBlocks()) {
+            auto& b = mesh.pool->GetBlock(id);
+            for (int k = 0; k < amr::BLOCK_NX; ++k)
+                sum = sum + std::ldexp(1.,-b.level)*cells[row++];
+        }
+        return sum;
+    }
+
+    void inject(Checkpoint at)
+    {
+        auto before = values();
+        auto handles = roles();
+        auto ids = mesh.tree->GetActiveBlocks();
+        const auto occupied = mesh.pool->GetNumActiveBlocks();
+        const auto faces = step.statistics().faces;
+        struct Interrupted {};
+        bool triggered = false;
+        try {
+            step.advance(mesh,step.courant(mesh,0.1),true,[&](Checkpoint now) {
+                if (now == at) throw Interrupted{};
+            });
+        } catch (const Interrupted&) {
+            triggered = true;
+        }
+        require(triggered,"injection point was not reached");
+        require(ids == mesh.tree->GetActiveBlocks() && occupied == mesh.pool->GetNumActiveBlocks(),
+                "accepted leaves or pool ownership changed");
+        require(roles()==handles && step.statistics().faces==faces,"roles or statistics were published");
+        auto after = values();
+        require(after.size()==before.size() &&
+                std::memcmp(after.data(),before.data(),before.size()*sizeof(SrConserved))==0,
+                "rejection modified accepted data");
+    }
+};
+
+void identical_partition()
+{
+    for (const char* limiter : {"mc","minmod","vanleer","superbee"}) {
+        Line a(1,0), b(5,0);
+        auto initialize = [](Ideal gas,int,int k) {
+            return gas.primitive(1+0.03*std::sin(k),0.33*c,-0.1*c,0.2*c,0.25*c2);
+        };
+        a.fill(initialize);
+        b.fill(initialize);
+        a.cfg.numerics.limiter = b.cfg.numerics.limiter = limiter;
+        Step left(a.cfg,a.material,a.model), right(b.cfg,b.material,b.model);
+        for (int j = 0; j < 30; ++j) {
+            const double dt = left.courant(a.mesh,0.35);
+            require(dt==right.courant(b.mesh,0.35),"block-dependent CFL");
+            left.advance(a.mesh,dt,false);
+            right.advance(b.mesh,dt,false);
+        }
+        const auto u = a.values(), v = b.values();
+        for (std::size_t i = 0; i < v.size(); ++i)
+            require(roundtrip(u[i%u.size()],v[i])==0,"partition-dependent solution");
+    }
+}
+
+void transfers()
+{
+    Line f(6,1);
+    f.fill([](Ideal gas,int block,int k) {
+        return gas.primitive(1+(block==2 && k>=5 && k<10 ? 1.0 : 0.0),
+                             0.2*c,-0.1*c,0.03*c,0.25*c2);
+    });
+    const auto integral = f.integral();
+    f.inject(Checkpoint::Migration);
+    f.inject(Checkpoint::Activated);
+    require(f.step.initial_pass(f.mesh),"refinement was not triggered");
+    const double refine_error = roundtrip(integral,f.integral());
+    require(refine_error < 1e-12,"prolongation is not conservative");
+    f.inject(Checkpoint::Interface);
+    for (int j=0; j<30; ++j) f.step.advance(f.mesh,f.step.courant(f.mesh,0.4),false);
+    require(f.step.statistics().interfaces==120,"incorrect number of coarse/fine fluxes");
+    const double flux_error = roundtrip(integral,f.integral());
+    require(flux_error < 1e-11,"cross-level flux imbalance");
+
+    auto smooth = f.cfg;
+    smooth.amr.refine_threshold = 0.999;
+    smooth.amr.derefine_threshold = 0.99;
+    Step merge(smooth,f.material,f.model);
+    auto before = f.integral();
+    require(merge.initial_pass(f.mesh) && merge.statistics().coarsened==1,"coarsening missing");
+    const double restrict_error = roundtrip(before,f.integral());
+    require(restrict_error < 1e-12,"restriction is not conservative");
+    std::cout << "prolong=" << refine_error << " flux=" << flux_error
+              << " restrict=" << restrict_error << '\n';
+}
+
+void slopes()
+{
+    using arch::dispatch::LimiterId;
+    for (double left : {0.5,1.0,2.0})
+        for (double right : {0.5,1.0,2.0}) {
+            Stencil s{left,1,right,LimiterId::Mc};
+            require(s.increment(-1-left,0,1+right)==2,"linear slope is not exact");
+            require(s.indicator(-1-left,0,1+right)<1e-14,"linear function triggered AMR");
+        }
+    for (double thermal : {1e-3,1e-5,1e-13}) {
+        Line f(2,1);
+        f.cfg.amr.lrefinemin = 1;
+        f.fill([&](Ideal gas,int,int k) {
+            const double beta = k<7 ? 0.3 : k==7 ? 0.65 : 0.91;
+            return gas.primitive(1,beta*c,0,0,thermal*c2);
+        });
+        auto old = f.values();
+        require(f.step.initial_pass(f.mesh),"minimum refinement missing");
+        auto now = f.values();
+        require(now.size()==2*old.size(),"wrong child count");
+        for (std::size_t i=0; i<old.size(); ++i)
+            require(roundtrip(old[i],restrict_pair(now[2*i],now[2*i+1]))<1e-12,
+                    "inconsistent sibling averages");
+        auto& stats = f.step.statistics();
+        std::cout << "pressure=" << thermal << " limited=" << stats.limited
+                  << " constant=" << stats.constant << '\n';
+        require(stats.limited+stats.constant>0,"inadmissible slope was not reduced");
+        if (thermal<1e-10) require(stats.constant>0,"missing constant fallback");
+    }
+}
+} // namespace
+
+int main()
+{
+    identical_partition();
+    transfers();
+    slopes();
+}

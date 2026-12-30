@@ -916,7 +916,10 @@ public:
             plans_built_ = true;
         }
 
-        void ExecuteMigration()
+        // Topology, handle lowering and rollback are shared. Only the cold,
+        // block-sized transfer operations depend on the conserved quantities.
+        template<class Prolong, class Restrict>
+        void ExecuteHostMigration(Prolong&& prolong, Restrict&& restrict_parent)
         {
             ValidateMigrationPlans();
             std::map<BlockHandle, int> old_lowering;
@@ -935,23 +938,31 @@ public:
             for (const auto& group : groups.prolongations) {
                 const Block& parent = owner_->pool->GetBlock(
                     old_lowering.at(group.source.handle));
-                owner_->pool->GetBlock(
-                    proposed_lowering.at(group.destination.handle))
-                    .InterpolateFromCoarse(
-                        parent, group.child_index, owner_->root_grid.dim,
-                        config_.numerics.sml_rho, config_.numerics.min_eint);
+                prolong(parent, group.child_index,
+                        owner_->pool->GetBlock(proposed_lowering.at(group.destination.handle)));
             }
             for (const auto& group : groups.restrictions) {
                 const Block* children[8]{};
                 for (int child = 0; child < (1 << owner_->root_grid.dim); ++child)
                     children[child] = &owner_->pool->GetBlock(
                         old_lowering.at(group.children[child].handle));
-                owner_->pool->GetBlock(proposed_lowering.at(group.destination.handle))
-                    .AverageToCoarse(
-                        children, owner_->root_grid.dim,
-                        config_.numerics.sml_rho, config_.numerics.min_eint);
+                restrict_parent(children,
+                    owner_->pool->GetBlock(proposed_lowering.at(group.destination.handle)));
             }
             migration_complete_ = true;
+        }
+
+        void ExecuteMigration()
+        {
+            ExecuteHostMigration(
+                [this](const Block& parent, int child_index, Block& child) {
+                    child.InterpolateFromCoarse(parent, child_index, owner_->root_grid.dim,
+                        config_.numerics.sml_rho, config_.numerics.min_eint);
+                },
+                [this](const Block** children, Block& parent) {
+                    parent.AverageToCoarse(children, owner_->root_grid.dim,
+                        config_.numerics.sml_rho, config_.numerics.min_eint);
+                });
         }
 
         void ActivateForFinalization()
@@ -1337,15 +1348,11 @@ public:
         return prepared;
     }
 
-    bool Regrid(const SimConfig& config,
-                const PreApplyRegridObserver& observer = {})
+    // Generate transaction-local identities for single-process Host migration.
+    void BuildLocalMigrationPlans(PreparedRegrid& prepared) const
     {
-        auto prepared = PrepareRegrid(config, observer);
-        if (!prepared.topology_changed()) {
-            prepared.PublishNoChangeNoexcept();
-            return false;
-        }
-
+        if (prepared.owner_ != this)
+            throw std::logic_error("Prepared regrid belongs to a different AMR tree.");
         std::map<LogicalBlockKey, BlockUid> old_uids;
         std::uint64_t next_uid = 1;
         std::vector<BlockHandle> old_handles;
@@ -1369,6 +1376,18 @@ public:
         }
         prepared.BuildMigrationPlans(
             old_handles, proposed_handles, {1, {1}, {2}});
+    }
+
+    bool Regrid(const SimConfig& config,
+                const PreApplyRegridObserver& observer = {})
+    {
+        auto prepared = PrepareRegrid(config, observer);
+        if (!prepared.topology_changed()) {
+            prepared.PublishNoChangeNoexcept();
+            return false;
+        }
+
+        BuildLocalMigrationPlans(prepared);
         prepared.ExecuteMigration();
         prepared.ActivateForFinalization();
         prepared.PublishNoexcept();

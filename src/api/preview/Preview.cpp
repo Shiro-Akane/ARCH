@@ -24,7 +24,7 @@
 #include "api/configuration/ValueDomain.h"
 #include "api/preview/InitialMesh.h"
 #if ARCH_REGISTER_SRHD
-#include "driver/srhd/Host.h"
+#include "driver/srhd/Step.h"
 #endif
 #include "api/preview/Sampling.h"
 #include "api/preview/StateSnapshot.h"
@@ -234,12 +234,28 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
 #if ARCH_REGISTER_SRHD
                 if (relativistic) {
                     mesh = BuildBoundedMesh(config, specs, request,
-                        [&](amr::AMRControl& control, int, int&, const auto& check_time) {
-                            if (config.amr.lrefinemax != 0 || config.grid.nblockx1 != 1)
-                                throw std::invalid_argument("This SRHD preview requires a single uniform block.");
+                        [&](amr::AMRControl& control, int capacity, int& passes, const auto& check_time) {
                             check_time();
                             control.tree->InitRootGrid(config, specs.count());
+                            control.tree->ConfigureRefinementSpecies(config.amr,specs);
                             problem->InitializeData(control, config, specs, {eos_id, config.physics.hydro_model});
+                            srhd::Step step(config,*sr_material,srhd::SrState::bind(
+                                config.physics.hydro_model,dispatch::HydroModelId::Srhd,specs.count()));
+                            for (int pass = 0; pass < config.amr.lrefinemax; ++pass) {
+                                check_time();
+                                bool changed = step.initial_pass(control,[&](const amr::AmrTree& tree) {
+                                    check_time();
+                                    int required = control.pool->GetNumActiveBlocks();
+                                    for (int id : tree.GetActiveBlocks()) {
+                                        int flag = control.pool->GetBlock(id).refine_flag;
+                                        if (flag) required += flag > 0 ? 2 : 1;
+                                    }
+                                    if (required > capacity)
+                                        throw MeshBudgetStop("regrid-exceeds-working-capacity");
+                                });
+                                ++passes;
+                                if (!changed) break;
+                            }
                         });
                     return;
                 }

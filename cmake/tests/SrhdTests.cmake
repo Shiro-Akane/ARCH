@@ -14,3 +14,9 @@ add_test(NAME srhd_execution COMMAND "${Python3_EXECUTABLE}" -B
 set_tests_properties(srhd_execution PROPERTIES TIMEOUT 180)
 add_test(NAME srhd_exact_reference COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/validation/srhd/exact_riemann.py")
+
+add_executable(arch_srhd_mesh tests/host/srhd/test_srhd_mesh.cpp)
+target_include_directories(arch_srhd_mesh PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src" "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_srhd_mesh PRIVATE arch_driver_runtime arch_physics)
+add_test(NAME srhd_mesh COMMAND arch_srhd_mesh)

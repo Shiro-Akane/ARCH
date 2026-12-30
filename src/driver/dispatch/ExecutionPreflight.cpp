@@ -34,6 +34,9 @@ boundary::ResolvedUserBoundaries ResolveEvolutionBoundaries(
             throw std::invalid_argument("SRHD requires hll_wave_speed=davis for relativistic HLLE signal bounds.");
         if (!(config.physics.gamma > 1 && config.physics.gamma <= 2))
             throw std::invalid_argument("SRHD requires 1 < gamma <= 2 for its ideal gas.");
+        if (config.amr.refine_on_vorticity || config.amr.refine_on_div_v
+            || config.amr.refine_on_entropy || config.amr.refine_on_jeans)
+            throw std::invalid_argument("SRHD cannot refine on VORT, DIVV, ENTR or JENS. Review refine_var.");
         if (config.io.vars.vort || config.io.vars.divv || config.io.vars.entr || config.io.vars.jens)
             throw std::invalid_argument("SRHD cannot publish VORT, DIVV, ENTR or JENS. Review plt_variables.");
         const auto left = parse_boundary(config.grid.x1l_boundary_type);

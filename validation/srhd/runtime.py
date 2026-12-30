@@ -12,6 +12,8 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/api/srhd"))
 from test_execution import set_params
+sys.path.insert(0, str(ROOT / "tools"))
+from validate_cuda_amr_restart import checkpoint_fields
 
 C = 29979245800.0
 BASE = (ROOT / "simulation/SrWave/SrWave.par").read_text()
@@ -57,6 +59,9 @@ def same(a, b):
                 obj.visititems(lambda k, v: names.append(k) if isinstance(v, h5py.Dataset)
                                and not k.startswith("SourceIdentity/") else None)
             assert paths == peers and paths
+            if kind == "chk":
+                expected = checkpoint_fields("srhd", composition="X" in f, heat="Q" in f)
+                assert set(paths) == {"level", "logical_x1", *expected}
             keys = list(f.attrs) if kind == "chk" else ["time", "dim", "geometry", "energy_reference", "hydro_model"]
             for k in keys:
                 assert f.attrs[k] == g.attrs[k], (f.filename, g.filename, k, f.attrs[k], g.attrs[k])
@@ -81,8 +86,11 @@ def verify_ideal(directory, gamma=5/3):
             np.testing.assert_allclose(data["D"], rho*w, rtol=2e-11)
             enthalpy = rho*C*C + gamma/(gamma-1)*p
             for axis in "XYZ":
-                np.testing.assert_allclose(data["S"+axis], enthalpy*w*w*data["VEL"+axis]/C**2,
-                                           rtol=2e-11, atol=0)
+                v, s = data["VEL"+axis], data["S"+axis]
+                inertia = (enthalpy/C**2)*w*w
+                tiny = (np.abs(v) < np.finfo(float).tiny) & (np.abs(s) < np.finfo(float).tiny)
+                np.testing.assert_array_equal(v[tiny], s[tiny]/inertia[tiny])
+                np.testing.assert_allclose(s[~tiny], inertia[~tiny]*v[~tiny], rtol=2e-11, atol=0)
             tau = w**2*(p/(gamma-1)+b2*p+rho*w*C*C*b2/(w+1))
             np.testing.assert_allclose(data["TAU"], tau, rtol=2e-11)
             np.testing.assert_array_equal(data["ENER"], data["TAU"])

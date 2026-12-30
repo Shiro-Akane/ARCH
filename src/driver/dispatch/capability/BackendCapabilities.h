@@ -265,9 +265,9 @@ constexpr std::string_view capability_name(BackendCapabilityCode code) noexcept
     case BackendCapabilityCode::SrhdCpuOnly:
         return "SRHD is qualified on CPU only. Select compute_backend=cpu or auto.";
     case BackendCapabilityCode::SrhdCombination:
-        return "SRHD requires a single 1D Cartesian block, ideal gas, solver=HLL, "
-               "reconstruct=pcm, time_integrator=rk2, and periodic, outflow or reflecting faces. "
-               "Gravity, AMR, burning and diffusion have no SRHD binding in this build.";
+        return "SRHD requires a 1D Cartesian mesh, ideal gas, solver=HLL, "
+               "reconstruct=pcm or plm, time_integrator=rk2, and periodic, outflow or reflecting faces. "
+               "Gravity, burning and diffusion have no SRHD binding in this build.";
     case BackendCapabilityCode::UnsupportedDimension: return "dimension unsupported";
     case BackendCapabilityCode::UnsupportedRootTopology: return "root topology unsupported";
     case BackendCapabilityCode::UnsupportedAmr: return "AMR unsupported";
@@ -302,14 +302,14 @@ inline CapabilityResult query_support(
     if (cpu_plan.hydro_model == HydroModelId::Srhd) {
         using Code = BackendCapabilityCode;
         const bool supported = requirements.dimension == 1
-            && requirements.geometry == GeometryId::Cartesian && requirements.root_blocks_x1 == 1
-            && !requirements.uniform_multiblock && !requirements.amr
+            && requirements.geometry == GeometryId::Cartesian
             && !requirements.burn && !requirements.diffusion && !requirements.use_nse
             && requirements.gravity == GravityId::None && requirements.species_count == 0
             && !(requirements.boundary_features & (boundary_bit(BoundaryFeature::User)
                                                | boundary_bit(BoundaryFeature::Unknown)))
             && cpu_plan.eos == EosId::Ideal && cpu_plan.flux == FluxId::Hll
-            && cpu_plan.reconstruction == ReconstructionId::Pcm
+            && (cpu_plan.reconstruction == ReconstructionId::Pcm
+                || cpu_plan.reconstruction == ReconstructionId::Muscl)
             && cpu_plan.time_integrator == TimeIntegratorId::Rk2
             && cpu_plan.network == NetworkId::None && cpu_plan.ode_solver == OdeSolverId::None
             && cpu_plan.linear_solver == LinearSolverId::None

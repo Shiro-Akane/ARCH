@@ -160,6 +160,17 @@ def run_lane(
     return result
 
 
+def checkpoint_fields(model: str, *, composition: bool = False,
+                      heat: bool = False) -> list[str]:
+    """The SR CPU restart gate shares this inventory, without enabling a CUDA lane."""
+    if model == "newtonian":
+        return ["rho", "mom_u", "mom_v", "mom_w", "eng", "enuc_rate", "rhoX", "X"]
+    if model == "srhd":
+        return (["D", "SX", "SY", "SZ", "TAU", "ENUC"]
+                + (["X"] if composition else []) + (["Q"] if heat else []))
+    raise ValueError(f"Unknown checkpoint model {model!r}")
+
+
 def comparison_policy() -> dict[str, Any]:
     # ENUC is a differenced diagnostic: a few ulps in two large internal
     # energies are divided by a very small burn half-step. Gate it against the
@@ -170,10 +181,7 @@ def comparison_policy() -> dict[str, Any]:
         "atol": 5.0e-12,
         "enuc_scale_rtol": 1.0e-3,
         "dt_burn_rtol": 1.0e-3,
-        "fields": [
-            "rho", "mom_u", "mom_v", "mom_w", "eng", "enuc_rate",
-            "rhoX", "X",
-        ],
+        "fields": checkpoint_fields("newtonian"),
     }
 
 

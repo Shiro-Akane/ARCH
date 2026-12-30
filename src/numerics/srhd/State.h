@@ -30,8 +30,23 @@ struct SrPrimitive {
 };
 
 enum class Failure : unsigned char {
-    none, invalid_input, superluminal, outside_domain, eos, iteration, residual
+    none, invalid_input, superluminal, outside_domain, eos, iteration, residual, limits
 };
+
+inline const char* failure_reason(Failure reason)
+{
+    switch (reason) {
+    case Failure::none: return "valid";
+    case Failure::invalid_input: return "invalid or nonfinite state";
+    case Failure::superluminal: return "speed reaches the speed of light";
+    case Failure::outside_domain: return "outside the recoverable thermodynamic domain";
+    case Failure::eos: return "equation of state failure";
+    case Failure::iteration: return "iteration limit";
+    case Failure::residual: return "conservative round-trip error";
+    case Failure::limits: return "configured density or energy bounds exceeded";
+    }
+    return "unrecognized failure";
+}
 
 struct Recovery {
     SrPrimitive point{};
@@ -103,6 +118,32 @@ ARCH_INLINE double roundtrip(SrConserved u, SrConserved v)
     return std::fmax(difference(u.D, v.D),
         std::fmax(std::fmax(difference(u.sx, v.sx), difference(u.sy, v.sy)),
                   std::fmax(difference(u.sz, v.sz), difference(u.tau, v.tau))));
+}
+
+// A CGS momentum may carry more representable bits than its primitive
+// velocity if that velocity is subnormal. In this one case test the inverse
+// image exactly: the nearest representable velocity must be the one returned,
+// and the defect must fit the rounding cell of one multiplication/division.
+// Never replace the stored momentum or apply a scale floor to other fields.
+ARCH_INLINE double momentum_residual(double expected, double actual, double velocity, double inertia)
+{
+    if (std::abs(velocity) < std::numeric_limits<double>::min()
+        && std::abs(expected) < std::numeric_limits<double>::min()
+        && inertia > 0 && math::isfinite(inertia) && velocity == expected/inertia
+        && std::abs(expected-actual) <= (1+inertia)*std::numeric_limits<double>::denorm_min())
+        return 0;
+    return difference(expected,actual);
+}
+
+ARCH_INLINE double perfect_fluid_residual(SrConserved u, const SrPrimitive& v)
+{
+    const auto w = conserved(v);
+    if (!finite(w)) return std::numeric_limits<double>::infinity();
+    const double inertia = v.W*v.W*(v.rho+(v.rho*v.energy+v.pressure)/c2);
+    return std::fmax(std::fmax(difference(u.D,w.D),difference(u.tau,w.tau)),
+        std::fmax(momentum_residual(u.sx,w.sx,v.vx,inertia),
+        std::fmax(momentum_residual(u.sy,w.sy,v.vy,inertia),
+                  momentum_residual(u.sz,w.sz,v.vz,inertia))));
 }
 
 struct Waves {

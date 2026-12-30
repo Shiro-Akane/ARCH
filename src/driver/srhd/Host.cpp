@@ -39,16 +39,30 @@ SrPrimitive Material::initial(const PrimitiveData& data, double x) const
     return result.point;
 }
 
+Recovery Material::try_recover(SrConserved u) const
+{
+    auto result = gas.recover(u);
+    if (result && !within_limits(result.point))
+        result.failure = Failure::limits;
+    return result;
+}
+
 SrPrimitive Material::recover(SrConserved u) const
 {
-    const auto result = gas.recover(u);
-    if (!result) throw std::domain_error("SRHD primitive recovery failed with code "
-        + std::to_string(int(result.failure)) + " after " + std::to_string(result.iterations)
-        + " iterations. No density or energy repair was applied.");
-    if (result.point.rho < minimum_density || result.point.energy < minimum_energy
-        || result.point.energy > maximum_energy)
+    const auto result = try_recover(u);
+    if (result.failure == Failure::limits)
         throw std::domain_error("SRHD state violates sml_rho, min_eint or max_eint. "
                                 "Check the initial data and configured CGS limits. No floors were applied.");
+    if (!result) {
+        std::ostringstream message;
+        message.precision(17);
+        message << "SRHD primitive recovery failed ("
+                << failure_reason(result.failure) << ") after " << result.iterations
+                << " iterations. Residual=" << result.residual << " D=" << u.D
+                << " S=(" << u.sx << ", " << u.sy << ", " << u.sz << ") tau=" << u.tau
+                << ". Check the CGS state and step size. No density or energy repair was applied.";
+        throw std::domain_error(message.str());
+    }
     return result.point;
 }
 

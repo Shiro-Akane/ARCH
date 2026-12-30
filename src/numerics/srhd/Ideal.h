@@ -54,11 +54,18 @@ struct Ideal {
             const double f = t*slope - excess;
             if (std::abs(f) <= 16*eps*excess) {
                 const double rho = u.D*inv_w;
-                auto out = primitive(rho, c*(rx/H), c*(ry/H), c*(rz/H),
+                // Recover in cm/s directly. A very weak transverse tail may
+                // be representable in CGS but underflow if divided by c first.
+                auto out = primitive(rho, (u.sx/u.D)/H, (u.sy/u.D)/H, (u.sz/u.D)/H,
                                      rho*((gamma-1)/gamma)*t*c2);
                 out.iterations = it;
                 if (!out) return out;
-                out.residual = roundtrip(u, conserved(out.point));
+                auto& v = out.point;
+                const double inertia = v.W*v.W*(v.rho+(v.rho*v.energy+v.pressure)/c2);
+                if (std::abs(v.vx) < std::numeric_limits<double>::min()) v.vx = u.sx/inertia;
+                if (std::abs(v.vy) < std::numeric_limits<double>::min()) v.vy = u.sy/inertia;
+                if (std::abs(v.vz) < std::numeric_limits<double>::min()) v.vz = u.sz/inertia;
+                out.residual = perfect_fluid_residual(u,v);
                 if (!(out.residual <= 2.0e-9)) out.failure = Failure::residual;
                 return out;
             }

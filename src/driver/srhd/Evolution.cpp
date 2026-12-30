@@ -94,14 +94,17 @@ void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runti
     }
     const int capacity = cfg.grid.amr_max_blocks > 0 ? cfg.grid.amr_max_blocks : 10000;
     amr::AMRControl mesh(capacity, cfg.grid.dim);
+    Step step(cfg, material, model);
+    mesh.tree->ConfigureRefinementSpecies(cfg.amr,species);
     if (saved) {
         restore(mesh, cfg, model, saved->frame);
         saved.reset();
     } else {
         mesh.tree->InitRootGrid(cfg, species.count());
         problem.InitializeData(mesh, cfg, species, {plan.eos, plan.hydro_model});
+        for (int pass = 0; pass < cfg.amr.lrefinemax; ++pass)
+            if (!step.initial_pass(mesh)) break;
     }
-    Step step(cfg, material, model);
     order.record(StartupEvent::Allocated);
     SimulationController ctrl(cfg, run);
     open_output();
@@ -134,7 +137,9 @@ void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runti
         double dt = ctrl.sync_dt(ctrl.calculate_next_dt(hydro, 1e99));
         for (int trial = 0; ; ++trial) {
             try {
-                step.advance(mesh, dt);
+                const bool adapt = cfg.amr.lrefinemax > 0
+                    && (ctrl.step_count+1) % cfg.amr.regrid_interval == 0;
+                step.advance(mesh, dt, adapt);
                 break;
             } catch (const std::domain_error&) {
                 if (trial >= 12 || 0.5*dt < cfg.numerics.dt_min || !(ctrl.t_current+0.5*dt > ctrl.t_current))
@@ -148,6 +153,11 @@ void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runti
         ctrl.print_step(dt, hydro, 0, 0, false, false);
     }
     if (ctrl.step_count > run.step) publish(true, true);
+    const auto& stats = step.statistics();
+    std::cout << "[SRHD] faces=" << stats.faces << " interfaces=" << stats.interfaces
+              << " regrids=" << stats.regrids << " refined=" << stats.refined
+              << " coarsened=" << stats.coarsened << " limited=" << stats.limited
+              << " constant=" << stats.constant << "\n";
     std::cout << "[SRHD] Accepted steps=" << ctrl.step_count << " time=" << ctrl.t_current
               << " rejected=" << retries << " repairs=0\n";
 }
