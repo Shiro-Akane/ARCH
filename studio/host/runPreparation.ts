@@ -120,7 +120,13 @@ export class RunPreparationRunner {
    if(request.mode==='restart'&&!checkpointPath)issues.push('Restart checkpoint path is unavailable.');
    const backend=issues.length?null:await this.checkExecution(request.caseId,saved);
    if(backend?.status==='error')for(const diagnostic of backend.diagnostics)
-    if(diagnostic.severity==='error')issues.push(diagnostic.message);
+    if(diagnostic.severity==='error'){
+     // RunControls presents these as text. A build option never authorizes a build.
+     const hint=diagnostic.remediation;
+     const option=hint ? '-D'+hint.option+'='+hint.value : '';
+     const key=diagnostic.parameterKey ? diagnostic.parameterKey+': ' : '';
+     issues.push(key+diagnostic.message+(option&&!diagnostic.message.includes(option)?' CMake option: '+option:''));
+    }
    const latest=await this.config();
    if(latest.relativePath!==saved.relativePath||!sameFingerprint(latest.fingerprint,saved.fingerprint)||!sameFingerprint(await this.binary(),binary))
     throw new BuildError('Configuration or executable changed during run preparation.',409);

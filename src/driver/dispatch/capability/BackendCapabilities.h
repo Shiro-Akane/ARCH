@@ -233,8 +233,12 @@ constexpr std::string_view capability_name(BackendCapabilityCode code) noexcept
     switch (code) {
     case BackendCapabilityCode::Supported: return "supported";
     case BackendCapabilityCode::InvalidPlan: return "invalid plan";
-    case BackendCapabilityCode::BuildDisabled: return "CUDA build disabled";
-    case BackendCapabilityCode::RuntimeUnavailable: return "CUDA runtime unavailable";
+    case BackendCapabilityCode::BuildDisabled:
+        return "CUDA build disabled. Select a CUDA-enabled ARCH binary or reconfigure with "
+               "-DARCH_ENABLE_CUDA=ON and rebuild ARCH.";
+    case BackendCapabilityCode::RuntimeUnavailable:
+        return "CUDA runtime unavailable. Check the driver, visible devices and cuda_device index. "
+               "Select compute_backend=cpu only if the requested physics supports CPU execution.";
     case BackendCapabilityCode::ComputeCapabilityTooLow: return "compute capability too low";
     case BackendCapabilityCode::CudaImageUnavailable:
         return "this ARCH binary has no usable CUDA image for the selected device/driver; rebuild with matching CMAKE_CUDA_ARCHITECTURES or update the driver for PTX";
@@ -244,11 +248,16 @@ constexpr std::string_view capability_name(BackendCapabilityCode code) noexcept
     case BackendCapabilityCode::CuDssRequiresCuda:
         return "cuDSS requires compute_backend = cuda";
     case BackendCapabilityCode::SparseKluBuildUnavailable:
-        return "SparseKLU was selected, but this ARCH build has KLU disabled";
+        return "SparseKLU was selected, but this ARCH build has KLU disabled. "
+               "Select a KLU-enabled ARCH binary or reconfigure with -DARCH_ENABLE_KLU=ON and rebuild ARCH.";
     case BackendCapabilityCode::CuDssProviderUnavailable:
-        return "cuDSS was selected, but this ARCH build has no CUDA cuDSS provider. Install cuDSS, set CUDSS_ROOT to its installation prefix and reconfigure with ARCH_ENABLE_CUDSS=ON, or select CPU KLU";
+        return "cuDSS was selected, but this ARCH build has no CUDA cuDSS provider. "
+               "Select a cuDSS-enabled ARCH binary or install cuDSS, set CUDSS_ROOT to its installation "
+               "prefix, reconfigure with -DARCH_ENABLE_CUDSS=ON and rebuild ARCH.";
     case BackendCapabilityCode::CuDssRuntimeUnavailable:
-        return "cuDSS or its cuBLAS runtime libraries are unavailable. Restore the configured cuDSS/CUDA installation; if paths changed, reconfigure with CUDSS_ROOT=<cuDSS-prefix> and ARCH_ENABLE_CUDSS=ON, or select CPU KLU";
+        return "cuDSS or its cuBLAS runtime libraries are unavailable. "
+               "Restore the configured cuDSS/CUDA installation. If it moved, reconfigure with "
+               "-DCUDSS_ROOT=<cuDSS-prefix> -DARCH_ENABLE_CUDSS=ON and rebuild ARCH.";
     case BackendCapabilityCode::UnsupportedDimension: return "dimension unsupported";
     case BackendCapabilityCode::UnsupportedRootTopology: return "root topology unsupported";
     case BackendCapabilityCode::UnsupportedAmr: return "AMR unsupported";
@@ -419,6 +428,15 @@ inline CapabilityResult query_support(
     return query_support(plan, plan, requirements, probe);
 }
 
+// Preserve the rejected capability for CLI/API diagnostics without parsing prose.
+class BackendSelectionError final : public std::runtime_error
+{
+public:
+    explicit BackendSelectionError(BackendCapabilityCode reason)
+        : std::runtime_error(std::string(detail::capability_name(reason))), code(reason) {}
+    BackendCapabilityCode code;
+};
+
 inline BackendResolution resolve_backend(
     ComputeBackend requested,
     const CapabilityResult& support,
@@ -430,14 +448,14 @@ inline BackendResolution resolve_backend(
     result.device = probe.device;
     if (requested == ComputeBackend::Cpu) {
         if (!support.cpu_supported)
-            throw std::runtime_error(std::string(detail::capability_name(support.cpu_code)));
+            throw BackendSelectionError(support.cpu_code);
         result.resolved_backend = ComputeBackend::Cpu;
         result.code = support.cpu_code;
         return result;
     }
     if (requested == ComputeBackend::Cuda) {
         if (!support.cuda_supported)
-            throw std::runtime_error(std::string(detail::capability_name(support.cuda_code)));
+            throw BackendSelectionError(support.cuda_code);
         result.resolved_backend = ComputeBackend::Cuda;
         result.code = support.cuda_code;
         return result;
@@ -456,10 +474,8 @@ inline BackendResolution resolve_backend(
         // Report the missing provider on that backend rather than the less
         // actionable cross-backend rejection from the other candidate.
         if (support.cpu_code == BackendCapabilityCode::CuDssRequiresCuda)
-            throw std::runtime_error(
-                std::string(detail::capability_name(support.cuda_code)));
-        throw std::runtime_error(
-            std::string(detail::capability_name(support.cpu_code)));
+            throw BackendSelectionError(support.cuda_code);
+        throw BackendSelectionError(support.cpu_code);
     }
     result.resolved_backend = ComputeBackend::Cpu;
     result.code = support.cuda_code;

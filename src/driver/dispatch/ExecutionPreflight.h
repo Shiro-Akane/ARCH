@@ -27,4 +27,5 @@ struct ExecutionPreflight {
 // Only NSE auto selection modifies effective; no runtime resources are owned.
 ExecutionPreflight ResolveExecutionPreflight(
     SimConfig& effective, const SpeciesManager& specs, StartupOrder& startup_order);
+void ReportNseSelection(const SimConfig& effective, const ResolvedExecutionPlan& plan);
 } // namespace arch::dispatch

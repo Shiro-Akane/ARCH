@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {validateRunPreparation,validateRunAcceptance,validateRunStatus} from '../src/host/RunAdapter.ts';
+import {validateRunPreparation,validateRunAcceptance,validateRunStatus,validateExecutionPreflight} from '../src/host/RunAdapter.ts';
 import {PROTOCOL_VERSION} from '../src/host/contracts.ts';
 const id='11111111-1111-4111-8111-111111111111';
 const expected={projectId:'p',caseId:'Sod',mode:'run' as const,configRevision:'a'.repeat(64),configPath:'case.par',binaryPath:'bin/ARCH'};
@@ -18,6 +18,25 @@ async function fixture(){
    data:{requestedBackend:'cpu',resolvedBackend:'cpu',linearSolver:'denselu',fallbackReason:''},diagnostics:[]},
   pendingChecks:['Core startup']};
 }
+test('build hints must match the missing capability and are rejected for runtime failures',async()=>{
+ const {backend}=await fixture();
+ const check=(code:string,option:string,value='ON')=>validateExecutionPreflight({...backend,status:'error',data:null,
+  diagnostics:[{severity:'error',code,message:'Missing capability',remediation:{option,value}}]},backend.identity);
+ for(const feature of ['CUDA','KLU','CUDSS']){
+  const option='ARCH_ENABLE_'+feature;
+  assert.equal(check(feature+'_NOT_BUILT',option).diagnostics[0].remediation?.option,option);
+ }
+ assert.throws(()=>check('CUDA_NOT_BUILT','ARCH_ENABLE_KLU'));
+ assert.throws(()=>check('CUDSS_NOT_BUILT','ARCH_ENABLE_CUDSS','OFF'));
+ assert.throws(()=>check('CUDA_RUNTIME_UNAVAILABLE','ARCH_ENABLE_CUDA'));
+ assert.throws(()=>check('CUDSS_RUNTIME_UNAVAILABLE','ARCH_ENABLE_CUDSS'));
+ const withHint=(overrides:Record<string,unknown>)=>validateExecutionPreflight({...backend,status:'error',data:null,
+  diagnostics:[{severity:'error',code:'CUDA_NOT_BUILT',message:'Missing CUDA',
+   remediation:{option:'ARCH_ENABLE_CUDA',value:'ON'},...overrides}]},backend.identity);
+ assert.throws(()=>withHint({parameterKey:42}));
+ assert.throws(()=>withHint({remediation:{option:'ARCH_ENABLE_CUDA',value:'ON',command:'unexpected'}}));
+ assert.equal(withHint({remediation:undefined}).status,'error');
+});
 test('client Run plan rejects stale input/project/binary and false readiness claims',async()=>{
  const good=await fixture();assert.equal(validateRunPreparation(good,expected).planId,id);
  for(const bad of [

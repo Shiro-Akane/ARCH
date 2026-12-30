@@ -8,7 +8,7 @@
  * 2. Check declared runtime and model inputs before constructing a problem.
  * 3. Prepare species and initial state within the common exception boundary.
  * 4. Validate preparation before creating output and logging resources.
- * 5. Pass the resolved solver name to runtime dispatch and start integration.
+ * 5. Start integration using the checked execution plan.
  *
  * This boundary keeps command-line handling, problem definitions, and
  * numerical policies independent so that future backends and solvers can be
@@ -25,7 +25,6 @@
 #include "core/problem/ProblemRegistry.h"
 #include "core/config/RuntimeParams.h"
 #include "interface/ProblemGenerator.h"
-#include "physics/boundary/UserBoundary.h"
 
 // Runtime data required for startup reporting and dispatch.
 #include "amr/topology/AmrDefines.h"
@@ -69,24 +68,23 @@ int main(int argc, char **argv)
         const auto prepared = problem_ptr->SetupChecked(input, species);
         const auto& config = prepared.config();
         const auto& specs = prepared.species();
-        (void)arch::boundary::ResolveCaseBoundaries(problem_type, problem_ptr->SourceFile(), config);
+        DispatchSolver(*problem_ptr, prepared, [&] {
+            std::filesystem::create_directories(config.io.out_dir);
+            const std::string log_dir =
+                config.Get<std::string>("log_dir", config.io.out_dir);
+            std::filesystem::create_directories(log_dir);
+            const std::string log_filename = log_dir + "/" + config.io.base_name + "_log.dat";
+            Logger::Init(log_filename, config.io.restart);
+            std::cout << "[Main] Console output is being recorded to log file: " << log_filename << std::endl;
+            std::cout << "[Main] Parameters loaded from: " << par_file << std::endl;
+            std::cout << "[Main] Problem created: " << problem_type << std::endl;
 
-        std::filesystem::create_directories(config.io.out_dir);
-        const std::string log_dir =
-            config.Get<std::string>("log_dir", config.io.out_dir);
-        std::filesystem::create_directories(log_dir);
-        const std::string log_filename = log_dir + "/" + config.io.base_name + "_log.dat";
-        Logger::Init(log_filename, config.io.restart);
-        std::cout << "[Main] Console output is being recorded to log file: " << log_filename << std::endl;
-        std::cout << "[Main] Parameters loaded from: " << par_file << std::endl;
-        std::cout << "[Main] Problem created: " << problem_type << std::endl;
-
-        const std::string solver_name = config.numerics.solver_name;
-        std::cout << "[Main] Configuration:" << std::endl;
-        std::cout << "       Grid: " << config.grid.nblockx1 * amr::BLOCK_NX << " cells, CFL: " << config.numerics.cfl << std::endl;
-        std::cout << "       Solver: " << solver_name << std::endl;
-        std::cout << "       Species Count: " << specs.count() << std::endl;
-        DispatchSolver(*problem_ptr, prepared);
+            const std::string solver_name = config.numerics.solver_name;
+            std::cout << "[Main] Configuration:" << std::endl;
+            std::cout << "       Grid: " << config.grid.nblockx1 * amr::BLOCK_NX << " cells, CFL: " << config.numerics.cfl << std::endl;
+            std::cout << "       Solver: " << solver_name << std::endl;
+            std::cout << "       Species Count: " << specs.count() << std::endl;
+        });
     }
     catch (const std::exception &e)
     {

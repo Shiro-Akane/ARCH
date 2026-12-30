@@ -1,8 +1,10 @@
 #pragma once
+#include <functional>
 #include "PreparedConfiguration.h"
 
 class ProblemGenerator;
-void DispatchSolver(ProblemGenerator&, const arch::config::PreparedConfiguration&);
+void DispatchSolver(ProblemGenerator&, const arch::config::PreparedConfiguration&,
+                    const std::function<void()>&);
 
 namespace arch::config {
 /** Frozen effective configuration after checked preparation and policy resolution.
@@ -10,7 +12,8 @@ namespace arch::config {
  * raw SimConfig or a different species registry in its place.
  */
 class RuntimeConfiguration {
-    friend void ::DispatchSolver(ProblemGenerator&, const arch::config::PreparedConfiguration&);
+    friend void ::DispatchSolver(ProblemGenerator&, const arch::config::PreparedConfiguration&,
+                                 const std::function<void()>&);
     const SimConfig config_;
     const SpeciesManager species_;
     RuntimeConfiguration(const SimConfig& effective, const PreparedConfiguration& prepared)
