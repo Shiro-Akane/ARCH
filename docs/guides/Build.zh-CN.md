@@ -334,6 +334,19 @@ cmake --build build/linux-core --target ARCH --parallel 1
 
 中间一条命令可省略。它单独构建公共配置、数值、EOS 和网络库，暂不编译求解器绑定与算例。最后一条命令复用仍有效的对象并链接执行物。只运行构建命令会保留缓存中的模型选择。
 
+要在原目录里补编另一套求解器，可在源码根目录执行以下命令。这个 CPU 示例需要真实的 Helmholtz 表。
+
+```bash
+cmake -S . -B build/linux-core -DARCH_HYDRO_MODELS=BOTH -DARCH_ENABLE_CUDA=OFF
+cmake --build build/linux-core --target ARCH --parallel 1
+input=simulation/BurnGradient/ModelSwitch.par
+build/linux-core/bin/ARCH --check-run BurnGradient --config-stdin < "$input"
+sed 's/^hydro_model = newtonian$/hydro_model = srhd/' "$input" |
+  build/linux-core/bin/ARCH --check-run BurnGradient --config-stdin
+```
+
+两次预检分别返回 `rkl2` 和 `sr_heat_rk2`，均不创建运行目录。物理适用条件和初态要求见[切换流体模型](../Reference.zh-CN.md#切换流体模型)。BOTH 程序即使含 CUDA，SRHD 仍使用 CPU。
+
 ### 手工配置
 
 准备 profile 使用同一个 CMake 项目。已有手工管理环境时，可以直接配置，例如：

@@ -20,7 +20,9 @@ void Step::burn(amr::AMRControl& mesh,double dt,bool first,const Inspection& ins
             const int i = g.GetIndex(k);
             const auto u = input.load(i);
             const auto x = Fractions::load(input,i);
-            const auto result = material_.reaction(u,x,0.5*dt,cfg,mix_->work);
+            const auto source = first ? &amr::Block::fluid_state : &amr::Block::state_scratch;
+            const double Q = heat_ ? heat_->blocks.at(id).at(source,k-g.Is()) : 0;
+            const auto result = material_.reaction(u,x,0.5*dt,cfg,mix_->work,Q);
             if (!result) {
                 std::ostringstream message;
                 message << "SRHD reaction failed on block " << id << ", cell " << k-g.Is()
@@ -39,7 +41,8 @@ void Step::burn(amr::AMRControl& mesh,double dt,bool first,const Inspection& ins
             // Store the first integrated half temporarily, never a source to tau.
             const double diagnostic = first ? result.release : (input.enuc(i)+result.release)/dt;
             if (!std::isfinite(diagnostic)) throw std::domain_error("Nonfinite SRHD ENUC.");
-            (void)material_.recover(u,result.composition);
+            (void)material_.recover(u,result.composition,result.Q);
+            if (heat_) heat_->blocks.at(id).at(&amr::Block::state_scratch,k-g.Is())=result.Q;
             output.store(i,u);
             output.set_enuc(i,diagnostic);
             result.composition.store(output,i);

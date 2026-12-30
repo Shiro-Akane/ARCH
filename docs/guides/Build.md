@@ -318,6 +318,19 @@ cmake --build build/linux-core --target ARCH --parallel 1
 
 The middle command is optional. It builds the common configuration, numerical, EOS and network libraries without compiling the solver bindings or cases. The final command reuses up-to-date objects and links the executable. Rebuilding alone keeps the cached model choice.
 
+To add the second model later, reconfigure the same directory. For this CPU example, run from the source root with a local copy of the Helmholtz table.
+
+```bash
+cmake -S . -B build/linux-core -DARCH_HYDRO_MODELS=BOTH -DARCH_ENABLE_CUDA=OFF
+cmake --build build/linux-core --target ARCH --parallel 1
+input=simulation/BurnGradient/ModelSwitch.par
+build/linux-core/bin/ARCH --check-run BurnGradient --config-stdin < "$input"
+sed 's/^hydro_model = newtonian$/hydro_model = srhd/' "$input" |
+  build/linux-core/bin/ARCH --check-run BurnGradient --config-stdin
+```
+
+The two checks report `rkl2` and `sr_heat_rk2`. They create no run output. See the [switching example](../Reference.md#switching-fluid-models) for the physical assumptions and the fresh-start requirement. A CUDA-enabled BOTH binary still runs SRHD on CPU.
+
 ### Manual configuration
 
 The preparation profiles are conveniences around the same CMake project. A manually managed environment can configure it directly, for example:

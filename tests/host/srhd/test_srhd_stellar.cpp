@@ -3,6 +3,7 @@
  * rate library using forward EOS calls only. Test code, no production input.
  */
 #include "driver/srhd/Step.h"
+#include "numerics/srhd/HeatMixture.h"
 #include "numerics/srhd/Reaction.h"
 #include "physics/eos/HelmEos.h"
 
@@ -88,6 +89,13 @@ void chart(Gas gas)
                 a.thermal/density);
         compare(a.de_dy*(1./12-1./16),
                 derivative([&](double k){return eval(density,t,k).thermal;},.5,1.e-4),a.thermal);
+        DiffFlux::DiffusionConfigView co{};
+        co.use_diffusion = co.use_thermal_diffusion = true;
+        const auto rest = gas.primitive(density,0,0,0,t,x);
+        const auto m = stellar_heat(gas,rest.point,x,co);
+        check(m.conductivity>0,"stellar conductivity");
+        compare(m.dp_dy*(1./12-1./16),
+                derivative([&](double k){return eval(density,t,k).p;},.5,1.e-4),a.p);
         for (double beta : {0.,1.e-6,0.25,0.9,0.99}) {
             const auto v = gas.primitive(density,0.8*beta*c,-0.6*beta*c,0,t,x);
             check(bool(v),"stellar primitive");
@@ -185,7 +193,89 @@ void screened_rates(Gas gas)
     std::cout << "jacobian=" << error/norm << " triple_alpha_balance=" << rhs[0]/forward << '\n';
 }
 
-void rollback(const HelmEosHostView& table,const SpeciesManager& species)
+// A moving alpha mixture can vary its binding energy at fixed Ye and
+// fixed ion abundance. At constant rho,T,v this is a material contact.
+// Its transported energy must not be converted into a heat source.
+void material_contact(Gas gas)
+{
+    DiffFlux::DiffusionConfigView co{};
+    co.use_diffusion=co.use_thermal_diffusion=true;
+    for (double beta : {-0.6,0.6}) {
+        auto x=[](double a) {
+            Fractions result;
+            result.x[0]=.125+a;
+            result.x[1]=.5-9*a;
+            result.x[2]=.375+8*a;
+            return result;
+        };
+        auto at=[&](const Fractions& mix) {
+            auto state=gas.primitive(rho0,beta*c,0,0,temperature0,mix);
+            check(bool(state),"contact EOS");
+            return FaceState{conserved(state.point),state.point};
+        };
+        const auto a=x(-1./128), b=x(0), d=x(1./128);
+        const auto l=at(a), m=at(b), r=at(d);
+        check(difference(l.v.pressure,r.v.pressure)<1.e-14,"material contact pressure");
+        const auto heat=stellar_heat(gas,m.v,b,co);
+        HeatPoint point;
+        check(point.prepare(m.v,0,heat,2.5e-12),"contact thermal symbol");
+        const PartialFace mass{.5*m.u.D*m.v.vx,.5*m.u.D*m.v.vx};
+        const auto dx=composition_rate(mass,mass,a,b,b,d,b,1.,m.u.D);
+        const auto du=.5*(flux(l.u,l.v)-flux(r.u,r.v));
+        const auto bare=point.feedback(du,{});
+        const auto coupled=point.feedback(du,composition_change(heat,rho0,dx));
+        check(std::abs(bare)>0 && std::abs(coupled/bare)<1.e-8,"contact produced heat");
+        std::cout << "contact beta=" << beta << " feedback_fraction=" << coupled/bare << '\n';
+    }
+}
+
+void impulse(Gas gas)
+{
+    DiffFlux::DiffusionConfigView co{};
+    co.use_diffusion = co.use_thermal_diffusion = true;
+    constexpr double tr = 2.5e-12;
+    const ReactingHeat<HelmEosHostView> closure{gas,co,tr};
+    const auto x = mix();
+    for (double beta : {-0.6,0.,0.6}) {
+        const auto v = gas.primitive(rho0,beta*c,0,0,temperature0,x).point;
+        const auto u = conserved(v);
+        const auto m = stellar_heat(gas,v,x,co);
+        // Independent centered difference of the material temperature
+        // and rapidity along a constant D,S,tau composition perturbation.
+        auto change = [&](double carbon) {
+            double Q=0;
+            auto back=closure.trial(u,x,mix(carbon),0,Q);
+            check(back && back.residual<=2.e-9,"composition trial recovery");
+            const auto& z=back.point;
+            const double jump=beta*(z.temperature-temperature0)
+                + temperature0*(std::atanh(z.vx/c)-std::atanh(beta));
+            return std::pair{Q,jump};
+        };
+        const auto plus=change(.5001), minus=change(.4999);
+        const double measured=plus.first-minus.first;
+        const double predicted=-m.conductivity/(c2*tr)*(plus.second-minus.second);
+        if (beta==0) check(measured==0 && predicted==0,"rest heat impulse");
+        else check(measured!=0 && difference(measured,predicted)<2.e-5,"moving heat impulse");
+        auto cfg = settings();
+        BurnWorkspace work;
+        const auto result = react(closure,u,x,5.e-11,make_burn_config_view(cfg),work);
+        check(result && result.accepted>0 && result.release>0 && (result.Q!=0)==(beta!=0),
+              "moving heat and burning");
+        const auto back=gas.recover(u,result.composition,result.Q);
+        check(back && back.point.temperature>temperature0,"heat and burning response");
+        cfg.odeconfig.max_substeps=1;
+        cfg.odeconfig.initial_dt_frac=.5;
+        const auto rejected=react(closure,u,x,5.e-11,make_burn_config_view(cfg),work);
+        check(!rejected && rejected.Q==0 && rejected.composition.x[1]==x.x[1],"rejected heat impulse");
+        std::cout << "impulse beta=" << beta << " measured=" << measured << " predicted="
+                  << predicted << " Q=" << result.Q << '\n';
+    }
+}
+
+// The same uniform periodic fixture checks rollback and the independent
+// time-dependent comparison. Integrating the latter runs the actual Step.
+void uniform_zone(const HelmEosHostView& table,const SpeciesManager& species,bool heat,
+                  double beta=0.6,int steps=0)
 {
     auto x=mix();
     SimConfig cfg;
@@ -193,6 +283,10 @@ void rollback(const HelmEosHostView& table,const SpeciesManager& species)
     cfg.physics.eos_type="helmholtz";
     cfg.physics.burn=settings();
     cfg.physics.burn.network_name="aprox13";
+    auto& d=cfg.physics.diffusion;
+    d.use_diffusion=d.use_thermal_diffusion=heat;
+    d.diff_cfl=.8;
+    d.sr_heat_relaxation_time=steps ? 2.5e-12 : 2.5e-11;
     cfg.grid.dim=1;
     cfg.grid.nblockx2=cfg.grid.nblockx3=0;
     cfg.grid.x1_min=0;
@@ -205,22 +299,45 @@ void rollback(const HelmEosHostView& table,const SpeciesManager& species)
     mesh.tree->InitRootGrid(cfg,n);
     auto& b=mesh.pool->GetBlock(mesh.tree->GetActiveBlocks().front());
     const auto& g=b.grid;
-    auto u=conserved(Gas{table}.primitive(rho0,0.6*c,0,0,temperature0,x).point);
+    auto u=conserved(Gas{table}.primitive(rho0,beta*c,0,0,temperature0,x).point);
     auto slot=model.write(b.fluid_state,g.GetTotalSize());
     for (int i=g.Is();i<g.Ie();++i) {
         slot.store(g.GetIndex(i),u);
         slot.set_enuc(g.GetIndex(i),0);
         x.store(slot,g.GetIndex(i));
     }
+    Step step(cfg,mat,model,mesh.pool->GetMaxBlocks());
+    if (steps) {
+        check(steps>0 && heat && mesh.tree->GetActiveBlocks().size()==1,"uniform zone setup");
+        const double dt=4*d.sr_heat_relaxation_time/steps;
+        for (int j=0;j<steps;++j) step.advance(mesh,dt,false);
+        const auto input=model.read(b.fluid_state,g.GetTotalSize());
+        const auto final=Fractions::load(input,g.GetIndex(g.Is()));
+        const double Q=step.accepted_heat(b.id,0);
+        for (int k=g.Is();k<g.Ie();++k) {
+            const int idx=g.GetIndex(k);
+            check(roundtrip(input.load(idx),u)==0 && step.accepted_heat(b.id,k-g.Is())==Q,
+                  "uniform zone changed conserved state or heat symmetry");
+            for (int i=0;i<n;++i)
+                check(input.fraction(i,idx)==final.x[i],"uniform zone lost composition symmetry");
+        }
+        const auto& stats=step.statistics();
+        check(final.valid() && stats.substeps>0 && stats.heat_stages==2*steps &&
+              stats.reaction_calls==2*steps*amr::BLOCK_NX,"incomplete uniform zone history");
+        const auto v=mat.recover(u,final,Q);
+        std::cout << v.temperature << ' ' << v.rho << ' ' << v.vx/c << ' ' << Q;
+        for (double value : final.x) std::cout << ' ' << value;
+        return;
+    }
     auto before=[&]() {
         auto input=model.read(b.fluid_state,g.GetTotalSize());
         for (int i=g.Is();i<g.Ie();++i) {
+            if (heat) check(step.accepted_heat(b.id,i-g.Is())==0,"failed substep changed Q");
             const int j=g.GetIndex(i);
             check(roundtrip(input.load(j),u)==0 && input.enuc(j)==0,"failed substep changed state");
             for (int k=0;k<n;++k) check(input.fraction(k,j)==x.x[k],"failed substep changed X");
         }
     };
-    Step step(cfg,mat,model);
     for (const double bad : {0., -1., std::numeric_limits<double>::infinity()}) {
         bool invalid=false;
         try { step.advance(mesh,bad,false); }
@@ -245,13 +362,14 @@ void rollback(const HelmEosHostView& table,const SpeciesManager& species)
     } catch (const Inject&) {}
     check(barriers==2 && step.statistics().substeps==0,"missing rollback barrier");
     before();
+    if (heat) return;
     cfg.physics.burn.nuclearTempMin=4.e9;
     step.advance(mesh,1.e-11,false);
     before();
     check(step.statistics().skipped==2*amr::BLOCK_NX,"frozen reactions");
 }
 
-void query(Gas gas)
+void query(Gas gas,const SpeciesManager& species)
 {
     std::string op;
     std::cout << "READY" << std::endl;
@@ -265,6 +383,22 @@ void query(Gas gas)
             NetAprox13::molar_rhs(y,rho,0,t,rhs);
             std::cout << p << ' ' << e;
             for (int k=0;k<n;++k) std::cout << ' ' << rhs[k]*NetAprox13::aion(k);
+        } else if (op=="conductivity") {
+            double rho,t;
+            Fractions x;
+            std::cin >> rho >> t;
+            for (double& value : x.x) std::cin >> value;
+            const auto v=gas.primitive(rho,0,0,0,t,x);
+            check(bool(v),"invalid conductivity sample");
+            DiffFlux::DiffusionConfigView co{};
+            co.use_diffusion=co.use_thermal_diffusion=true;
+            std::cout << stellar_heat(gas,v.point,x,co).conductivity;
+        } else if (op=="heat-zone") {
+            double beta;
+            int count;
+            std::cin >> beta >> count;
+            check(count>0,"invalid heat-zone step count");
+            uniform_zone(gas.table,species,true,beta,count);
         } else if (op=="solve") {
             double beta,dt;
             int count;
@@ -312,10 +446,13 @@ int main(int argc,char** argv)
     auto view=eos.get_view();
     std::cout << std::setprecision(17);
     Gas gas{view};
-    if (argc>2 && std::string(argv[2])=="--reference") query(gas);
+    if (argc>2 && std::string(argv[2])=="--reference") query(gas,species);
     else {
         chart(gas);
         screened_rates(gas);
-        rollback(view,species);
+        impulse(gas);
+        material_contact(gas);
+        uniform_zone(view,species,false);
+        uniform_zone(view,species,true);
     }
 }

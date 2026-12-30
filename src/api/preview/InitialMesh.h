@@ -40,7 +40,9 @@ MeshResult BuildBoundedMesh(const SimConfig& config, const SpeciesManager& speci
     // Three states plus deliberately conservative headroom for transfer plans,
     // backup states, species, geometry, exchange and response. This working-set
     // estimate is not an RSS guarantee; the worker has a separate process limit.
-    const std::int64_t bytes_per_slot = cells * (6LL + species.count()) * 8 * 3 * 4 + 65536;
+    const bool heat = config.physics.hydro_model == dispatch::HydroModelId::Srhd
+        && config.physics.diffusion.use_diffusion;
+    const std::int64_t bytes_per_slot = cells * (6LL + species.count() + heat) * 8 * 3 * 4 + 65536;
     const int configured_capacity = config.grid.amr_max_blocks > 0 ? config.grid.amr_max_blocks : 10000;
     const auto memory_capacity = std::int64_t(request.mesh_memory_mib) * 1024 * 1024 / bytes_per_slot;
     const int capacity = static_cast<int>(std::min<std::int64_t>({configured_capacity, request.mesh_max_blocks, memory_capacity}));

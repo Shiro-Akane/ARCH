@@ -58,7 +58,7 @@ enum class LinearSolverId : std::uint8_t {
     SparseKlu,
     CuDss,
 };
-enum class DiffusionIntegratorId : std::uint8_t { None, Rkl1, Rkl2 };
+enum class DiffusionIntegratorId : std::uint8_t { None, Rkl1, Rkl2, SrHeatRk2 };
 enum class GeometryId : std::uint8_t { Cartesian, Cylindrical, Spherical };
 enum class GravityId : std::uint8_t { None, External, Self };
 
@@ -245,6 +245,9 @@ inline constexpr std::array<std::string_view, 2> lin_cudss_parse{"cudss", "cu_ds
 
 inline constexpr std::array<std::string_view, 1> diff_rkl1_names{"rkl1"};
 inline constexpr std::array<std::string_view, 1> diff_rkl2_names{"rkl2"};
+// Derived execution identity only. The two RKL policies remain the complete
+// set of methods selectable through the shared diff_integrator input.
+inline constexpr std::array<std::string_view, 1> diff_sr_names{"sr_heat_rk2"};
 
 inline constexpr std::array all_flux_ids{
     FluxId::Vl, FluxId::Sw, FluxId::Roe, FluxId::Hll, FluxId::Hllc};
@@ -470,6 +473,7 @@ constexpr std::span<const std::string_view> policy_canonical_names(
     case DiffusionIntegratorId::None: return common_none_names;
     case DiffusionIntegratorId::Rkl1: return diff_rkl1_names;
     case DiffusionIntegratorId::Rkl2: return diff_rkl2_names;
+    case DiffusionIntegratorId::SrHeatRk2: return diff_sr_names;
     }
     return empty_names;
 }
@@ -477,6 +481,7 @@ constexpr std::span<const std::string_view> policy_canonical_names(
 constexpr std::span<const std::string_view> policy_parse_names(
     DiffusionIntegratorId id) noexcept
 {
+    if (id == DiffusionIntegratorId::SrHeatRk2) return {};
     return policy_canonical_names(id);
 }
 

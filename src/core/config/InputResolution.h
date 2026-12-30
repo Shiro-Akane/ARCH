@@ -161,6 +161,9 @@ inline ConditionResult condition(InputCondition id, const StandardInputResolutio
         return combine(burn(), nse, true);
     }
     case C::Diffusion: return diffusion();
+    case C::SrHeat:
+        return combine(combine(diffusion(),flag(values,"use_thermal_diff"),true),
+                       choice(values,"hydro_model",{"srhd"}),true);
     case C::Thermal: case C::Viscous: case C::Species: {
         const char* key = id == C::Thermal ? "use_thermal_diff"
                         : id == C::Viscous ? "use_viscous_diff" : "use_species_diff";
@@ -529,7 +532,10 @@ inline StandardInputResolution ResolveStandardInput(const ConfigParser& parser,
             ? input_detail::known(false) : input_detail::condition(definition.condition, result, context);
         if (record.requirement.value == true && record.state == InputState::Missing && !record.resolved)
             result.diagnostics.push_back({key, "MISSING_PARAMETER",
-                "Required input has no declared value.", {}});
+                key == "sr_heat_relaxation_time"
+                    ? "SRHD thermal conduction requires sr_heat_relaxation_time in proper seconds. "
+                      "Provide a finite positive value consistent with the material and causal wave speeds."
+                    : "Required input has no declared value.", {}});
     }
     return result;
 }

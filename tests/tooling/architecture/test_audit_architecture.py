@@ -817,14 +817,15 @@ arch_configure_cuda_backend_object(arch_cuda_backend_grid_metrics
             self.assert_rejected_with({"CMakeLists.txt":invalid},"canonical owner")
 
     def test_accepts_exact_burn_resource_object_links(self):
-        for name, extra in (("policy", " src/core/files/FileFingerprint.cpp"),
-                            ("controller", " src/core/config/CompositionInput.cpp")):
+        for name, extra, provider in (
+                ("policy", " src/core/files/FileFingerprint.cpp", "arch_build_contract"),
+                ("controller", "", "arch_core")):
             target = f"arch_cuda_burn_{name}_parity"
             source = f"tests/cuda/microphysics/burn/test_burn_{name}_parity.cu"
             definition = f"add_executable({target} {source}{extra})"
             linkage = f"""target_link_libraries({target} PRIVATE
                 arch_cuda_backend_eos_helm arch_cuda_backend_eos_species
-                arch_cuda_backend_eos_utils arch_build_contract CUDA::cudart)"""
+                arch_cuda_backend_eos_utils {provider} CUDA::cudart)"""
             with self.subTest(target=target):
                 self.assert_accepted({"CMakeLists.txt": definition,
                                       "cmake/Tests.cmake": linkage})
@@ -850,14 +851,15 @@ arch_configure_cuda_backend_object(arch_cuda_backend_grid_metrics
 
     def test_burn_controller_keeps_exact_helper_and_object_ownership(self):
         definition = """add_executable(arch_cuda_burn_controller_parity
-            tests/cuda/microphysics/burn/test_burn_controller_parity.cu
-            src/core/config/CompositionInput.cpp)"""
+            tests/cuda/microphysics/burn/test_burn_controller_parity.cu)"""
         linkage = """target_link_libraries(arch_cuda_burn_controller_parity PRIVATE
             arch_cuda_backend_eos_helm arch_cuda_backend_eos_species
-            arch_cuda_backend_eos_utils arch_build_contract CUDA::cudart)"""
+            arch_cuda_backend_eos_utils arch_core CUDA::cudart)"""
+        self.assert_accepted({"CMakeLists.txt": definition, "cmake/Tests.cmake": linkage})
         mutations = (
-            ("missing-helper", definition.replace("src/core/config/CompositionInput.cpp", ""), linkage),
-            ("replaced-helper", definition.replace("CompositionInput.cpp", "OtherInput.cpp"), linkage),
+            ("missing-core", definition, linkage.replace("arch_core", "arch_build_contract")),
+            ("duplicate-helper", definition.replace(".cu)", ".cu src/core/config/CompositionInput.cpp)"), linkage),
+            ("replaced-test", definition.replace("test_burn_controller_parity.cu", "other.cu"), linkage),
             ("extra-backend", definition, linkage.replace("PRIVATE", "PRIVATE arch_cuda_backend_core")),
             ("missing-object", definition, linkage.replace("arch_cuda_backend_eos_helm", "")),
             ("replaced-object", definition, linkage.replace("arch_cuda_backend_eos_helm", "arch_cuda_backend_eos_tabular3")),

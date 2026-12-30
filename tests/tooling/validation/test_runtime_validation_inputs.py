@@ -299,6 +299,18 @@ class PrivateFixtureRecipeTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(RuntimeError):
                 fixture_build.checkpoint_link_dependencies(bad)
 
+    def test_checkpoint_libraries_do_not_reintroduce_project_archives(self):
+        target = ": && /usr/bin/c++ test.o -o arch_checkpoint_compatibility "
+        external = "/usr/lib/libhdf5.so"
+        archives = "libarch_core.a libarch_run_identity.a "
+        extract = fixture_build.checkpoint_link_dependencies
+        self.assertEqual(extract(target + archives + external + " && :"), [external])
+        for other in ["libarch_fake.a", "dir/libarch_core.a"]:
+            with self.assertRaisesRegex(RuntimeError, "unexpected checkpoint"):
+                extract(target + archives + other + " " + external + " && :")
+        with self.assertRaisesRegex(RuntimeError, "missing or ambiguous"):
+            extract(target + archives + " && :")
+
     def test_fixture_archives_follow_only_declared_configured_owners(self):
         with tempfile.TemporaryDirectory() as directory:
             build = Path(directory).resolve()

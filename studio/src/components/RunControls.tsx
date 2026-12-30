@@ -112,6 +112,10 @@ export function RunControls({copy,busy,children}:{copy:WorkingCopy|null;busy:boo
    {plan.checkpointPath&&<p>Checkpoint: <code>{plan.checkpointPath}</code></p>}
    {plan.backend?.data?.hydroModel&&<p>Hydrodynamic model: <strong>{plan.backend.data.hydroModel}</strong></p>}
    {plan.backend?.data&&<p>Backend: <strong>{plan.backend.data.resolvedBackend.toUpperCase()}</strong> · Requested: {plan.backend.data.requestedBackend} · Linear solver: {plan.backend.data.linearSolver}</p>}
+   {plan.backend?.data?.diffusionIntegrator&&plan.backend.data.diffusionIntegrator!=='none'&&
+    <p>{plan.backend.data.diffusionIntegrator==='sr_heat_rk2'
+     ? 'Longitudinal heat conduction · Coupled RK2 · Relaxation time '+plan.backend.data.heatRelaxationSeconds+' s'
+     : 'Diffusion · '+plan.backend.data.diffusionIntegrator.toUpperCase()}</p>}
    {plan.backend?.data?.fallbackReason&&<p role="alert">CPU selected before startup: {plan.backend.data.fallbackReason}</p>}
    {plan.pathChecks.filter(p=>p.role==='output-directory').map(p=><p key={p.key}>{p.key}: <code>{p.resolvedPath??'not resolved'}</code>{p.exists?' · existing directory; Core may write files here':''}</p>)}
    <p>Core startup still checks: {plan.pendingChecks.join('; ')}. No simulation has started.</p>

@@ -137,7 +137,7 @@ if(ARCH_HAS_SRHD)
     list(APPEND ARCH_NUMERICS_SOURCES src/numerics/srhd/StateAccess.cpp)
     list(APPEND ARCH_DRIVER_RUNTIME_SOURCES
         src/driver/srhd/Host.cpp src/driver/srhd/Step.cpp src/driver/srhd/Regrid.cpp
-        src/driver/srhd/Burn.cpp)
+        src/driver/srhd/Burn.cpp src/driver/srhd/Heat.cpp)
     list(APPEND ARCH_IO_SOURCES src/io/srhd/Publication.cpp src/io/srhd/Checkpoint.cpp)
     list(APPEND ARCH_DISPATCH_SOURCES src/driver/srhd/Evolution.cpp)
 endif()
@@ -374,6 +374,12 @@ endif()
 if(ARCH_HAS_SRHD)
     install(FILES simulation/SrWave/SrWave.par
         DESTINATION "${ARCH_INSTALL_DATADIR}/simulation/SrWave" COMPONENT Runtime)
+    install(FILES simulation/BurnGradient/SrBurn.par
+        DESTINATION "${ARCH_INSTALL_DATADIR}/simulation/BurnGradient" COMPONENT Runtime)
+    if(ARCH_HAS_NEWTONIAN)
+        install(FILES simulation/BurnGradient/ModelSwitch.par
+            DESTINATION "${ARCH_INSTALL_DATADIR}/simulation/BurnGradient" COMPONENT Runtime)
+    endif()
 endif()
 install(FILES
     EOS_toolkit/tables/helmholtz/helm_table.dat

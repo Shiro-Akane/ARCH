@@ -20,6 +20,10 @@ Record the source revision and working-tree identity, binary, toolchain, backend
 
 The periodic entropy wave has exact translated finite-volume cell averages at $t=0.1$. PCM, MUSCL and PPM run at 64, 128 and 256 cells. The recorded PPM 256-cell density L1 error is `9.73123e-10` on both backends. Sod checks the exact Euler Riemann solution. Planar Sedov checks the self-similar profile at $t=0.1$, including positive density and pressure, a shock within three cells and final L1 order at least 0.5. The integral conservation and reference quadrature budgets are `1e-10`. [Inputs](hydro/inputs) · [Metrics](hydro/metrics.csv) · [Sedov reference](hydro/sedov_reference.py) · [Independent time integration](hydro/time_reference.py) · [Roe flux reference](hydro/roe_reference.py)
 
+## Special relativistic hydrodynamics
+
+The [CPU qualification](../docs/development/SrhdCpuAcceptance.zh-CN.md) covers ideal gas dynamics, conservative mesh transfers and stellar reactions. For one-dimensional heat transport, see the [independent references and error budgets](../docs/development/SrhdHeatConduction.zh-CN.md). Run the [model switch checks](../docs/development/SrhdSwitchAcceptance.zh-CN.md) to exercise BurnGradient, same-model restarts and Studio with real files. In a BOTH build, only the Newtonian solver can run on CUDA.
+
 ## Diffusion
 
 The decaying periodic tracer provides an analytic species-diffusion reference at $t=0.1$. The committed 64-, 128- and 256-cell inputs exercise RKL1 and RKL2. In the RKL2 256-cell measurement the L1 error was `3.03238e-7` and the final observed order was 2.00005 on both backends. The manifest requires tracer fractions in [0, 1], L1 error at most `1e-5` and relative mean drift at most `1e-12` in both series. RKL1 also bounds L∞ by `1e-5`. RKL2 requires final-pair L1 order at least 1.8. CPU/CUDA field comparison uses relative `5e-10` and absolute `2e-12`. `rkl_repair_weights` tests stage repair weights and `diffusion_rkl_parity` exercises device execution when registered. [Inputs](diffusion/inputs) · [Metrics](diffusion/metrics.csv) · [Runtime cases](backend/cases.json)

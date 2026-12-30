@@ -46,7 +46,8 @@ def library(exe):
             proc.stdin.write(op+" "+" ".join(format(v, ".17g") for v in values)+"\n")
             proc.stdin.flush()
             reply = np.fromstring(proc.stdout.readline(), sep=" ")
-            assert reply.size == (15 if op == "forward" else 19), (op, reply)
+            sizes = {"forward":15, "solve":19, "conductivity":1, "heat-zone":17}
+            assert reply.size == sizes[op], (op, reply)
             assert np.all(np.isfinite(reply))
             return reply
         try:

@@ -107,8 +107,7 @@ void write_backend_sidecar(
            << "ode=" << policy_name<OdeSolverPolicies>(plan.ode_solver) << '\n'
            << "linear=" << policy_name<LinearSolverPolicies>(
                   plan.linear_solver) << '\n'
-           << "diffusion=" << policy_name<DiffusionIntegratorPolicies>(
-                  plan.diffusion_integrator) << '\n';
+           << "diffusion=" << canonical_diffusion_integrator_name(plan.diffusion_integrator) << '\n';
     if (!output)
         throw std::runtime_error("failed writing backend resolution sidecar");
 }
@@ -217,11 +216,17 @@ void DispatchSolver(ProblemGenerator &problem,
     if (required_ng > amr::MAX_NG) {
         throw std::runtime_error("Required ghost cells exceed AMR static MAX_NG!");
     }
-    open_output();
-    std::cout << "[Dispatch] Initializing System..." << std::endl;
-    ReportNseSelection(config, plan);
-    write_backend_sidecar(config, plan, backend);
-    std::cout << "[Dispatch] Required Ghost Cell count: " << required_ng << " (Static MAX_NG: " << amr::MAX_NG << ")" << std::endl;
+    // Validate a restart exactly once, before opening a log or writing the
+    // sidecar. Preserve the regular startup order for fresh Newtonian runs.
+    const auto begin_output = [&] {
+        open_output();
+        std::cout << "[Dispatch] Initializing System..." << std::endl;
+        ReportNseSelection(config, plan);
+        write_backend_sidecar(config, plan, backend);
+        std::cout << "[Dispatch] Required Ghost Cell count: " << required_ng
+                  << " (Static MAX_NG: " << amr::MAX_NG << ")" << std::endl;
+    };
+    if (!config.io.restart) begin_output();
 
     // --- AMR Initialization ---
     int max_blocks = config.grid.amr_max_blocks > 0 ? config.grid.amr_max_blocks : 10000;
@@ -232,7 +237,6 @@ void DispatchSolver(ProblemGenerator &problem,
 
     if (config.io.restart)
     {
-        std::cout << "[Dispatch] Restarting from checkpoint: " << config.io.restart_file << std::endl;
         const auto expected_provenance = io::inspect_checkpoint_provenance(
             config, specs, plan.eos, requirements.burn,
             canonical_policy_name<NetworkPolicies>(plan.network),
@@ -242,6 +246,8 @@ void DispatchSolver(ProblemGenerator &problem,
         const auto expected_geometry = io::checkpoint_geometry_identity(config.grid.dim, config.grid.geometry);
         read_chk(config.io.restart_file, amr_ctrl, run_state, config, specs,
                  expected_provenance, expected_geometry);
+        begin_output();
+        std::cout << "[Dispatch] Restarting from checkpoint: " << config.io.restart_file << std::endl;
         std::cout << ">>> Grid Config | Dim: " << config.grid.dim
                   << " | Geometry: " << config.grid.geometry << std::endl;
         print_amr_resolution_summary(config);

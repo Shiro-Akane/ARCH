@@ -27,6 +27,8 @@ stdin 上限为 1 MiB；单个 JSON 响应上限为 8 MiB。正常完成返回 0
 | `data.requestedBackend` | 输入请求的 `cpu`、`cuda` 或 `auto` |
 | `data.resolvedBackend` | 实际选定的 `cpu` 或 `cuda` |
 | `data.linearSolver` | `none`、`denselu`、`sparseklu` 或 `cudss` |
+| `data.diffusionIntegrator` | 生效的输运方法。取 `none`、`rkl1`、`rkl2` 或 SRHD 专用的 `sr_heat_rk2`。旧接口可省略 |
+| `data.heatRelaxationSeconds` | 仅 `sr_heat_rk2` 提供。显式输入的正本征弛豫时间，单位秒。信号检查需要实际热力学状态，在初态验证时执行 |
 | `data.fallbackReason` | Auto 选择 CPU 的原因；没有回退时为空字符串 |
 | `diagnostics` | 带 `severity`、`code`、`message` 的诊断 |
 

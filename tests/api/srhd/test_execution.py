@@ -74,6 +74,28 @@ def main(exe, template, models):
         mesh = query(base, "--preview-amr")["data"]
         assert mesh["complete"] and mesh["leafCount"] == 1
 
+        # The launch contract and storage estimate must agree on when
+        # three proper-flux planes are active. Use the real input parser.
+        c2 = 29979245800.0**2
+        heat = set_params(base,rho_left=1,p_left=.05*c2,p_right=.05*c2,amplitude=2.e-5,
+                          use_diffusion="true",use_thermal_diff="true",use_species_diff="false",
+                          use_viscous_diff="false",alpha_therm=.003*c2,diff_integrator="RKL2",
+                          diff_cfl=.8,sr_heat_relaxation_time=.1,out_dir="heat")
+        hot = query(heat)["data"]
+        assert hot["diffusionIntegrator"]=="sr_heat_rk2" and hot["heatRelaxationSeconds"]==.1
+        assert ready["diffusionIntegrator"]=="none" and "heatRelaxationSeconds" not in ready
+        cold_pool = query(base,"--amr-resources")["data"]
+        hot_pool = query(heat,"--amr-resources")["data"]
+        extra = hot_pool["srHeatBytesPerBlock"]
+        cells = hot_pool["levels"][0]["activeCells"]
+        assert extra==3*8*cells and cold_pool["srHeatBytesPerBlock"]==0
+        assert (hot_pool["poolPreallocatedBaseBytes"]-cold_pool["poolPreallocatedBaseBytes"]
+                ==extra*hot_pool["configuredPoolCapacity"])
+        absent = re.sub(r"^sr_heat_relaxation_time.*$", "", heat, flags=re.MULTILINE)
+        assert "proper seconds" in str(query(absent,ok=False)["diagnostics"])
+        assert "proper seconds" in run(absent,False) and not (root/"heat").exists()
+        assert "heat_stages=" in run(heat)
+
         assert "repairs=0" in run(base)
         middle = root / "output/sr_wave/SrWave_chk_0001.h5"
         assert middle.is_file()

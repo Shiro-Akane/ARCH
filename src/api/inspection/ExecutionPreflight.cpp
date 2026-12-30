@@ -117,10 +117,14 @@ PreviewResponse CheckExecutionPreflight(const PreviewRequest& request)
         out["data"] = Json::object({
             {"hydroModel", std::string(dispatch::canonical_hydro_model_name(ready.plan.hydro_model))},
             {"requestedBackend", backend_name(ready.backend.requested_backend)},
+            {"diffusionIntegrator",std::string(dispatch::canonical_diffusion_integrator_name(
+                ready.plan.diffusion_integrator))},
             {"resolvedBackend", backend_name(ready.backend.resolved_backend)},
             {"linearSolver", std::string(dispatch::canonical_policy_name<
                 dispatch::LinearSolverPolicies>(ready.plan.linear_solver))},
             {"fallbackReason", ready.backend.fallback_reason}});
+        if (ready.plan.diffusion_integrator == dispatch::DiffusionIntegratorId::SrHeatRk2)
+            out["data"]["heatRelaxationSeconds"] = effective.physics.diffusion.sr_heat_relaxation_time;
         out["status"] = "ok";
         code = 0;
     } catch (const dispatch::BackendSelectionError& error) {

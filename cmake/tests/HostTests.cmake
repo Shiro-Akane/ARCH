@@ -315,6 +315,10 @@ function(arch_register_io_regression_tests)
     arch_configure_host_test(arch_preview_cellular_reference
         "${CMAKE_CURRENT_SOURCE_DIR}/simulation")
     target_link_libraries(arch_preview_cellular_reference PRIVATE arch_hdf5_adapter)
+    if(ARCH_HAS_SRHD)
+        # The real ProblemHelper compiled for BOTH also calls the SRHD initializer.
+        target_link_libraries(arch_preview_cellular_reference PRIVATE arch_driver_runtime arch_physics)
+    endif()
     add_test(NAME preview_cellular_2d
         COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/preview/test_cellular_preview.py
             $<TARGET_FILE:ARCH> ${CMAKE_CURRENT_SOURCE_DIR} $<TARGET_FILE:arch_preview_cellular_reference>)
@@ -435,7 +439,8 @@ add_test(NAME execution_preflight_contract
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/api/inspection/test_execution_preflight.py
         $<TARGET_FILE:ARCH> ${CMAKE_CURRENT_SOURCE_DIR})
 set_tests_properties(execution_preflight_contract PROPERTIES TIMEOUT 600)
-set_property(TEST configuration_v3_contract execution_preflight_contract APPEND PROPERTY
+set_property(TEST configuration_v3_contract execution_preflight_contract
+    case_inspection_contract preview_full_model_contract APPEND PROPERTY
     ENVIRONMENT "ARCH_TEST_SRHD=${ARCH_HAS_SRHD}")
 add_executable(arch_execution_preflight_limits tests/host/driver/test_execution_preflight_limits.cpp
     src/api/resources/WorkerLimits.cpp)

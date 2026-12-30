@@ -17,11 +17,17 @@ void require(bool ok, const char* message)
     if (!ok) throw std::runtime_error(message);
 }
 
-SimConfig make_config(int blocks, int levels)
+SimConfig make_config(int blocks, int levels, bool heat=false)
 {
     SimConfig cfg;
     cfg.physics.hydro_model = HydroModelId::Srhd;
     cfg.physics.gamma = 5./3;
+    if (heat) {
+        auto& d=cfg.physics.diffusion;
+        d.use_diffusion=d.use_thermal_diffusion=true;
+        d.alpha_therm=.003*c2;
+        d.sr_heat_relaxation_time=.1;
+    }
     cfg.grid.dim = 1;
     cfg.grid.geometry = "cartesian";
     cfg.grid.nblockx1 = blocks;
@@ -46,8 +52,9 @@ struct Line {
     amr::AMRControl mesh;
     Step step;
 
-    Line(int blocks, int levels)
-        : cfg(make_config(blocks,levels)), material(cfg,species), mesh(64,1), step(cfg,material,model)
+    Line(int blocks, int levels, bool heat=false)
+        : cfg(make_config(blocks,levels,heat)), material(cfg,species), mesh(64,1),
+          step(cfg,material,model,mesh.pool->GetMaxBlocks())
     {
         mesh.tree->InitRootGrid(cfg,0);
     }
@@ -63,7 +70,11 @@ struct Line {
                 auto v = primitive(material.gas,int(b.logical_x1),k);
                 require(bool(v),"invalid fixture primitive");
                 const int idx = g.GetIndex(g.Is()+k);
-                out.store(idx,conserved(v.point));
+                if (material.conducting()) {
+                    const double Q=(k+1)*1e-6*c2;
+                    step.restore_heat(id,k,Q);
+                    out.store(idx,heat_conserved(v.point,Q));
+                } else out.store(idx,conserved(v.point));
                 out.set_enuc(idx,0);
             }
         }
@@ -105,9 +116,28 @@ struct Line {
         return sum;
     }
 
+    std::vector<double> heat() const
+    {
+        std::vector<double> result;
+        if (material.conducting())
+            for (int id : mesh.tree->GetActiveBlocks())
+                for (int k=0; k<amr::BLOCK_NX; ++k) result.push_back(step.accepted_heat(id,k));
+        return result;
+    }
+
+    double heat_integral() const
+    {
+        long double result=0;
+        for (int id : mesh.tree->GetActiveBlocks())
+            for (int k=0; k<amr::BLOCK_NX; ++k)
+                result+=std::ldexp(step.accepted_heat(id,k),-mesh.pool->GetBlock(id).level);
+        return static_cast<double>(result);
+    }
+
     void inject(Checkpoint at)
     {
         auto before = values();
+        auto before_q = heat();
         auto handles = roles();
         auto ids = mesh.tree->GetActiveBlocks();
         const auto occupied = mesh.pool->GetNumActiveBlocks();
@@ -125,6 +155,7 @@ struct Line {
         require(ids == mesh.tree->GetActiveBlocks() && occupied == mesh.pool->GetNumActiveBlocks(),
                 "accepted leaves or pool ownership changed");
         require(roles()==handles && step.statistics().faces==faces,"roles or statistics were published");
+        require(heat()==before_q,"rejection modified accepted Q");
         auto after = values();
         require(after.size()==before.size() &&
                 std::memcmp(after.data(),before.data(),before.size()*sizeof(SrConserved))==0,
@@ -186,6 +217,40 @@ void transfers()
               << " restrict=" << restrict_error << '\n';
 }
 
+void heat_transfers()
+{
+    Line f(6,1,true);
+    f.fill([](Ideal gas,int block,int k) {
+        return gas.primitive(1+(block==2 && k>=5 && k<10 ? 1. : 0.),0.2*c,0,0,0.25*c2);
+    });
+    f.inject(Checkpoint::Heat);
+    f.inject(Checkpoint::Migration);
+    f.inject(Checkpoint::Activated);
+    const auto initial=f.integral();
+    const auto q=f.heat_integral();
+    require(f.step.initial_pass(f.mesh),"failed to refine heat");
+    require(difference(f.heat_integral(),q)<1e-12,"heat prolongation");
+    f.inject(Checkpoint::Interface);
+    f.inject(Checkpoint::Heat);
+    const auto old=f.heat();
+    bool rejected=false;
+    try { f.step.advance(f.mesh,1.,false); }
+    catch (const std::domain_error& e) {
+        rejected=std::string(e.what()).find("diff_cfl")!=std::string::npos;
+    }
+    require(rejected && f.heat()==old && !f.step.statistics().heat_stages,"unstable heat step published");
+    for (int j=0; j<6; ++j) f.step.advance(f.mesh,f.step.courant(f.mesh,.15),false);
+    require(f.heat()!=old && f.step.statistics().heat_stages==12
+            && f.step.statistics().heat_interfaces==24,"heat role rotation or interface count");
+    require(roundtrip(initial,f.integral())<1e-11,"heat transport imbalance");
+    f.cfg.amr.refine_threshold=.999;
+    f.cfg.amr.derefine_threshold=.99;
+    const auto before=f.heat_integral();
+    require(f.step.initial_pass(f.mesh) && f.step.statistics().coarsened==1,"missing heat coarsening");
+    require(difference(before,f.heat_integral())<1e-12,"heat restriction");
+    require(roundtrip(initial,f.integral())<1e-11,"heat coarsening imbalance");
+}
+
 void slopes()
 {
     using arch::dispatch::LimiterId;
@@ -222,5 +287,6 @@ int main()
 {
     identical_partition();
     transfers();
+    heat_transfers();
     slopes();
 }

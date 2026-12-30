@@ -25,8 +25,20 @@ boundary::ResolvedUserBoundaries ResolveEvolutionBoundaries(
     arch::config::ValidateHydroModel(config.physics.hydro_model);
     if (config.physics.hydro_model == HydroModelId::Srhd) {
         if (!ascii_iequals(config.physics.gravity.type, "none"))
-            throw std::invalid_argument("SRHD cannot use Newtonian gravity. Select gravity_type=none "
+            throw std::invalid_argument("Case '" + problem.RegisteredName() +
+                "' cannot use Newtonian gravity with SRHD. Select gravity_type=none "
                 "only for a gravity-free case. Self-gravitating cases require hydro_model=newtonian.");
+        const auto& diff = config.physics.diffusion;
+        if (diff.use_diffusion) {
+            if (diff.use_viscous_diffusion || diff.use_species_diffusion || !diff.use_thermal_diffusion)
+                throw std::invalid_argument("SRHD supports longitudinal heat conduction only. Set "
+                    "use_thermal_diff=true, use_species_diff=false and use_viscous_diff=false, "
+                    "or keep hydro_model=newtonian for species or viscous transport.");
+            if (!(diff.sr_heat_relaxation_time>0) || !std::isfinite(diff.sr_heat_relaxation_time))
+                throw std::invalid_argument("Set sr_heat_relaxation_time to a positive proper time in seconds for SRHD conduction.");
+            if (!config.physics.burn.use_burn && !(diff.alpha_therm>0))
+                throw std::invalid_argument("SRHD ideal-gas conduction requires alpha_therm > 0 in cm^2/s.");
+        }
         const auto& burn = config.physics.burn;
         const auto& name = problem.RegisteredName();
         if (name != "SrWave" && name != "BurnGradient" && name != "BurnOneZone")

@@ -9,7 +9,7 @@
 
 namespace arch::srhd {
 
-Step::Step(const SimConfig& cfg, const Material& material, SrState model)
+Step::Step(const SimConfig& cfg, const Material& material, SrState model, int capacity)
     : cfg_(cfg), material_(material), model_(model),
       left_(dispatch::parse_boundary(cfg.grid.x1l_boundary_type).value),
       right_(dispatch::parse_boundary(cfg.grid.x1r_boundary_type).value),
@@ -19,6 +19,10 @@ Step::Step(const SimConfig& cfg, const Material& material, SrState model)
       root_dx_((cfg.grid.x1_max-cfg.grid.x1_min)/cfg.grid.nblockx1/n)
 {
     if (material_.helm) mix_ = std::make_unique<Mixture>();
+    if (material_.conducting()) {
+        if (capacity<=0) throw std::invalid_argument("SRHD heat requires the active host pool capacity.");
+        heat_ = std::make_unique<HeatPool>(static_cast<std::size_t>(capacity));
+    }
     if (cfg.grid.dim != 1 || !(root_dx_ > 0) || !std::isfinite(root_dx_))
         throw std::invalid_argument("Invalid SRHD line geometry.");
     if (cfg.amr.lrefinemax && cfg.amr.regrid_interval < 1)
@@ -39,6 +43,11 @@ void Step::gather(amr::AMRControl& mesh, Slot slot)
     offset_.resize(ids.size());
     const int count = static_cast<int>(ids.size())*n;
     cells_.resize(count+2);
+    if (heat_) {
+        heat_->cells.resize(count+2);
+        heat_->faces.resize(count+1);
+        if (mix_) heat_->mass.resize(count+1);
+    }
     if (mix_) {
         mix_->cells.resize(count+2);
         mix_->lower.resize(count+1);
@@ -59,8 +68,10 @@ void Step::gather(amr::AMRControl& mesh, Slot slot)
             const int idx = g.GetIndex(k);
             const auto u = input.load(idx);
             if (mix_) mix_->cells[j] = Fractions::load(input,idx);
-            cells_[j] = {{u, mix_ ? material_.recover(u,mix_->cells[j]) : material_.recover(u)},
-                         dx, input.enuc(idx)};
+            const double Q = heat_ ? heat_->blocks.at(block->id).at(slot,k-g.Is()) : 0;
+            const auto v = mix_ ? material_.recover(u,mix_->cells[j],Q) : material_.recover(u,{},Q);
+            cells_[j] = {{u,v},dx,input.enuc(idx)};
+            if (heat_) prepare_heat(j,Q,mix_ ? mix_->cells[j] : Fractions{});
         }
     }
     if (expected != (std::uint64_t(cfg_.grid.nblockx1) << cfg_.amr.lrefinemax))
@@ -69,6 +80,11 @@ void Step::gather(amr::AMRControl& mesh, Slot slot)
     if (mix_) {
         mix_->cells[0] = mix_->cells[left_ == Periodic ? count : 1];
         mix_->cells[count+1] = mix_->cells[right_ == Periodic ? 1 : count];
+    }
+    if (heat_) {
+        auto& points = heat_->cells;
+        points[0].Q = (left_ == Reflecting ? -1 : 1)*points[left_ == Periodic ? count : 1].Q;
+        points[count+1].Q = (right_ == Reflecting ? -1 : 1)*points[right_ == Periodic ? 1 : count].Q;
     }
     cells_[0] = cells_[left_ == Periodic ? count : 1];
     cells_[count+1] = cells_[right_ == Periodic ? 1 : count];
@@ -86,11 +102,18 @@ Step::Traces Step::traces(int i, double fraction)
     const auto& m = cells_[i].center;
     const auto constant = [&] {
         if (mix_) mix_->lower[i] = mix_->upper[i] = mix_->cells[i];
+        if (heat_) {
+            auto& h=heat_->cells[i];
+            h.lower=h.upper=h.Q;
+            h.left=h.right=h.point.speeds;
+        }
         return Traces{m,m};
     };
     const bool faces = fraction == 0.5;
     if (faces && !linear_) return constant();
     const auto distances = stencil(i);
+    const double dQ = heat_ ? distances.increment(heat_->cells[i-1].Q,
+        heat_->cells[i].Q,heat_->cells[i+1].Q) : 0;
     const auto delta = distances.increment(cells_[i-1].center.u,m.u,cells_[i+1].center.u);
     const auto dx = mix_ ? distances.slope(mix_->cells[i-1],mix_->cells[i],mix_->cells[i+1])
                          : Fractions{};
@@ -107,13 +130,24 @@ Step::Traces Step::traces(int i, double fraction)
                 if (!x.valid()) return false;
                 (factor < 0 ? mix_->lower : mix_->upper)[i] = x;
             }
+            const double Q = heat_ ? heat_->cells[i].Q + factor*dQ : 0;
             auto recovered = faces
                 ? material_.face(distances.extrapolate(cells_[i-1].center.v,m.v,
                                                        cells_[i+1].center.v,factor),x)
-                : material_.try_recover(out.u,x);
+                : material_.try_recover(out.u,x,Q);
             if (!recovered || !material_.within_limits(recovered.point)) return false;
             out.v = recovered.point;
-            if (faces) out.u = conserved(out.v);
+            if (heat_) {
+                auto& h=heat_->cells[i];
+                (factor < 0 ? h.lower : h.upper)=Q;
+                if (faces) {
+                    HeatPoint point;
+                    if (!point.prepare(out.v,Q,material_.coefficients(out.v,x),material_.relaxation))
+                        return false;
+                    (factor < 0 ? h.left : h.right)=point.speeds;
+                    out.u=heat_conserved(out.v,Q);
+                }
+            } else if (faces) out.u = conserved(out.v);
             return true;
         };
         if (side(-fraction,values.lower) && side(fraction,values.upper)) {
@@ -130,8 +164,19 @@ double Step::courant(amr::AMRControl& mesh, double cfl)
 {
     gather(mesh,&amr::Block::fluid_state);
     double dt = std::numeric_limits<double>::infinity();
-    for (const auto& cell : cells_)
-        dt = std::min(dt,cfl*cell.dx/signal(waves(cell.center.v)));
+    // A fine cell also sees the wave speeds of its neighbors. The next
+    // reaction and reconstructed RK states can raise the face speed again.
+    double fastest = 0;
+    if (heat_)
+        for (std::size_t i=1; i+1<cells_.size(); ++i)
+            fastest=std::max(fastest,signal(heat_->cells[i].point.speeds));
+    for (std::size_t i=1; i+1<cells_.size(); ++i) {
+        const auto& cell=cells_[i];
+        if (heat_) {
+            const auto& h=heat_->cells[i].point;
+            dt=std::min(dt,h.time_limit(cell.dx,fastest,cfl,cfg_.physics.diffusion.diff_cfl));
+        } else dt = std::min(dt,cfl*cell.dx/signal(waves(cell.center.v)));
+    }
     return dt;
 }
 
@@ -148,6 +193,10 @@ void Step::stage(amr::AMRControl& mesh, Slot current, Slot destination, double d
         if (f == count && right_ == Periodic) {
             faces_[f] = faces_[0];
             if (mix_) mix_->flux[f] = mix_->flux[0];
+            if (heat_) {
+                heat_->faces[f]=heat_->faces[0];
+                if (mix_) heat_->mass[f]=heat_->mass[0];
+            }
             continue;
         }
         const auto a = f > 0 ? edges_[f].upper : left_ == Periodic ? edges_[count].upper
@@ -157,14 +206,9 @@ void Step::stage(amr::AMRControl& mesh, Slot current, Slot destination, double d
         // Synchronous 1D reflux: the coarse face uses exactly the fine face's
         // flux, before division by each leaf width. No second rounding of a
         // coarse prediction, and no flux register survives a stage or retry.
-        const auto fan = bounds(waves(a.v),waves(b.v));
-        faces_[f] = fan.solve(a.u,b.u,flux(a.u,a.v),flux(b.u,b.v));
-        if (mix_) {
-            const auto& x = f > 0 ? mix_->upper[f] : left_ == Periodic
-                          ? mix_->upper[count] : mix_->lower[1];
-            const auto& y = f < count ? mix_->lower[f+1] : mix_->upper[count];
-            mix_->flux[f] = partial_flux(a,b,x,y,fan,faces_[f].D);
-        }
+        const auto fan = heat_ ? heat_face(f,count,a,b) : bounds(waves(a.v),waves(b.v));
+        if (!heat_) faces_[f] = fan.solve(a.u,b.u,flux(a.u,a.v),flux(b.u,b.v));
+        if (mix_) mix_->flux[f] = partial_flux(a,b,face_x(f,count,false),face_x(f,count,true),fan,faces_[f].D);
         ++trial_.faces;
         if (cells_[f].dx != cells_[f+1].dx) {
             ++trial_.interfaces;
@@ -180,25 +224,39 @@ void Step::stage(amr::AMRControl& mesh, Slot current, Slot destination, double d
             const int idx = g.GetIndex(k);
             const auto candidate = rk_update(start.load(idx),cells_[j].center.u,faces_[j-1],
                                              faces_[j],dt/cells_[j].dx,weight);
+            double Q = 0;
+            if (heat_) {
+                auto& q = heat_->blocks.at(block->id);
+                const auto initial = mix_ ? &amr::Block::state_scratch : &amr::Block::fluid_state;
+                Q = heat_stage(j,count,q.at(initial,k-g.Is()),dt,weight);
+                q.at(destination,k-g.Is())=Q;
+            }
             if (mix_) {
                 const auto x = partial_update(Fractions::load(start,idx),mix_->cells[j],
                     mix_->flux[j-1],mix_->flux[j],faces_[j-1].D,faces_[j].D,
                     cells_[j].center.u.D,candidate.D,dt/cells_[j].dx,weight);
                 if (!x.valid())
                     throw std::domain_error("SRHD conservative update produced invalid D*X. Reduce cfl.");
-                (void)material_.recover(candidate,x);
+                (void)material_.recover(candidate,x,Q);
                 x.store(output,idx);
-            } else (void)material_.recover(candidate);
+            } else (void)material_.recover(candidate,{},Q);
             output.store(idx,candidate);
             output.set_enuc(idx,start.enuc(idx));
         }
+    }
+    if (heat_) {
+        ++trial_.heat_stages;
+        if (inspect) inspect(Checkpoint::Heat);
     }
 }
 
 void Step::rotate() noexcept
 {
     static_assert(std::is_nothrow_swappable_v<FluidState>);
-    for (auto* block : order_) std::swap(block->fluid_state,block->state_scratch);
+    for (auto* block : order_) {
+        std::swap(block->fluid_state,block->state_scratch);
+        if (heat_) heat_->blocks[block->id].rotate();
+    }
 }
 
 void Step::advance(amr::AMRControl& mesh, double dt, bool adapt, const Inspection& inspect)

@@ -78,6 +78,9 @@ inline void ValidateControls(const SimConfig& c, int species_count = 0)
     scalar(o.initial_dt_frac, "ode_initial_dt_frac");
     const auto& d = c.physics.diffusion;
     scalar(d.diff_cfl, "diff_cfl");
+    if (c.physics.hydro_model == dispatch::HydroModelId::Srhd
+        && d.use_diffusion && d.use_thermal_diffusion)
+        scalar(d.sr_heat_relaxation_time, "sr_heat_relaxation_time");
     scalar(d.max_stages, "diff_max_stages");
     scalar(d.nu_visc, "nu_visc");
     scalar(d.alpha_therm, "alpha_therm");

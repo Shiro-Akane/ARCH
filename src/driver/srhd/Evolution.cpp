@@ -23,7 +23,7 @@
 namespace arch::srhd {
 namespace {
 
-io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, SrState model)
+io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, SrState model, const Step& step)
 {
     io::sr::Frame out;
     for (int id : mesh.tree->GetActiveBlocks()) {
@@ -36,7 +36,16 @@ io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, Sr
             const int idx = grid.GetIndex(i);
             const auto u = slot.load(idx);
             if (material.helm) out.composition.push_back(Fractions::load(slot,idx));
-            const auto v = material.helm ? material.recover(u,out.composition.back()) : material.recover(u);
+            const auto x = material.helm ? out.composition.back() : Fractions{};
+            const double Q = material.conducting() ? step.accepted_heat(id,i-grid.Is()) : 0;
+            const auto v = material.recover(u,x,Q);
+            if (material.conducting()) {
+                const auto kappa = material.coefficients(v,x).conductivity;
+                if (!std::isfinite(c*Q) || !(kappa>0) || !std::isfinite(kappa))
+                    throw std::runtime_error("Invalid SRHD heat flux or conductivity at publication.");
+                out.heat.push_back(Q);
+                out.conductivity.push_back(kappa);
+            }
             if (!std::isfinite(slot.enuc(idx)))
                 throw std::runtime_error("Non-finite ENUC in the SRHD output state.");
             out.cells.push_back(u);
@@ -47,7 +56,7 @@ io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, Sr
     return out;
 }
 
-void restore(amr::AMRControl& mesh, const SimConfig& cfg, SrState model, const io::sr::Frame& frame)
+void restore(amr::AMRControl& mesh, const SimConfig& cfg, SrState model, const io::sr::Frame& frame, Step& step)
 {
     const std::vector<std::uint32_t> inactive(frame.level.size());
     mesh.tree->LoadLeafGrid(cfg,frame.composition.empty() ? 0 : Fractions::count,
@@ -61,6 +70,7 @@ void restore(amr::AMRControl& mesh, const SimConfig& cfg, SrState model, const i
         const auto& grid = block.grid;
         const auto slot = model.write(block.fluid_state, grid.GetTotalSize());
         for (int i = grid.Is(); i < grid.Ie(); ++i, ++cell) {
+            if (cfg.physics.diffusion.use_diffusion) step.restore_heat(id,i-grid.Is(),frame.heat.at(cell));
             slot.store(grid.GetIndex(i), frame.cells.at(cell));
             slot.set_enuc(grid.GetIndex(i), frame.enuc.at(cell));
             if (!frame.composition.empty()) frame.composition.at(cell).store(slot,grid.GetIndex(i));
@@ -95,8 +105,8 @@ static void run_bound(const Material& material, std::string_view fingerprint,
         saved = io::sr::read(cfg, identity);
         for (std::size_t i=0; i<saved->frame.cells.size(); ++i) {
             const auto u = saved->frame.cells[i];
-            if (burn) (void)material.recover(u,saved->frame.composition.at(i));
-            else (void)material.recover(u);
+            const double Q=material.conducting() ? saved->frame.heat.at(i) : 0;
+            (void)material.recover(u,burn ? saved->frame.composition.at(i) : Fractions{},Q);
         }
         for (double rate : saved->frame.enuc)
             if (!std::isfinite(rate)) throw std::invalid_argument("Invalid SRHD restart ENUC.");
@@ -104,9 +114,9 @@ static void run_bound(const Material& material, std::string_view fingerprint,
     }
     const int capacity = cfg.grid.amr_max_blocks > 0 ? cfg.grid.amr_max_blocks : 10000;
     amr::AMRControl mesh(capacity, cfg.grid.dim);
-    Step step(cfg, material, model);
+    Step step(cfg, material, model, capacity);
     if (saved) {
-        restore(mesh, cfg, model, saved->frame);
+        restore(mesh, cfg, model, saved->frame,step);
         mesh.tree->ConfigureRefinementSpecies(cfg.amr,species);
         saved.reset();
     } else {
@@ -123,7 +133,7 @@ static void run_bound(const Material& material, std::string_view fingerprint,
     order.record(StartupEvent::Running);
     const auto publish = [&](bool plot, bool checkpoint) {
         if (!plot && !checkpoint) return;
-        const auto frame = snapshot(mesh, material, model);
+        const auto frame = snapshot(mesh, material, model,step);
         run.time = ctrl.t_current;
         run.step = ctrl.step_count;
         run.dt_old = run.step ? ctrl.dt_old : 0;
@@ -153,9 +163,13 @@ static void run_bound(const Material& material, std::string_view fingerprint,
                     && (ctrl.step_count+1) % cfg.amr.regrid_interval == 0;
                 step.advance(mesh, dt, adapt);
                 break;
-            } catch (const std::domain_error&) {
+            } catch (const std::domain_error& error) {
                 if (trial >= 12 || 0.5*dt < cfg.numerics.dt_min || !(ctrl.t_current+0.5*dt > ctrl.t_current))
                     throw;
+                if (retries==0)
+                    std::cerr << "[SRHD] First rejected trial at step " << ctrl.step_count+1
+                              << ", dt=" << dt << ". " << error.what()
+                              << " Retrying with half the time step.\n";
                 dt *= 0.5;
                 ctrl.dt_old = dt;
                 ++retries;
@@ -176,6 +190,14 @@ static void run_bound(const Material& material, std::string_view fingerprint,
                   << " accepted_substeps=" << stats.substeps << " rejected_substeps=" << stats.rejected_substeps
                   << " corrections=" << stats.iterations << " peak_release=" << stats.peak_release
                   << " worst_be_residual=" << stats.max_residual << " cache_hits=0\n";
+    if (material.conducting())
+        std::cout << "[SRHD] diffusion=sr_heat_rk2 heat_stages=" << stats.heat_stages
+                  << " heat_points=" << stats.heat_points << " heat_interfaces=" << stats.heat_interfaces
+                  << " min_conductivity=" << (stats.heat_points ? stats.min_conductivity : 0.)
+                  << " peak_face_heat_flux=" << stats.max_face_flux
+                  << " peak_conductivity=" << stats.conductivity << " peak_heat_flux=" << stats.max_heat_flux
+                  << " max_heat_speed=" << stats.max_heat_speed
+                  << " max_relaxation_cfl=" << stats.max_relaxation_cfl << "\n";
     std::cout << "[SRHD] Accepted steps=" << ctrl.step_count << " time=" << ctrl.t_current
               << " rejected=" << retries << " repairs=0\n";
 }

@@ -116,6 +116,16 @@ inline ConfigurationInput AnalyzeConfigurationInput(
             record.source_evidence.reset();
         }
     }
+    if (result.standard.hydro_model == dispatch::HydroModelId::Srhd
+        && dispatch::hydro_model_available(result.standard.hydro_model)) {
+        const auto* gravity = input_detail::get<std::string>(result.standard, "gravity_type");
+        if (gravity && (dispatch::ascii_iequals(*gravity, "self") || dispatch::ascii_iequals(*gravity, "external")))
+            result.standard.diagnostics.push_back({"gravity_type", "SRHD_GRAVITY_CONFLICT",
+                "Case '" + case_id + "' selects gravity_type=" + *gravity
+                + ". SRHD supports only flat, gravity-free 1D Cartesian cases. "
+                  "Keep hydro_model=newtonian for this case or choose a supported gravity-free input.",
+                parser.Locations("gravity_type")});
+    }
     result.diagnostics = result.standard.diagnostics;
     if (!registration)
         result.diagnostics.push_back({"case", "UNKNOWN_CASE",

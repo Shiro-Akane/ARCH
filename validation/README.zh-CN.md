@@ -20,6 +20,10 @@ python3 tools/validate_backend_results.py --manifest validation/backend/cases.js
 
 周期熵波在 $t=0.1$ 的精确平移有限体积均值用于检验 PCM、MUSCL 和 PPM 在 64、128、256 网格上的空间精度。256 网格 PPM 的 CPU、CUDA 密度 L1 误差均为 `9.73123e-10`。Sod 使用 Euler 精确 Riemann 解。平面 Sedov 在 $t=0.1$ 对照自相似解，要求密度和压力为正、激波位置误差至多三个网格，末两级 L1 收敛阶至少 0.5。守恒量和参考积分误差界为 `1e-10`。[输入](hydro/inputs) · [实测指标](hydro/metrics.csv) · [Sedov 参考](hydro/sedov_reference.py) · [独立时间积分参考](hydro/time_reference.py) · [Roe 通量参考](hydro/roe_reference.py)
 
+## 狭义相对论流体
+
+[CPU 验收](../docs/development/SrhdCpuAcceptance.zh-CN.md)覆盖理想气体、守恒网格迁移和恒星燃烧。一维热传导的独立参考与门槛见[热流方程和验收](../docs/development/SrhdHeatConduction.zh-CN.md)。[模型切换检查](../docs/development/SrhdSwitchAcceptance.zh-CN.md)给出 BurnGradient、同模型重启和 Studio 实读验证步骤。BOTH 构建中只有牛顿流体可用 CUDA。
+
 ## 扩散
 
 周期示踪组分的解析衰减解给出 $t=0.1$ 的组分扩散参考。RKL1、RKL2 输入均覆盖 64、128、256 网格。RKL2 在 256 网格的 CPU、CUDA L1 误差约为 `3.03238e-7`，末两级观测阶约 2.00005。两组均要求组分有界于 [0, 1]、L1 误差至多 `1e-5`、相对均值漂移至多 `1e-12`。RKL1 另要求 L∞ 误差至多 `1e-5`。RKL2 要求末两级 L1 收敛阶至少 1.8。CPU/CUDA 场对照的相对、绝对限差分别为 `5e-10`、`2e-12`。主机 `rkl_repair_weights` 检查阶段修复权重。设备构建注册的 `diffusion_rkl_parity` 检查设备执行。[输入](diffusion/inputs) · [实测指标](diffusion/metrics.csv) · [运行矩阵](backend/cases.json)

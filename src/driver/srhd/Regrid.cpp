@@ -63,6 +63,10 @@ void Step::prolong(const amr::Block& parent, int index, amr::Block& child)
         const int b = g.GetIndex(g.Is()+2*pair+1);
         output.store(a,values.lower.u);
         output.store(b,values.upper.u);
+        if (heat_) {
+            restore_heat(child.id,2*pair,heat_->cells[i].lower);
+            restore_heat(child.id,2*pair+1,heat_->cells[i].upper);
+        }
         if (mix_) {
             mix_->lower[i].store(output,a);
             mix_->upper[i].store(output,b);
@@ -83,11 +87,13 @@ void Step::restrict_parent(const amr::Block** children, amr::Block& parent)
         const auto& b = cells_[i+1];
         const int j = g.GetIndex(g.Is()+k);
         const auto u = restrict_pair(a.center.u,b.center.u);
+        const double Q = heat_ ? 0.5*(heat_->cells[i].Q+heat_->cells[i+1].Q) : 0;
         if (mix_) {
             const auto x = merge_fractions(mix_->cells[i],mix_->cells[i+1],a.center.u.D,b.center.u.D);
-            (void)material_.recover(u,x);
+            (void)material_.recover(u,x,Q);
             x.store(output,j);
-        } else (void)material_.recover(u);
+        } else (void)material_.recover(u,{},Q);
+        if (heat_) restore_heat(parent.id,k,Q);
         output.store(j,u);
         output.set_enuc(j, (a.center.u.D*a.enuc + b.center.u.D*b.enuc)/(2*u.D));
     }

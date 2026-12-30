@@ -287,6 +287,7 @@ private:
         assign(cfg.physics.diffusion.use_diffusion, "use_diffusion");
         assign(cfg.physics.diffusion.integrator, "diff_integrator");
         assign(cfg.physics.diffusion.diff_cfl, "diff_cfl");
+        assign(cfg.physics.diffusion.sr_heat_relaxation_time, "sr_heat_relaxation_time");
         assign(cfg.physics.diffusion.max_stages, "diff_max_stages");
 
         assign(cfg.physics.diffusion.use_thermal_diffusion, "use_thermal_diff");

@@ -451,14 +451,21 @@ BE_NR 将非线性收敛与时间精度分开：Newton 修正量先满足 ODE �
 
 `dt_init`、`dt_min`、`tstep_change_factor` 已登记为标准时间步控制项。`xc12` 等网络专用初始分数由所选网络的 setup 实现消费。
 
+### 切换流体模型
+
+[ModelSwitch.par](../simulation/BurnGradient/ModelSwitch.par) 是为 [BOTH 构建](guides/Build.zh-CN.md#流体模型与分段编译)准备的完整双用输入。在源码根目录运行 `build/linux-core/bin/ARCH BurnGradient simulation/BurnGradient/ModelSwitch.par`。保存好第一轮输出目录，再只把 `hydro_model = newtonian` 改成 `hydro_model = srhd`，从初态重新运行。Helmholtz、aprox13、BE_NR、DenseLU、热传导和 ENUC 加密均保留。示例中的弛豫时间用于测试。实际模拟需要按材料物理确定本征弛豫时间。
+
+本阶段 SRHD 限单进程 CPU、一维 Cartesian、HLL 配 Davis 波速、RK2。理想气体使用 `SrWave`，恒星物质使用 `BurnOneZone` 或 `BurnGradient`。热传导要求纯纵向运动，信号速度与稳定性还要用真实局部状态检查。自引力、外引力、NSE、激波抑制、黏性和组分扩散尚未开放给 SRHD。牛顿输入可继续使用原有组合。`auto` 会报告后端选择及原因。显式请求 SRHD CUDA 时，程序会在写输出前报告错误。
+
 ### 扩散
 
 | 键 | 类型 | 缺项策略 | 契约 |
 | --- | --- | --- | --- |
 | `use_diffusion` | bool | 必填 | 启用扩散模块 |
-| `diff_integrator` | string | 条件必填：扩散启用 | `RKL1` 或 `RKL2` |
-| `diff_cfl` | double | 条件必填：扩散启用 | RKL stage/step 选择所用比例 |
-| `diff_max_stages` | int | 默认：`256` | 限制 STS 多项式和宏步 |
+| `diff_integrator` | string | 扩散启用时必填 | 保留牛顿的 `RKL1` 或 `RKL2`。SRHD 自动使用耦合热传导，`sr_heat_rk2` 只出现在生效计划中 |
+| `sr_heat_relaxation_time` | double | SRHD 热传导必填 | 正的本征弛豫时间，单位秒，无缺省值。牛顿运行不使用 |
+| `diff_cfl` | double | 条件必填：扩散启用 | 控制牛顿 RKL 步长或含波速与弛豫的 SRHD 稳定上限 |
+| `diff_max_stages` | int | 默认：`256` | 限制牛顿 STS 多项式和宏步 |
 | `use_thermal_diff` | bool | 条件必填：扩散启用 | 热传导 |
 | `use_viscous_diff` | bool | 条件必填：扩散启用 | 动量扩散 |
 | `use_species_diff` | bool | 条件必填：扩散启用 | 组分扩散 |
@@ -944,11 +951,17 @@ Data/<requested field>       [block, z?, y?, x] 内部单元数组
 
 ### ARCH 检查点
 
+#### SRHD 文件
+
+SRHD 的 plot 文件含实验室系重子密度 `D`、动量密度 `SX/SY/SZ`、扣除 `D c²` 的能量密度 `TAU` 和洛伦兹因子 `W`。选填字段中 `DENS` 是本征密度，`ENER` 等于 `TAU`，`ENUC` 表示单位重子质量、单位实验室时间的结合能释放。传热时另写带符号的 `QHEAT`（erg/cm²/s）和 `KAPPA`（erg/cm/s/K）。v8 检查点把本征热通量除以光速后存入 `Q`，并写明布局和单位。续算要求模型、字段、EOS 与演化控制相符。切换流体方程须从初态开始。
+
+#### 牛顿检查点
+
 ARCH 检查点保存继续模拟所需的完整状态，两个后端共用读取器和写入器。
 读取器检查文件内部的格式标识及下述必需字段；不完整或不支持的输入会在恢复模拟
 之前被拒绝。
 
-当前 checkpoint 格式为 7；必需的 `boundary_identity` 保存面类型、算例／边界源码摘要及科学自定义参数。身份缺失或改变拒绝续算，绝对源码路径和后端选择不影响比较。边界收支从各次进程启动重新累计，详见[用户边界诊断](guides/UserBoundaries.zh-CN.md#后端诊断与重启)。
+牛顿 checkpoint 格式为 7；必需的 `boundary_identity` 保存面类型、算例／边界源码摘要及科学自定义参数。身份缺失或改变拒绝续算，绝对源码路径和后端选择不影响比较。边界收支从各次进程启动重新累计，详见[用户边界诊断](guides/UserBoundaries.zh-CN.md#后端诊断与重启)。
 
 属性包括 `checkpoint_version`、`time`、`step`、`chk_index`、`plt_index`、`dim`、`geometry`、`num_species`、`cells_per_block`、`dt_old`、`dt_burn`、`resume_after_regrid`、`eos_type`、`ideal_gamma`、`burn_enabled`、`active_network`、`nse_enabled`、`eos_table_path` 和 `eos_table_sha256`。checkpoint 中的 `eos_type` 记录已解析的规范策略（`ideal`、`helmholtz`、`tabular3d` 或 `tabular4d`），因此自动识别出的表 rank 属于 restart 身份，而不是沿用配置中的原始 `tabular` 拼写。燃烧关闭时 `active_network` 必须为 `none`。时间步字段分别恢复增长控制、下一宏步携带的燃烧限制及循环阶段，避免重复执行已完成的 regrid 或按步输出。表路径仅用于审计；兼容性按 SHA-256 内容身份判断，因此同一份表可以在不同安装位置之间移动。表加载器会在加载前后计算摘要，并将缓存 owner 绑定到该摘要；传给每次 checkpoint 的不可变身份描述的是 EOS owner 实际驻留的字节，而不是稍后重新读取路径的结果。
 

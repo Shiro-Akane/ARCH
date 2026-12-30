@@ -118,7 +118,8 @@ Json constraints(const ParameterDefinition& d) {
     if (key == "eos_coulomb_mult" || key == "refine_threshold" || key == "derefine_threshold") {
         out["min"] = 0; out["max"] = 1; out["minInclusive"] = true; out["maxInclusive"] = true;
     }
-    if (key == "sml_rho" || key == "min_eint" || key == "nseTempThreshold") {
+    if (key == "sml_rho" || key == "min_eint" || key == "nseTempThreshold"
+        || key == "sr_heat_relaxation_time") {
         out["min"] = 0; out["minInclusive"] = false;
     }
     if (key == "dt_max") {
@@ -157,6 +158,8 @@ Json unit_info(const std::string& key, const std::string& system = "cgs") {
         const auto unit = FieldUnit(field, system);
         return Json::object({{"unit", unit.empty() ? Json() : Json(unit)}, {"status", system == "unknown" ? "model-dependent" : "known"}});
     }
+    if (key == "sr_heat_relaxation_time")
+        return Json::object({{"unit", "s"}, {"status", "known"}});
     if (key == "tmax" || key == "plt_dt" || key == "chk_dt" || key == "dt_init" || key == "dt_min" || key == "dt_max")
         return Json::object({{"unit", system == "cgs" ? Json("s") : Json()}, {"status", system == "unknown" ? "model-dependent" : "known"}});
     if (key == "ode_atol")
@@ -226,6 +229,7 @@ Json standard_condition(const ParameterDefinition& d, bool applicability) {
     case C::CompositionFloor: deps = {"use_burn", "case:composition-floor-consumer"}; break;
     case C::Nse: deps = {"use_burn", "use_nse", "network_name"}; break;
     case C::Diffusion: deps = {"use_diffusion"}; break;
+    case C::SrHeat: deps = {"hydro_model", "use_diffusion", "use_thermal_diff"}; break;
     case C::Thermal: case C::Viscous: case C::Species:
         deps = {"use_diffusion", d.condition == C::Thermal ? "use_thermal_diff"
             : d.condition == C::Viscous ? "use_viscous_diff" : "use_species_diff",

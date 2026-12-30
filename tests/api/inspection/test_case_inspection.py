@@ -59,6 +59,9 @@ CASES = {
     'UserGravity': ('simulation/UserGravity/case.cpp', load('simulation/UserGravity/UserGravityCylinder.par')),
 }
 
+if os.environ.get("ARCH_TEST_SRHD") == "1":
+    CASES["SrWave"] = ("simulation/SrWave/SrWave.cpp", load("simulation/SrWave/SrWave.par"))
+
 class Inspection(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='arch-inspection-')

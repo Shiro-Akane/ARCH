@@ -21,6 +21,8 @@ struct Frame {
     std::vector<std::uint32_t> logical;
     std::vector<arch::srhd::SrConserved> cells;
     std::vector<double> enuc;
+    std::vector<double> heat;          // Q in erg/cm^3
+    std::vector<double> conductivity;  // derived for output only
     std::vector<arch::srhd::Fractions> composition;
     std::vector<arch::srhd::SrPrimitive> primitives; // derived, never serialized for restart
 };

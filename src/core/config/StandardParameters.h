@@ -29,7 +29,7 @@ enum class RequirementKind { Required, Conditional, Optional, Retired };
 enum class InputCondition {
     Always, Evolution, Axis1, Axis2, Axis3, Limiter, Roe, Hll,
     Ideal, Tabular, Helm, Network, Burn, TemperatureFloor, CompositionFloor,
-    Nse, Diffusion, Thermal, Viscous, Species, SelfGravity, ExternalGravity,
+    Nse, Diffusion, SrHeat, Thermal, Viscous, Species, SelfGravity, ExternalGravity,
     DynamicAmr, CurvatureAmr, JeansAmr, Restart
 };
 struct ParameterDefinition {
@@ -38,7 +38,7 @@ struct ParameterDefinition {
     RequirementKind requirement;
     InputCondition condition;
 };
-inline const std::array<ParameterDefinition, 99> standard_parameters{{
+inline const std::array<ParameterDefinition, 100> standard_parameters{{
 #define ARCH_STANDARD_PARAMETER(...) {__VA_ARGS__},
 #include "StandardParameterEntries.inc"
 #undef ARCH_STANDARD_PARAMETER

@@ -17,8 +17,8 @@ SPECIES = ("he4", "c12", "o16", "ne20", "mg24", "si28", "s32", "ar36",
            "ca40", "ti44", "cr48", "fe52", "ni56")
 
 
-def summary(target):
-    text = (target.parent / "stdout.log").read_text()
+def summary(target, *, working_directory=None):
+    text = ((working_directory or target.parent) / "stdout.log").read_text()
     stats = dict(re.findall(r"(\w+)=([+-]?[\d.]+(?:e[+-]?\d+)?)", text.split("[SRHD] faces=")[-1]))
     assert "repairs=0" in text
     return {k: float(v) for k, v in stats.items()}

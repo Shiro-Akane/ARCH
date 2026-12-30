@@ -64,6 +64,7 @@ ARCH_STANDARD_PARAMETER("ode_dt_fac_min", "float", "Network", PhysicsConfig{}.bu
 ARCH_STANDARD_PARAMETER("ode_initial_dt_frac", "float", "Network", PhysicsConfig{}.burn.odeconfig.initial_dt_frac, RequirementKind::Optional, InputCondition::Always)
 ARCH_STANDARD_PARAMETER("use_diffusion", "bool", "Diffusion", std::nullopt, RequirementKind::Required, InputCondition::Always)
 ARCH_STANDARD_PARAMETER("diff_integrator", "string", "Diffusion", std::nullopt, RequirementKind::Conditional, InputCondition::Diffusion)
+ARCH_STANDARD_PARAMETER("sr_heat_relaxation_time", "float", "Diffusion", std::nullopt, RequirementKind::Conditional, InputCondition::SrHeat)
 ARCH_STANDARD_PARAMETER("diff_cfl", "float", "Diffusion", std::nullopt, RequirementKind::Conditional, InputCondition::Diffusion)
 ARCH_STANDARD_PARAMETER("diff_max_stages", "int", "Diffusion", PhysicsConfig{}.diffusion.max_stages, RequirementKind::Optional, InputCondition::Always)
 ARCH_STANDARD_PARAMETER("use_thermal_diff", "bool", "Diffusion", std::nullopt, RequirementKind::Conditional, InputCondition::Diffusion)

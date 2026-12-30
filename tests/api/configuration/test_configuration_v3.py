@@ -104,7 +104,12 @@ class ConfigurationV3(unittest.TestCase):
     def test_schema(self):
         data = self.call(["--config-schema"])
         p = records(data)
-        self.assertEqual(len(p), 98)
+        self.assertEqual(len(p), 99)
+        heat = p["sr_heat_relaxation_time"]
+        self.assertIsNone(heat["allowedDefault"])
+        self.assertEqual(heat["requirement"]["kind"], "conditional")
+        self.assertEqual(heat["requirement"]["condition"]["dependencies"],
+                         ["hydro_model","use_diffusion","use_thermal_diff"])
         hydro = p["hydro_model"]
         self.assertEqual(hydro["allowedDefault"]["value"], "newtonian")
         self.assertEqual(hydro["requirement"]["kind"], "optional")

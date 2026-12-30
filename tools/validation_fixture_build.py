@@ -447,7 +447,9 @@ def checkpoint_link_dependencies(commands: str) -> list[str]:
         suffix = tokens[tokens.index("-o") + 2:]
         dependencies = []
         for flag in suffix:
-            if flag == "libarch_run_identity.a":
+            # The production fixture link already owns both project archives.
+            # Import only the external HDF5 dependencies from this test.
+            if flag in {"libarch_core.a", "libarch_run_identity.a"}:
                 continue
             if flag.startswith("-Wl,-rpath,") or flag in {"-lm", "-ldl", "-pthread"}:
                 dependencies.append(flag)

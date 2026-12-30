@@ -52,7 +52,7 @@ class ExecutionPreflight(unittest.TestCase):
         for text in [BASE, BASE.replace('\n', '\r\n')]:
             out = self.call(text)
             self.assertEqual(out['data'], dict(hydroModel='newtonian', requestedBackend='cpu', resolvedBackend='cpu',
-                                              linearSolver='none', fallbackReason=''))
+                                              linearSolver='none', diffusionIntegrator='none', fallbackReason=''))
 
     def test_hydro_model_preserves_explicit_choice_and_legacy_default(self):
         original = self.call(BASE)['data']

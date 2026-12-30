@@ -9,10 +9,12 @@
 #pragma once
 
 #include <functional>
+#include <limits>
 #include <memory>
 #include <vector>
 #include "amr/AMRControl.h"
 #include "driver/srhd/Host.h"
+#include "driver/srhd/HeatPool.h"
 #include "numerics/srhd/Reconstruction.h"
 
 namespace arch::srhd {
@@ -21,9 +23,12 @@ struct Statistics {
     long long faces{}, interfaces{}, limited{}, constant{}, regrids{}, refined{}, coarsened{};
     long long reaction_calls{}, skipped{}, substeps{}, rejected_substeps{}, iterations{};
     double dt_burn{1.e99}, peak_release{}, max_residual{};
+    long long heat_stages{}, heat_points{}, heat_interfaces{};
+    double min_conductivity{std::numeric_limits<double>::infinity()}, conductivity{};
+    double max_face_flux{}, max_heat_flux{}, max_heat_speed{}, max_relaxation_cfl{};
 };
 
-enum class Checkpoint { Reaction, Interface, Migration, Activated };
+enum class Checkpoint { Reaction, Interface, Heat, Migration, Activated };
 using Inspection = std::function<void(Checkpoint)>;
 
 class Step {
@@ -56,6 +61,11 @@ class Step {
         std::vector<Fractions> cells, lower, upper, flux;
     };
     std::unique_ptr<Mixture> mix_;
+    std::unique_ptr<HeatPool> heat_;
+    void prepare_heat(int i, double Q, const Fractions& x);
+    Hlle heat_face(int f, int count, const FaceState& a, const FaceState& b);
+    double heat_stage(int i, int count, double start, double dt, double weight);
+    const Fractions& face_x(int f, int count, bool right) const;
     void burn(amr::AMRControl&,double dt,bool first,const Inspection&);
 
     void gather(amr::AMRControl&, Slot);
@@ -69,7 +79,9 @@ class Step {
     void rotate() noexcept;
 
 public:
-    Step(const SimConfig&, const Material&, SrState);
+    Step(const SimConfig&, const Material&, SrState, int capacity=0);
+    double accepted_heat(int id, int k) const;
+    void restore_heat(int id, int k, double Q);
     double courant(amr::AMRControl&, double cfl);
     bool initial_pass(amr::AMRControl&, const Observer& observer = {}, const Inspection& inspect = {});
     void advance(amr::AMRControl&, double dt, bool adapt, const Inspection& inspect = {});

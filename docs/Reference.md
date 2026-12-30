@@ -431,6 +431,12 @@ Every `bool` parameter accepts `true` or `false` case-insensitively (for example
 `TRUE`, `False`, and `tRuE`). Numeric `0/1`, `on/off`, `yes/no`, partial matches,
 and any other spelling are rejected with the parameter name in the error.
 
+### Switching fluid models
+
+[ModelSwitch.par](../simulation/BurnGradient/ModelSwitch.par) is a complete, dual-use input for a [BOTH build](guides/Build.md#hydrodynamics-and-staged-compilation). From the source root, run `build/linux-core/bin/ARCH BurnGradient simulation/BurnGradient/ModelSwitch.par`. Save the first output directory separately before the second run. Edit only `hydro_model = newtonian` to `hydro_model = srhd` and start again from the initial state. The input keeps Helmholtz, aprox13, BE_NR, DenseLU, thermal conduction and ENUC refinement enabled. The relaxation time in the example is a test value. Choose a physical proper relaxation time for the material in a scientific run.
+
+SRHD here covers one process on CPU, 1D Cartesian geometry, HLL with Davis speeds and RK2. Use `SrWave` for an ideal gas or `BurnOneZone` and `BurnGradient` for the stellar mixture. Thermal transport requires longitudinal motion. Its signal speeds and stability are checked using the actual local state. Avoid self-gravity, external gravity, NSE, shock suppression, viscosity and species diffusion for these SRHD cases. Existing Newtonian inputs keep their solver choices. `auto` reports its resolution and an explicit SRHD CUDA request fails before output.
+
 ### Hydro numerics and execution
 
 | Key | Type | Missing-input policy | Contract |
@@ -616,9 +622,10 @@ network setup implementation.
 | Key | Type | Missing-input policy | Contract |
 | --- | --- | --- | --- |
 | `use_diffusion` | bool | Required | enables the diffusion module |
-| `diff_integrator` | string | Required: diffusion enabled | `RKL1` or `RKL2` |
-| `diff_cfl` | double | Required: diffusion enabled | fraction used in RKL stage/step selection |
-| `diff_max_stages` | int | Default: `256` | caps the STS polynomial and macro step |
+| `diff_integrator` | string | Required when diffusion is enabled | Retain `RKL1` or `RKL2` for Newtonian runs. SRHD resolves heat transport to coupled `sr_heat_rk2`, a read-only plan value. |
+| `sr_heat_relaxation_time` | double | Required for SRHD thermal conduction | Positive proper time in seconds. No default. Dormant for Newtonian runs. |
+| `diff_cfl` | double | Required: diffusion enabled | RKL step control or the SRHD bound including thermal signal speed and relaxation |
+| `diff_max_stages` | int | Default: `256` | caps the Newtonian STS polynomial and macro step |
 | `use_thermal_diff` | bool | Required: diffusion enabled | thermal conduction |
 | `use_viscous_diff` | bool | Required: diffusion enabled | momentum diffusion |
 | `use_species_diff` | bool | Required: diffusion enabled | composition diffusion |
@@ -1261,12 +1268,18 @@ in a plotting tool, use that name rather than assuming an `X_` prefix.
 
 ### ARCH checkpoint
 
+#### SRHD files
+
+SRHD plot files include `D` (lab baryon density), `SX/SY/SZ`, `TAU` (energy density minus `D c²`) and `W`. When requested, `DENS` is proper density, `ENER` is `TAU`, and `ENUC` is binding release per unit baryon mass and lab time. Conducting runs also write signed `QHEAT` in erg/cm²/s and `KAPPA` in erg/cm/s/K. The v8 checkpoint stores the proper flux divided by c as `Q`, with an explicit heat layout and unit. Restart requires matching model, field layout, EOS and trajectory controls. Never switch equations by reusing a checkpoint.
+
+#### Newtonian checkpoint
+
 An ARCH checkpoint contains the complete state needed to resume a simulation.
 Both backends use the same reader and writer. The reader checks the file's
 internal schema identifier and the required fields below; incomplete or
 unsupported input is rejected before restoring the simulation.
 
-Current checkpoint format is 7. Required `boundary_identity` records face types, case/callback source digests and scientific custom inputs; missing or changed identity rejects restart. Absolute source paths and backend choice do not affect compatibility. Boundary accounting restarts at process launch; see [boundary diagnostics](guides/UserBoundaries.md#backends-accounting-and-restart).
+Newtonian checkpoint format is 7. Required `boundary_identity` records face types, case/callback source digests and scientific custom inputs; missing or changed identity rejects restart. Absolute source paths and backend choice do not affect compatibility. Boundary accounting restarts at process launch; see [boundary diagnostics](guides/UserBoundaries.md#backends-accounting-and-restart).
 
 Attributes include `checkpoint_version`, `time`, `step`, `chk_index`,
 `plt_index`, `dim`, `geometry`, `num_species`, `cells_per_block`, `dt_old`,

@@ -24,6 +24,11 @@ using arch::srhd::SrConserved;
 constexpr int version = 8;
 constexpr char layout[] = "srhd-flat-1d-D-Sxyz-tau-X-ENUC-f64-v1";
 constexpr char stellar_layout[] = "srhd-1d-D-Sxyz-tau-ENUC-X-species-major-f64-aprox13-v1";
+constexpr char heat_unit[] = "proper-longitudinal-flux-over-c-erg-per-cm3";
+std::string layout_id(bool burn, bool heat)
+{
+    return std::string(burn ? stellar_layout : layout)+(heat ? "+Q-v1" : "");
+}
 constexpr char mass_reference[] = "timmes-baryon-helm-net-electrons-binding-v1";
 constexpr char energy[] = "total-minus-D-c2";
 constexpr std::pair<const char*, double SrConserved::*> components[] = {
@@ -92,7 +97,10 @@ void checkpoint(const SimConfig& cfg, const Frame& frame,
 {
     check_run(run);
     const bool burn = cfg.physics.burn.use_burn;
+    const bool heat = cfg.physics.diffusion.use_diffusion;
     constexpr int species = arch::srhd::Fractions::count;
+    if (frame.heat.size()!=(heat ? frame.cells.size() : 0))
+        throw std::invalid_argument("SRHD checkpoint heat extent is inconsistent with the active closure.");
     if (identity.species_names.size() != (burn ? species : 0)
         || frame.composition.size() != (burn ? frame.cells.size() : 0)
         || (burn && (!(run.dt_burn>0) || !std::isfinite(run.dt_burn))))
@@ -108,7 +116,7 @@ void checkpoint(const SimConfig& cfg, const Frame& frame,
     write_atomic_hdf5(name.str(), "SRHD checkpoint", [&](File& f) {
         f.createAttribute("checkpoint_version", version);
         f.createAttribute("hydro_model", std::string("srhd"));
-        f.createAttribute("layout", std::string(burn ? stellar_layout : layout));
+        f.createAttribute("layout", layout_id(burn,heat));
         f.createAttribute("energy_reference", std::string(energy));
         f.createAttribute("unit_system", std::string("cgs"));
         f.createAttribute("trajectory_sha256", trajectory(identity));
@@ -127,6 +135,10 @@ void checkpoint(const SimConfig& cfg, const Frame& frame,
             f.createDataSet(key, values);
         }
         f.createDataSet("ENUC", frame.enuc);
+        if (heat) {
+            f.createAttribute("heat_unit",std::string(heat_unit));
+            f.createDataSet("Q",frame.heat);
+        }
         if (burn) {
             f.createAttribute("species_count",species);
             f.createAttribute("mass_reference",std::string(mass_reference));
@@ -146,10 +158,11 @@ Resume read(const SimConfig& cfg, const PlotSourceIdentity& identity)
 {
     File f(cfg.io.restart_file, File::ReadOnly);
     const bool burn = cfg.physics.burn.use_burn;
+    const bool heat = cfg.physics.diffusion.use_diffusion;
     constexpr int species = arch::srhd::Fractions::count;
     if (scalar<int>(f, "checkpoint_version") != version || identity.hydro_model != "srhd"
         || scalar<std::string>(f, "hydro_model") != "srhd"
-        || scalar<std::string>(f, "layout") != (burn ? stellar_layout : layout)
+        || scalar<std::string>(f, "layout") != layout_id(burn,heat)
         || scalar<std::string>(f, "energy_reference") != energy
         || scalar<std::string>(f, "unit_system") != "cgs")
         throw std::runtime_error("Expected an SRHD v8 checkpoint with the same layout and CGS energy convention. "
@@ -193,6 +206,14 @@ Resume read(const SimConfig& cfg, const PlotSourceIdentity& identity)
         for (std::size_t i = 0; i < count; ++i) frame.cells[i].*member = values[i];
     }
     frame.enuc = field<double>(f, "ENUC", count);
+    if (heat) {
+        if (!f.hasAttribute("heat_unit") || scalar<std::string>(f,"heat_unit")!=heat_unit)
+            throw std::invalid_argument("SRHD restart is missing the proper heat flux unit.");
+        frame.heat = field<double>(f,"Q",count);
+        for (double value : frame.heat)
+            if (!std::isfinite(value)) throw std::invalid_argument("Invalid SRHD restart heat flux Q.");
+    } else if (f.exist("Q") || f.hasAttribute("heat_unit"))
+        throw std::invalid_argument("Unexpected heat flux in an adiabatic SRHD checkpoint.");
     if (burn) {
         const auto x = field<double>(f,"X",species*count);
         frame.composition.resize(count);

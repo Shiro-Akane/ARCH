@@ -252,6 +252,9 @@ std::string canonical_configuration_record(const SimConfig& config)
     record.add("physics.diffusion.nu_visc", config.physics.diffusion.nu_visc);
     record.add("physics.diffusion.alpha_therm", config.physics.diffusion.alpha_therm);
     record.add("physics.diffusion.D_spec", config.physics.diffusion.D_spec);
+    if (config.physics.hydro_model == arch::dispatch::HydroModelId::Srhd
+        && config.physics.diffusion.use_diffusion)
+        record.add("physics.diffusion.sr_heat_relaxation_time",config.physics.diffusion.sr_heat_relaxation_time);
     record.add("amr.lrefinemin", config.amr.lrefinemin);
     record.add("amr.lrefinemax", config.amr.lrefinemax);
     record.add("amr.regrid_interval", config.amr.regrid_interval);

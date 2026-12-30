@@ -68,6 +68,17 @@ test('model-aware preflight must agree with inspection, including missing identi
  assert.throws(()=>validateRunPreparation(reply('srhd'),expected),/hydrodynamic model/);
  model.resolvedValue='srhd';
  assert.equal(validateRunPreparation(reply('srhd'),expected).backend?.data?.hydroModel,'srhd');
+ const heat=reply('srhd');
+ Object.assign(heat.backend.data,{diffusionIntegrator:'sr_heat_rk2',heatRelaxationSeconds:1e-11});
+ assert.equal(validateRunPreparation(heat,expected).backend?.data?.heatRelaxationSeconds,1e-11);
+ for(const value of [0,-1,Infinity,NaN,undefined,'1']){
+  Object.assign(heat.backend.data,{heatRelaxationSeconds:value});
+  assert.throws(()=>validateRunPreparation(heat,expected),/selection/);
+ }
+ for(const diffusionIntegrator of ['rkl2',['none'],['sr_heat_rk2']]){
+  Object.assign(heat.backend.data,{diffusionIntegrator,heatRelaxationSeconds:undefined});
+  assert.throws(()=>validateRunPreparation(heat,expected),/selection/);
+ }
  const bad=reply('srhd');
  Object.assign(bad.backend.data,{requestedBackend:'cuda',resolvedBackend:'cuda'});
  assert.throws(()=>validateRunPreparation(bad,expected),/selection/);

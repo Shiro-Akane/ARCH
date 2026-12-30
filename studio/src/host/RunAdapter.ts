@@ -20,11 +20,12 @@ function validBuildHint(code:unknown,hint:unknown){
   (code==='KLU_NOT_BUILT'&&hint.option==='ARCH_ENABLE_KLU')||
   (code==='CUDSS_NOT_BUILT'&&hint.option==='ARCH_ENABLE_CUDSS');
 }
+const oneOf=(v:unknown,choices:readonly string[])=>typeof v==='string'&&choices.includes(v);
 export function validateExecutionPreflight(v:unknown,expected:{caseId:string;configRevision:string;requestId:string}):ExecutionPreflight{
- if(!record(v)||v.schemaVersion!=='1.0'||v.version!=='1'||v.kind!=='execution-preflight'||!['ok','error'].includes(String(v.status))||
+ if(!record(v)||v.schemaVersion!=='1.0'||v.version!=='1'||v.kind!=='execution-preflight'||!oneOf(v.status,['ok','error'])||
   !record(v.identity)||v.identity.caseId!==expected.caseId||v.identity.configRevision!==expected.configRevision||v.identity.requestId!==expected.requestId||
   !record(v.execution)||v.execution.meshConstruction!=='not_executed'||v.execution.timeStepping!=='not_executed'||
-  !Array.isArray(v.diagnostics)||v.diagnostics.length>128||v.diagnostics.some(d=>!record(d)||!['info','warning','error'].includes(String(d.severity))||
+  !Array.isArray(v.diagnostics)||v.diagnostics.length>128||v.diagnostics.some(d=>!record(d)||!oneOf(d.severity,['info','warning','error'])||
    (d.parameterKey!=null&&typeof d.parameterKey!=='string')||(d.remediation!==undefined&&d.severity!=='error')||!validBuildHint(d.code,d.remediation)||
    !text(d.code)||String(d.code).length>256||typeof d.message!=='string'||d.message.length>65536))
   throw new Error('Core execution preflight does not match the saved input.');
@@ -34,8 +35,12 @@ export function validateExecutionPreflight(v:unknown,expected:{caseId:string;con
   const d=v.data;
   if(!record(d)||(d.hydroModel!==undefined&&d.hydroModel!=='newtonian'&&d.hydroModel!=='srhd')||
    (d.hydroModel==='srhd'&&d.resolvedBackend!=='cpu')||
-   !['cpu','cuda','auto'].includes(String(d.requestedBackend))||!['cpu','cuda'].includes(String(d.resolvedBackend))||
-   !['none','denselu','sparseklu','cudss'].includes(String(d.linearSolver))||typeof d.fallbackReason!=='string'||d.fallbackReason.length>65536||
+   (d.diffusionIntegrator!==undefined&&!oneOf(d.diffusionIntegrator,d.hydroModel==='srhd'?['none','sr_heat_rk2']:['none','rkl1','rkl2']))||
+   (d.diffusionIntegrator==='sr_heat_rk2'
+    ? typeof d.heatRelaxationSeconds!=='number'||!Number.isFinite(d.heatRelaxationSeconds)||d.heatRelaxationSeconds<=0
+    : d.heatRelaxationSeconds!==undefined)||
+   !oneOf(d.requestedBackend,['cpu','cuda','auto'])||!oneOf(d.resolvedBackend,['cpu','cuda'])||
+   !oneOf(d.linearSolver,['none','denselu','sparseklu','cudss'])||typeof d.fallbackReason!=='string'||d.fallbackReason.length>65536||
    v.diagnostics.some(x=>record(x)&&x.severity==='error')||
    (d.requestedBackend!=='auto'&&(d.requestedBackend!==d.resolvedBackend||d.fallbackReason!==''))||
    (d.requestedBackend==='auto'&&((d.resolvedBackend==='cpu')!==!!d.fallbackReason)))

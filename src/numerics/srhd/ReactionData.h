@@ -17,6 +17,7 @@ struct ReactionResult {
     Fractions composition{};
     BurnOdeStatus status{BurnOdeStatus::Stalled};
     int attempted{}, accepted{}, rejected{}, iterations{};
+    double Q{};
     double release{}, dt_limit{1.e99}, proper_time{}, residual{};
     ARCH_INLINE explicit operator bool() const
     {

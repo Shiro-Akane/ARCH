@@ -5,6 +5,7 @@
 #include <sstream>
 #include "physics/eos/HelmEos.h"
 #include "numerics/srhd/Reaction.h"
+#include "numerics/srhd/HeatMixture.h"
 #include <stdexcept>
 #include "amr/AMRControl.h"
 #include "core/config/ConfigValidation.h"
@@ -13,9 +14,14 @@
 namespace arch::srhd {
 
 Material::Material(const SimConfig& config, const SpeciesManager& species, const HelmEosHostView* table)
-    : helm(table), minimum_density(config.numerics.sml_rho), minimum_energy(config.numerics.min_eint),
+    : transport(DiffFlux::make_diffusion_config_view(config)),
+      relaxation(config.physics.diffusion.sr_heat_relaxation_time),
+      helm(table), minimum_density(config.numerics.sml_rho), minimum_energy(config.numerics.min_eint),
       maximum_energy(config.numerics.max_eint)
 {
+    if (conducting() && (!(relaxation>0) || !std::isfinite(relaxation)
+        || !transport.use_thermal_diffusion || transport.use_species_diffusion || transport.use_viscous_diffusion))
+        throw std::invalid_argument("SRHD requires thermal transport alone with a positive sr_heat_relaxation_time in seconds.");
     if (helm) {
         if (species.count() != Fractions::count || helm->specs.count != Fractions::count
             || !config.physics.burn.use_burn || config.physics.burn.network_name != "aprox13")
@@ -67,6 +73,8 @@ SrPrimitive Material::initial(const PrimitiveData& data, double x, const Fractio
                 << data.u << ", " << data.v << ", " << data.w << ") cm/s.";
         throw std::invalid_argument(message.str());
     }
+    if (conducting() && (data.v!=0 || data.w!=0))
+        throw std::invalid_argument("SRHD heat transport requires both transverse velocities to be zero.");
     (void)recover(conserved(result.point),fractions);
     return result.point;
 }
@@ -78,23 +86,42 @@ Recovery Material::face(const SrPrimitive& v, const Fractions& x) const
 }
 
 ReactionResult Material::reaction(SrConserved u,const Fractions& x,double dt,
-                                   const BurnConfigView& cfg,BurnWorkspace& workspace) const
+                                   const BurnConfigView& cfg,BurnWorkspace& workspace,double Q) const
 {
     if (!helm) throw std::logic_error("SRHD reaction requires a Helmholtz table binding.");
-    return react(Stellar<HelmEosHostView>{*helm},u,x,dt,cfg,workspace);
+    const Stellar<HelmEosHostView> eos{*helm};
+    if (conducting()) return react(ReactingHeat<HelmEosHostView>{eos,transport,relaxation},
+                                   u,x,dt,cfg,workspace,Q);
+    return react(eos,u,x,dt,cfg,workspace);
 }
 
-Recovery Material::try_recover(SrConserved u, const Fractions& x) const
+HeatMaterial Material::coefficients(const SrPrimitive& v, const Fractions& x) const
 {
-    auto result = helm ? Stellar<HelmEosHostView>{*helm}.recover(u,x) : gas.recover(u);
+    return helm ? stellar_heat(Stellar<HelmEosHostView>{*helm},v,x,transport)
+                : ideal_heat(v,gas.cv,transport);
+}
+
+Recovery Material::try_recover(SrConserved u, const Fractions& x, double Q) const
+{
+    if (!conducting() && Q!=0) return {{},Failure::transport};
+    auto result = helm ? Stellar<HelmEosHostView>{*helm}.recover(u,x,Q)
+                       : conducting() ? recover_ideal_heat(gas,u,Q) : gas.recover(u);
+    if (result && conducting()) {
+        HeatPoint heat;
+        if (!heat.prepare(result.point,Q,coefficients(result.point,x),relaxation))
+            result.failure = Failure::transport;
+    }
     if (result && !within_limits(result.point))
         result.failure = Failure::limits;
     return result;
 }
 
-SrPrimitive Material::recover(SrConserved u, const Fractions& x) const
+SrPrimitive Material::recover(SrConserved u, const Fractions& x,double Q) const
 {
-    const auto result = try_recover(u,x);
+    const auto result = try_recover(u,x,Q);
+    if (result.failure == Failure::transport)
+        throw std::domain_error("SRHD heat transport requires zero transverse velocity, positive conductivity "
+            "and separated subluminal modes. Check sr_heat_relaxation_time (s), the material and Q.");
     if (result.failure == Failure::limits)
         throw std::domain_error("SRHD state violates sml_rho, min_eint or max_eint. "
                                 "Check the initial data and configured CGS limits. No floors were applied.");

@@ -4,7 +4,7 @@ Start with the [implementation ownership map](ImplementationOwnership.md). CPU a
 
 ## Find the implementation
 
-The [SRHD implementation and acceptance plan](SrhdImplementationPlan.zh-CN.md) covers model selection, build isolation, resource-aware CUDA builds in phase 2.5, Newtonian regression checks and Studio volume rendering.
+The [SRHD implementation and acceptance plan](SrhdImplementationPlan.zh-CN.md) covers model selection, build isolation, resource-aware CUDA builds in phase 2.5, Newtonian regression checks and Studio volume rendering. For qualification results, start with [Newtonian state access](SrhdStateAcceptance.zh-CN.md), [CPU SRHD and stellar matter](SrhdCpuAcceptance.zh-CN.md) [heat conduction](SrhdHeatConduction.zh-CN.md), [switching models](SrhdSwitchAcceptance.zh-CN.md) and [build and runtime checks](SrhdBuildAcceptance.zh-CN.md).
 
 | Area | Entry point | Relevant checks |
 | --- | --- | --- |
@@ -22,9 +22,11 @@ The [SRHD implementation and acceptance plan](SrhdImplementationPlan.zh-CN.md) c
 
 The changes based on [36babe080](https://github.com/Shiro-Akane/ARCH/commit/36babe080) and [c605abae8](https://github.com/Shiro-Akane/ARCH/commit/c605abae8) apply resource-aware Ninja scheduling to the existing CUDA targets. Keep the original archive order and the backend and driver completion barriers. With a later target split, assign each measured target to its pool at its new declaration and register the pools only once.
 
-The selected changes from [55416903c](https://github.com/Shiro-Akane/ARCH/commit/55416903c) provide [build and runtime diagnostics](../../src/api/docs/EXECUTION_PREFLIGHT_API.md) and defer CLI output setup until the boundary and execution checks pass. The entry point runs case setup once. Checkpoint loading and mesh initialization still follow output setup.
+[PR #37](https://github.com/Shiro-Akane/ARCH/pull/37) also took the [build and runtime diagnostics](../../src/api/docs/EXECUTION_PREFLIGHT_API.md) and output setup after preflight from [55416903c](https://github.com/Shiro-Akane/ARCH/commit/55416903c). That change on main retained Newtonian execution, effective configuration v1 and checkpoint v7. [PR #36](https://github.com/Shiro-Akane/ARCH/pull/36) only updated the Studio lockfile and license inventory.
 
-This integration leaves the Newtonian model, parameter catalog, effective configuration v1 and checkpoint v7 unchanged. Model selection, target separation, State contracts and Studio volume rendering remain separate work on `physics/srhd`. When integrating that branch, reconcile these shared changes before applying model-specific checks.
+### Model selection and state on `physics/srhd`
+
+[ace6b48a8](https://github.com/Shiro-Akane/ARCH/commit/ace6b48a8) merged those main changes into this branch. The model registry, State contracts, CPU SRHD implementation and Studio volume rendering remain on this branch. Keep the scheduling and preflight changes when integrating. The [solver entry](../../src/driver/SolverDispatch.cpp) opens output for a fresh Newtonian run after preflight and checks a restart before opening output. An SRHD run validates its initial state or restart before opening output.
 
 ## Verify a change
 

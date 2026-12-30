@@ -145,7 +145,7 @@ _CUDA_FOCUSED_LINK_OBJECT_CONSUMERS = {
         ("arch_cuda_backend_eos_helm", "arch_cuda_backend_eos_species",
          "arch_cuda_backend_eos_utils")),
     "arch_cuda_burn_controller_parity": (
-        ("tests/cuda/microphysics/burn/test_burn_controller_parity.cu", "src/core/config/compositioninput.cpp"),
+        ("tests/cuda/microphysics/burn/test_burn_controller_parity.cu",),
         ("arch_cuda_backend_eos_helm", "arch_cuda_backend_eos_species",
          "arch_cuda_backend_eos_utils")),
 }
@@ -1124,6 +1124,7 @@ def audit_tree(root: pathlib.Path):
                     declarations = [args[1:] for _, args in _cmake_commands(cmake_all, "add_executable")
                                     if args and args[0] == owner]
                     if (focused is None or tuple(objects) != focused[1]
+                            or (owner == "arch_cuda_burn_controller_parity" and "arch_core" not in arguments)
                             or declarations != [list(focused[0])]):
                         violations.append(
                             f"OBJECT files may enter only their canonical owner: {owner}")

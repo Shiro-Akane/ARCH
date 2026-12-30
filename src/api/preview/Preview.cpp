@@ -243,7 +243,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
                             control.tree->ConfigureRefinementSpecies(config.amr,specs);
                             problem->InitializeData(control, config, specs, {eos_id, config.physics.hydro_model,sr_material->helm});
                             srhd::Step step(config,*sr_material,srhd::SrState::bind(
-                                config.physics.hydro_model,dispatch::HydroModelId::Srhd,specs.count()));
+                                config.physics.hydro_model,dispatch::HydroModelId::Srhd,specs.count()),capacity);
                             for (int pass = 0; pass < config.amr.lrefinemax; ++pass) {
                                 check_time();
                                 bool changed = step.initial_pass(control,[&](const amr::AmrTree& tree) {

@@ -81,6 +81,21 @@ inline void require_configuration_identity_coverage(const IdentityFields& fields
     for(const auto* name:{"version","case.id","case.compiled-source","resolved-execution.version","backend",
         "flux","reconstruction","limiter","time","eos","network","ode","linear","diffusion","boundary-identity"})
         (void)identity_value(fields,name,'s');
+    const bool heat = identity_value(fields,"physics.hydro_model",'s')=="srhd"
+        && identity_value(fields,"physics.diffusion.use_diffusion",'b')=="1";
+    if (heat != (identity_value(fields,"diffusion",'s')=="sr_heat_rk2")
+        || heat != fields.contains("physics.diffusion.sr_heat_relaxation_time"))
+        throw std::invalid_argument("SRHD heat identity does not match its execution plan.");
+    if (heat) {
+        const auto& value = identity_value(fields,"physics.diffusion.sr_heat_relaxation_time",'d');
+        std::uint64_t bits{};
+        std::from_chars(value.data(),value.data()+value.size(),bits,16);
+        if (!(std::bit_cast<double>(bits)>0)
+            || identity_value(fields,"physics.diffusion.use_thermal_diffusion",'b')!="1"
+            || identity_value(fields,"physics.diffusion.use_viscous_diffusion",'b')!="0"
+            || identity_value(fields,"physics.diffusion.use_species_diffusion",'b')!="0")
+            throw std::invalid_argument("Invalid SRHD heat closure in effective configuration.");
+    }
     for(const auto* name:{"amr.refine_species_names","io.plot_species_names"}) {
         const auto& count=identity_value(fields,std::string(name)+".count",'i');
         std::int64_t n=0;std::from_chars(count.data(),count.data()+count.size(),n);

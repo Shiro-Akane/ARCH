@@ -8,6 +8,7 @@
 #pragma once
 
 #include "numerics/srhd/NuclearMass.h"
+#include "numerics/srhd/HeatTensor.h"
 
 namespace arch::srhd {
 
@@ -94,11 +95,14 @@ struct Stellar {
     // z = p/(D c^2), alpha = 1/W, s = S/(D c). The nested solve enforces
     // both energy and momentum at every pressure trial. The pressure residual
     // uses the exact thermal derivative along the energy constraint.
-    ARCH_HEAVY_INLINE Recovery recover(SrConserved u, const Fractions& x) const
+    ARCH_HEAVY_INLINE Recovery recover(SrConserved u, const Fractions& x, double Q = 0) const
     {
         if (!finite(u) || !(u.D > 0) || !x.valid()) return {};
-        const double sx = (u.sx/u.D)/c, sy = (u.sy/u.D)/c, sz = (u.sz/u.D)/c;
+        if (!math::isfinite(Q) || (Q!=0 && (u.sy!=0 || u.sz!=0))) return {};
+        const double relative = (u.sx-Q/c)/u.D;
+        const double sx = relative/c, sy = (u.sy/u.D)/c, sz = (u.sz/u.D)/c;
         const double s2 = sx*sx+sy*sy+sz*sz;
+        const double work = Q == 0 ? s2 : sx*(((u.sx+Q/c)/u.D)/c);
         const double y = (u.tau/u.D)/c2, h0 = 1+y;
         if (!(h0 > std::sqrt(s2)) || !math::isfinite(h0)) return {{},Failure::outside_domain};
         const double offset = nuclear_offset(x);
@@ -140,23 +144,23 @@ struct Stellar {
                 continue;
             }
             // Keep 1-alpha as beta^2/(1+alpha) in nonrelativistic flows.
-            const double thermal = (y + (b2/(1+alpha)-s2/H))*(c2/alpha) - offset;
+            const double thermal = (y + (b2/(1+alpha)-work/H))*(c2/alpha) - offset;
             const double t = temperature(rho,thermal,x,last_t);
             Thermodynamics a;
             if (!evaluate(rho,t,x,a)) return {{},Failure::eos,iteration};
             last_t = t;
             const double p = (a.p/u.D)/c2, f = p-z;
             if (std::abs(f) <= 2.e-12*p || H == h0+p) {
-                auto out = point(rho,(u.sx/u.D)/H,(u.sy/u.D)/H,(u.sz/u.D)/H,t,a,offset);
+                auto out = point(rho,relative/H,(u.sy/u.D)/H,(u.sz/u.D)/H,t,a,offset);
                 out.iterations = iteration;
                 if (!out) return out;
-                out.residual = perfect_fluid_residual(u,out.point);
+                out.residual = heat_residual(u,out.point,Q);
                 if (!(out.residual <= 2.e-9)) out.failure = Failure::residual;
                 return out;
             }
             if (f < 0) hi = z; else lo = z;
             const double da = b2/(alpha*H);
-            const double g = da*(1+((a.thermal+offset)+(a.p-t*a.dp_dt)/rho)/c2)-b2;
+            const double g = da*(1+((a.thermal+offset)+(a.p-t*a.dp_dt)/rho)/c2)-(work/H)/H;
             const double df = da*(a.dp_drho/c2) - (a.dp_dt/(rho*a.cv))*g-1;
             const double proposal = z - f/df;
             z = proposal > lo && proposal < hi && math::isfinite(proposal)

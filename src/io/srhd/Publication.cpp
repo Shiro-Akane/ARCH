@@ -50,6 +50,10 @@ void plot(const SimConfig& cfg, const amr::AMRControl& mesh, const Frame& frame,
         fields["SZ"].push_back(u.sz);
         fields["TAU"].push_back(u.tau);
         fields["W"].push_back(v.W);
+        if (cfg.physics.diffusion.use_diffusion) {
+            fields["QHEAT"].push_back(arch::srhd::c*frame.heat.at(i));
+            fields["KAPPA"].push_back(frame.conductivity.at(i));
+        }
         if (vars.rho) fields["DENS"].push_back(v.rho);
         if (vars.p) fields["PRES"].push_back(v.pressure);
         if (vars.temp) fields["TEMP"].push_back(v.temperature);
@@ -86,6 +90,10 @@ void plot(const SimConfig& cfg, const amr::AMRControl& mesh, const Frame& frame,
         if (key == "ENUC")
             info = {"erg/g/s", "scalar", "binding_release_per_baryon_mass_lab_time", "", "cell-average"};
         if (key == "W") info = {"1", "scalar", "lorentz_factor", "", "derived-from-cell-averages"};
+        if (key == "QHEAT")
+            info = {"erg/cm^2/s","cartesian","proper_longitudinal_heat_flux","","cell-average"};
+        if (key == "KAPPA")
+            info = {"erg/cm/s/K","scalar","proper_thermal_conductivity","","derived-from-cell-averages"};
         metadata.emplace(key, std::move(info));
     }
     std::ostringstream name;

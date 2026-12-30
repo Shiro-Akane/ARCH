@@ -372,8 +372,7 @@ target_link_libraries(arch_cuda_burn_policy_parity PRIVATE
     arch_cuda_backend_eos_utils
     arch_build_contract CUDA::cudart)
 add_executable(arch_cuda_burn_controller_parity
-    tests/cuda/microphysics/burn/test_burn_controller_parity.cu
-    src/core/config/CompositionInput.cpp)
+    tests/cuda/microphysics/burn/test_burn_controller_parity.cu)
 arch_configure_cuda_math_test(arch_cuda_burn_controller_parity)
 target_include_directories(arch_cuda_burn_controller_parity PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/simulation")
@@ -381,7 +380,7 @@ target_compile_definitions(arch_cuda_burn_controller_parity PRIVATE
     ARCH_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(arch_cuda_burn_controller_parity PRIVATE
     arch_cuda_backend_eos_helm arch_cuda_backend_eos_species
-    arch_cuda_backend_eos_utils arch_build_contract CUDA::cudart)
+    arch_cuda_backend_eos_utils arch_core CUDA::cudart)
 add_test(NAME burn_controller_parity COMMAND arch_cuda_burn_controller_parity)
 set_tests_properties(burn_controller_parity PROPERTIES SKIP_RETURN_CODE 77)
 add_executable(arch_cuda_network_derivative tests/cuda/microphysics/network/test_network_derivative.cu)

@@ -39,16 +39,18 @@ Json number(Count value) { return value ? Json(*value) : Json(); }
 }
 /** Count only the supplied mesh plan; no runtime configuration is constructed. */
 static Json ResourceCounts(int dim, const std::array<int, 3>& blocks, int maximum_level,
-                    int configured_capacity, int species_count) {
+                    int configured_capacity, int species_count, bool heat) {
     Count roots = RootBlockCount(dim, blocks);
     const auto padded = PaddedCells(dim);
-    const auto base_bytes = padded * 6 * 3 * 8;
+    const auto interior = amr::BLOCK_NX;
+    const auto extra = heat ? interior * 3LL * 8 : 0LL;
+    const auto base_bytes = padded * 6 * 3 * 8 + extra;
     const auto cells = amr::BLOCK_NX * (dim >= 2 ? amr::BLOCK_NY : 1) * (dim == 3 ? amr::BLOCK_NZ : 1);
     auto levels = Json::array();
     Count leaves = roots;
     for (int level = 0; level <= maximum_level; ++level) {
         const auto base = multiply(leaves, base_bytes);
-        const auto with_species = species_count < 0 ? Count{} : multiply(leaves, padded * (6LL + species_count) * 3 * 8);
+        const auto with_species = species_count < 0 ? Count{} : multiply(leaves, padded * (6LL + species_count) * 3 * 8 + extra);
         levels.push(Json::object({{"level", level}, {"fullDomainLeafBlocks", number(leaves)},
             {"activeCells", number(multiply(leaves, cells))}, {"baseStateBytes", number(base)},
             {"stateBytesIncludingSpecies", number(with_species)},
@@ -59,6 +61,7 @@ static Json ResourceCounts(int dim, const std::array<int, 3>& blocks, int maximu
     return Json::object({{"version", "1"}, {"scope", "one-global-domain; current single-process storage layout"},
         {"advisoryOnly", true}, {"unit", "byte"}, {"rootBlocks", number(roots)},
         {"dimension", dim}, {"paddedCellsPerBlock", padded}, {"stateSlots", 3}, {"baseArraysPerState", 6},
+        {"srHeatBytesPerBlock", number(Count{extra})},
         {"speciesCount", species_count < 0 ? Json() : Json(species_count)},
         {"configuredPoolCapacity", capacity}, {"poolPreallocatedBaseBytes", number(multiply(Count{capacity}, base_bytes))},
         {"levels", levels}, {"assumption", "entire domain refined to each listed level; not a local refinement prediction"},
@@ -68,7 +71,8 @@ static Json ResourceCounts(int dim, const std::array<int, 3>& blocks, int maximu
 /** Runtime callers share the same counting formulas as partial inspection. */
 Json AmrResourceMetadata(const SimConfig& c, int species_count) {
     return ResourceCounts(c.grid.dim, {c.grid.nblockx1, c.grid.nblockx2, c.grid.nblockx3},
-                          c.amr.lrefinemax, c.grid.amr_max_blocks, species_count);
+                          c.amr.lrefinemax, c.grid.amr_max_blocks, species_count,
+                          c.physics.hydro_model == dispatch::HydroModelId::Srhd && c.physics.diffusion.use_diffusion);
 }
 /** Answer a resource-estimate request without allocating the full simulation. */
 PreviewResponse EstimateAmrResources(const PreviewRequest& request) {
@@ -108,8 +112,10 @@ PreviewResponse EstimateAmrResources(const PreviewRequest& request) {
             return *result;
         };
         const int dim = value("nblockx3") > 0 ? 3 : value("nblockx2") > 0 ? 2 : 1;
+        const auto* diffusion=config::input_detail::get<bool>(input,"use_diffusion");
+        const bool heat=input.hydro_model==dispatch::HydroModelId::Srhd && diffusion && *diffusion;
         out["data"] = ResourceCounts(dim, {value("nblockx1"), value("nblockx2"), value("nblockx3")},
-                                    value("lrefinemax"), value("max_blocks"), -1);
+                                    value("lrefinemax"), value("max_blocks"), -1,heat);
         out["status"] = "ok";
         return SerializePreviewResponse(out, 0);
     } catch (const ConfigInputError& e) {

@@ -202,11 +202,32 @@ function sourceEvidence(file:InstanceType<typeof h5.File>){
   if((legacy&&cfg.has('physics.hydro_model'))||(model!=='newtonian'&&model!=='srhd')||
      (file.attrs.hydro_model&&scalar(file,'hydro_model')!==model))
    throw Error('Invalid hydrodynamic model in the formal configuration record.');
+  const heat=model==='srhd'&&cfg.get('physics.diffusion.use_diffusion')?.value==='1';
+  const time=cfg.get('physics.diffusion.sr_heat_relaxation_time');
+  if(heat!==(cfg.get('diffusion')?.value==='sr_heat_rk2')||heat!==Boolean(time))
+   throw Error('SRHD heat identity does not match its execution plan.');
+  if(heat&&(time?.type!=='d'||!(Buffer.from(time.value,'hex').readDoubleBE()>0)||
+     cfg.get('physics.diffusion.use_thermal_diffusion')?.value!=='1'||
+     cfg.get('physics.diffusion.use_species_diffusion')?.value!=='0'||
+     cfg.get('physics.diffusion.use_viscous_diffusion')?.value!=='0'))
+   throw Error('Invalid SRHD heat relaxation time or transport selection.');
   if(model==='srhd'){
    if(!file.attrs.hydro_model||scalar(file,'dim')!==1||scalar(file,'geometry')!=='cartesian'||
       scalar(file,'energy_reference')!=='total-minus-D-c2'||read('resolved_backend')!=='cpu')
     throw Error('Invalid hydrodynamic model or missing SRHD layout identity.');
    const data=group(file,'Data');
+   if(heat){
+    for(const [key,meaning,unit,basis,averaging] of [
+     ['QHEAT','proper_longitudinal_heat_flux','erg/cm^2/s','cartesian','cell-average'],
+     ['KAPPA','proper_thermal_conductivity','erg/cm/s/K','scalar','derived-from-cell-averages'],
+    ] as const){
+     const field=dataset(data,key),info=fieldDeclaration(field);
+     if(info?.meaning!==meaning||info.unit!==unit||info.basis!==basis||info.centering!=='cell'||
+        scalar(field,'averaging')!==averaging)
+      throw Error('Invalid SRHD heat field declaration for '+key);
+    }
+   }else if(data.keys().some(key=>key==='QHEAT'||key==='KAPPA'))
+    throw Error('Unexpected heat field in an SRHD plotfile without heat conduction.');
    for(const [key,meaning] of [['D','lab_baryon_mass_density'],['SX','momentum_density_component'],
        ['SY','momentum_density_component'],['SZ','momentum_density_component'],
        ['TAU','lab_energy_density_minus_D_c2'],['W','lorentz_factor']] as const)

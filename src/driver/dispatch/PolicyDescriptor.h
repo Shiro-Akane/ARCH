@@ -790,7 +790,8 @@ ParseResult<ExecutionPlanRequest> resolve_execution_plan(
             result.error = "unknown diffusion integrator";
             return result;
         }
-        result.value.diffusion_integrator = diffusion.value;
+        result.value.diffusion_integrator = config.physics.hydro_model == HydroModelId::Srhd
+            ? DiffusionIntegratorId::SrHeatRk2 : diffusion.value;
     }
     result.ok = true;
     return result;

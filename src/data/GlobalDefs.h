@@ -295,6 +295,7 @@ struct DiffusionConfig
     double nu_visc = 0.0;     ///< Constant kinematic viscosity (nu)
     double alpha_therm = 0.0; ///< Constant thermal diffusivity (alpha = k / (rho * cv))
     double D_spec = 0.0;      ///< Constant species diffusivity
+    double sr_heat_relaxation_time = 0.;  ///< Seconds. Zero marks an absent SR value.
 };
 
 struct PhysicsConfig

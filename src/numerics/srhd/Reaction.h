@@ -33,17 +33,19 @@ ARCH_HEAVY_INLINE void reaction_rates(const SrPrimitive& v, const Fractions& x,
 struct Endpoint {
     Fractions x;
     SrPrimitive v;
-    double residual;
+    double residual, Q;
 };
 
 template<class Closure>
 ARCH_HEAVY_INLINE bool backward_euler(const Closure& eos, SrConserved u,
                                       const Fractions& initial, double dt, const BurnConfigView& cfg,
-                                      BurnWorkspace& work, Endpoint& end, int& iterations)
+                                      BurnWorkspace& work, Endpoint& end, int& iterations,
+                                      double initial_Q = 0)
 {
     const auto& controls = cfg.odeconfig;
     end.x = initial;
-    auto recovered = eos.recover(u,end.x);
+    end.Q = initial_Q;
+    const auto recovered = eos.recover(u,end.x,initial_Q);
     if (!recovered || recovered.point.temperature < cfg.smallt) return false;
     end.v = recovered.point;
     for (int it=0; it<=controls.max_newton_iter; ++it) {
@@ -70,8 +72,14 @@ ARCH_HEAVY_INLINE bool backward_euler(const Closure& eos, SrConserved u,
             for (int k=0; k<reactions; ++k)
                 candidate.x[k] = end.x.x[k]+scale*work.correction[k];
             if (candidate.valid()) {
-                const auto trial = eos.recover(u,candidate);
+                double Q = initial_Q;
+                const auto trial = [&] {
+                    if constexpr (requires { eos.trial(u,initial,candidate,initial_Q,Q); })
+                        return eos.trial(u,initial,candidate,initial_Q,Q);
+                    else return eos.recover(u,candidate);
+                }();
                 if (trial && trial.point.temperature >= cfg.smallt) {
+                    end.Q = Q;
                     end.x = candidate;
                     end.v = trial.point;
                     admissible = true;
@@ -92,6 +100,10 @@ ARCH_INLINE double step_error(const Endpoint& full, const Endpoint& halves,
         return std::abs(a-b)/(controls.atol+controls.rtol*std::fmax(std::abs(a),std::abs(b)));
     };
     double value = error(full.v.temperature,halves.v.temperature);
+    if (full.Q != halves.Q) {
+        const double w = halves.v.rho*(c2+halves.v.energy)+halves.v.pressure;
+        value = std::fmax(value,error(full.Q/w,halves.Q/w));
+    }
     for (int k=0; k<reactions; ++k)
         value = std::fmax(value,error(full.x.x[k],halves.x.x[k]));
     return value;
@@ -102,12 +114,13 @@ ARCH_INLINE double step_error(const Endpoint& full, const Endpoint& halves,
 template<class Closure>
 ARCH_HEAVY_INLINE ReactionResult react(const Closure& eos, SrConserved u,
                                        const Fractions& initial, double interval,
-                                       const BurnConfigView& cfg, BurnWorkspace& work)
+                                       const BurnConfigView& cfg, BurnWorkspace& work, double initial_Q = 0)
 {
     ReactionResult result;
     result.composition = initial;
+    result.Q = initial_Q;
     if (!(interval >= 0) || !math::isfinite(interval)) return result;
-    const auto start = eos.recover(u,initial);
+    const auto start = eos.recover(u,initial,initial_Q);
     if (!start) {
         result.status = BurnOdeStatus::EosFailure;
         return result;
@@ -122,7 +135,7 @@ ARCH_HEAVY_INLINE ReactionResult react(const Closure& eos, SrConserved u,
     double elapsed = 0, dt = interval*std::fmin(1.,ctrl.initial_dt_frac);
     Fractions x = initial;
     double minimum_thermal = start.point.thermal;
-    double proper = 0;
+    double proper = 0, Q = initial_Q;
     while (elapsed < interval) {
         if (result.attempted >= ctrl.max_substeps) {
             result.status = BurnOdeStatus::MaxSubsteps;
@@ -132,15 +145,16 @@ ARCH_HEAVY_INLINE ReactionResult react(const Closure& eos, SrConserved u,
         if (!(elapsed+dt > elapsed) || !(0.5*dt > 0)) return result;
         ++result.attempted;
         Endpoint full{}, middle{}, end{};
-        const bool ok = backward_euler(eos,u,x,dt,cfg,work,full,result.iterations)
-            && backward_euler(eos,u,x,0.5*dt,cfg,work,middle,result.iterations)
-            && backward_euler(eos,u,middle.x,0.5*dt,cfg,work,end,result.iterations);
+        const bool ok = backward_euler(eos,u,x,dt,cfg,work,full,result.iterations,Q)
+            && backward_euler(eos,u,x,0.5*dt,cfg,work,middle,result.iterations,Q)
+            && backward_euler(eos,u,middle.x,0.5*dt,cfg,work,end,result.iterations,middle.Q);
         const double error = ok ? step_error(full,end,ctrl) : std::numeric_limits<double>::infinity();
         if (ok && error <= 1) {
             ++result.accepted;
             // Match the two accepted backward-Euler source evaluations.
             // This is the integrated weight used by the discrete reaction.
             proper += 0.5*dt*(1/middle.v.W+1/end.v.W);
+            Q = end.Q;
             x = end.x;
             minimum_thermal = std::fmin(minimum_thermal,std::fmin(middle.v.thermal,end.v.thermal));
             result.residual = std::fmax(result.residual,std::fmax(middle.residual,end.residual));
@@ -151,6 +165,7 @@ ARCH_HEAVY_INLINE ReactionResult react(const Closure& eos, SrConserved u,
         const double factor = error > 0 ? ctrl.dt_safe_factor/std::sqrt(error) : ctrl.dt_fac_max;
         dt *= std::fmax(ctrl.dt_fac_min,std::fmin(ctrl.dt_fac_max,factor));
     }
+    result.Q = Q;
     result.composition = x;
     result.proper_time = proper;
     result.release = nuclear_release(initial,x);

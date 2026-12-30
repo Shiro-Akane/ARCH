@@ -28,3 +28,9 @@ target_link_libraries(arch_srhd_stellar PRIVATE arch_driver_runtime arch_physics
 add_test(NAME srhd_stellar COMMAND arch_srhd_stellar
     "${CMAKE_CURRENT_SOURCE_DIR}/EOS_toolkit/tables/helmholtz/helm_table.dat")
 set_tests_properties(srhd_stellar PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+add_executable(arch_srhd_heat tests/host/srhd/test_srhd_heat.cpp)
+target_include_directories(arch_srhd_heat PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src" "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_srhd_heat PRIVATE arch_build_contract)
+add_test(NAME srhd_heat COMMAND arch_srhd_heat)

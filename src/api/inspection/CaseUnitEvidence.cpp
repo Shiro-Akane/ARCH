@@ -21,6 +21,14 @@ struct ReviewedCase { const char* source; const char* sha256; std::map<std::stri
 // Audited against built-in Setup/Init expressions, NOT inferred from scalar
 // observations. Re-review after source edits; never auto-refresh these hashes.
 const std::map<std::string, ReviewedCase> reviewed_cases{
+    {"SrWave", {"simulation/SrWave/SrWave.cpp", "07865046b1254de79cd211178e5f569f75af11065e1256d36ba969345db85e30", {
+        {"x_pos", "cm"}, {"amplitude", "1"},
+        {"rho_left", "g/cm^3"}, {"rho_right", "g/cm^3"},
+        {"p_left", "erg/cm^3"}, {"p_right", "erg/cm^3"},
+        {"u_left", "cm/s"}, {"u_right", "cm/s"},
+        {"v_left", "cm/s"}, {"v_right", "cm/s"},
+        {"w_left", "cm/s"}, {"w_right", "cm/s"},
+    }}},
     {"Sod", {"simulation/Sod/Sod.cpp", "e136ff315078dbedba8c79c1a9b4889a3ca3484132693ba3870a4bde27b89104", {
         {"x_pos", "cm"},
         {"rho_left", "g/cm^3"},

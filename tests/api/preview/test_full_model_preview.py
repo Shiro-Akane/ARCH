@@ -67,7 +67,7 @@ class FullInitialPreview(unittest.TestCase):
                 data = response["data"]
                 self.assertEqual(data["sampling"]["shape"], [2]*dim)
                 self.assertEqual(data["sampling"]["count"], 2**dim)
-                self.assertEqual(len(data["fields"]), 5+dim)
+                self.assertEqual(len(data["fields"]), 8 if case=="SrWave" else 5+dim)
                 self.assertEqual(len(data["axes"]), dim)
                 self.assertEqual(response["state"]["species"], inspected["state"]["species"])
                 fields = {f["key"]: f["values"] for f in data["fields"]}

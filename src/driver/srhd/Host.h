@@ -8,6 +8,8 @@
 #include <functional>
 #include <type_traits>
 #include "numerics/srhd/ReactionData.h"
+#include "numerics/srhd/HeatRate.h"
+#include "numerics/diffusion/DiffusionTypes.h"
 
 #include "data/UserTypes.h"
 #include "numerics/srhd/Ideal.h"
@@ -22,6 +24,9 @@ namespace arch::srhd {
 
 struct Material {
     Ideal gas{};
+    DiffFlux::DiffusionConfigView transport;
+    double relaxation{};
+    bool conducting() const { return transport.use_diffusion; }
     const HelmEosHostView* helm;
     double minimum_density, minimum_energy, maximum_energy;
     Material(const SimConfig&, const SpeciesManager&, const HelmEosHostView* table = nullptr);
@@ -41,10 +46,11 @@ struct Material {
             && point.thermal <= maximum_energy;
     }
     Recovery face(const SrPrimitive& trial,const Fractions& fractions) const;
-    Recovery try_recover(SrConserved u, const Fractions& fractions = {}) const;
-    SrPrimitive recover(SrConserved u, const Fractions& fractions = {}) const;
+    HeatMaterial coefficients(const SrPrimitive&, const Fractions&) const;
+    Recovery try_recover(SrConserved u, const Fractions& fractions = {}, double Q = 0) const;
+    SrPrimitive recover(SrConserved u, const Fractions& fractions = {}, double Q = 0) const;
     ReactionResult reaction(SrConserved u, const Fractions& x, double dt,
-                            const BurnConfigView&, BurnWorkspace&) const;
+                            const BurnConfigView&, BurnWorkspace&, double Q = 0) const;
 };
 
 void populate(amr::AMRControl& control, const SimConfig& config, const SpeciesManager& species,

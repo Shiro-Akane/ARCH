@@ -4,9 +4,18 @@
 
 本计划覆盖单进程 CPU、CUDA 和 Studio。MPI 单独验收。遵循[实现所有权](ImplementationOwnership.md)、[配置契约](ConfigurationContractPlan.zh-CN.md)、[数值验收标准](CudaReleaseStandard.md)和[验证模块](../../validation/README.md)。
 
-第 4–7 步的方程、预设门槛、验证入口和逐步实测结果见 [SRHD 的 CPU 验收](SrhdCpuAcceptance.zh-CN.md)。下文保留原始设计和待验收组合。
+## 分支进度与验收入口
 
-## 1　建议定下的三件事
+| 已完成范围 | 查阅位置 |
+|---|---|
+| 0–2.5　基线、构建选择、预检与调度 | [主线拆分记录](README.md)。主线单独接收了构建调度与预检改进。模型选择留在本分支 |
+| 3　牛顿状态读写 | [内存布局、CPU 和 CUDA 对照](SrhdStateAcceptance.zh-CN.md) |
+| 4–6　SRHD 单块、多块、AMR 和燃烧 | [方程、误差预算与实际范围](SrhdCpuAcceptance.zh-CN.md) |
+| 7　纵向热传导与模型切换 | [热流方程及检验](SrhdHeatConduction.zh-CN.md)、[一行切换验收](SrhdSwitchAcceptance.zh-CN.md)、[构建与性能](SrhdBuildAcceptance.zh-CN.md) |
+
+本分支已验证单进程、一维 Cartesian CPU 范围的第 7 步。第一次使用见[参数参考](../Reference.zh-CN.md#切换流体模型)。下面第 1–7 节说明设计取舍，保留基线调用关系。第 8 节是逐项放行条件。阶段编号与本文节号相互独立。
+
+## 1　设计约束
 
 1. **每次运行只选一种方程，每个状态槽只持有一份主量。** 保留现有 Block、AMR 树、Driver 调度和内存布局。方程拥有守恒量、原始量恢复、特征速度、通量、允许状态与源项写回。微物理接收局域物质状态。CPU 在运行或批次入口分派，CUDA 在 kernel 启动前分派。
 2. **将编译集合与运行选择分开。** 新建构建目录默认只编牛顿，另有仅 SRHD、两者兼有。默认牛顿保留当前全部合法组合和用户扩展。双模型的新增成本由 SR 受支持的组合决定。编译能力表、解析词表和实际链接的入口各有用途。
@@ -146,26 +155,7 @@ $$
 
 保留 [Linux](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/README.zh-CN.md#L31-L35)、[Windows](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/README.zh-CN.md#L52-L57) 的简单三步流程。沿用 [现有平台与后端预设](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/CMakePresets.json#L65-L108)、[构建并行度](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/CMakePresets.json#L206-L265) 及 [依赖准备](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/cmake/dependencies/Prepare.cmake#L5-L22)。新增一个 CMake 缓存枚举 `ARCH_HYDRO_MODELS`，允许 NEWTONIAN、SRHD、BOTH。新目录缺省 NEWTONIAN。非法值配置期报错。已配置目录保留显式选择。不要把模型再乘进每个平台、桌面、CUDA preset 名称。
 
-**当前已经可用的 Linux 默认命令**，未来保持不变。
-
-```bash
-cmake -DARCH_PROFILE=linux-core -P cmake/dependencies/Prepare.cmake
-cmake --preset linux-core
-cmake --build --preset linux-core
-```
-
-**以下为实施后的示例，当前 main 尚未实现该选项。** 首次只编 SRHD 时，准备依赖之后把第二行改为下列命令，第三行照旧。首次双模型用 BOTH。
-
-```bash
-cmake --preset linux-core -DARCH_HYDRO_MODELS=SRHD
-```
-
-已编好单一模型，后续需要两者时，在工具链、依赖、生成器和后端不变的原构建目录执行以下两步。当前例子从项目根目录操作。
-
-```bash
-cmake -S . -B build/linux-core -DARCH_HYDRO_MODELS=BOTH
-cmake --build build/linux-core --target ARCH --parallel 1
-```
+按[构建指南](../guides/Build.zh-CN.md#流体模型与分段编译)准备依赖，保留原有三步流程。仅 SRHD 使用 `cmake --preset linux-core -DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_CUDA=OFF`。已有单模型目录可以重新配置为 BOTH，再构建 ARCH。需要暂停时可先完成 `arch_hydro_common`。每次改变选择都应核对实际链接和算例注册，见[分段构建验收](SrhdBuildAcceptance.zh-CN.md)。
 
 仅 build 不能增加未配置的能力。切换平台或 CUDA 工具链使用对应的 Prepare 和 preset、独立目录。发布完整安装还要更新安装产物。扩容优先复用不变对象，允许重新生成注册、身份、受依赖影响的对象与最终 LTO 链接。记录实际重编清单。无需运行时加载插件。若要在不同时间分批预编重对象，可再开放模型对象目标，最终必须链接 ARCH 并复核二进制后才宣布可用。
 
@@ -197,26 +187,22 @@ cmake --build build/linux-core --target ARCH --parallel 1
 
 [现有命令表](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/src/api/ApplicationContract.h#L19-L33) 已有 `--config-schema`、`--inspect-config`、`--list-cases`、`--preview-capabilities` 和 `--check-run`。[check-run](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/src/api/inspection/ExecutionPreflight.cpp#L72-L100) 成功返回后端、线代和回退原因，异常统一为 RUN_PREFLIGHT_FAILED。建议保留统一 diagnostics 数组和严重级别，在新版契约上补结构化错误。构建时从模型描述生成“本产品识别的选项”和“当前实际链接的入口”。后者由二进制自报，[CMake 摘要](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/cmake/project/CapabilitySummary.cmake#L1-L15) 仅作为配置时提示。
 
-所有用户可见的诊断与修复指引使用英文，说明请求值、当前可用范围和下一步。拟议的输出片段如下。命令只在能确定受信任的构建目录和生成器时生成，示例对应前节 Linux 构建。
+下列片段来自本分支仅牛顿构建对 `BurnGradient` 的实际预检。错误以英文指出缺项和重编方式。`build` 是示例目录。使用预设时保持原工具链，改为相应目录。模型缺项与未实现的物理组合要分开处理。
 
 ```json
 {
-  "diagnostics": [{
-    "severity": "error",
-    "code": "HYDRO_MODEL_NOT_BUILT",
-    "parameterKey": "hydro_model",
-    "requested": "srhd",
-    "compiled": ["newtonian"],
-    "message": "This ARCH executable only includes Newtonian hydrodynamics. Select BOTH to add SRHD and retain Newtonian support.",
-    "remediation": {
-      "option": "ARCH_HYDRO_MODELS",
-      "value": "BOTH",
-      "configureArgs": ["cmake", "-S", ".", "-B", "build/linux-core", "-DARCH_HYDRO_MODELS=BOTH"],
-      "buildArgs": ["cmake", "--build", "build/linux-core", "--target", "ARCH", "--parallel", "1"]
+  "diagnostics": [
+    {
+      "code": "HYDRO_MODEL_NOT_COMPILED",
+      "message": "This binary was built without SRHD. Reconfigure from the source root with cmake -S . -B build -DARCH_HYDRO_MODELS=BOTH and run cmake --build build --target ARCH. For SRHD alone use -DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_CUDA=OFF.",
+      "parameterKey": "hydro_model",
+      "severity": "error"
     }
-  }]
+  ]
 }
 ```
+
+[模型策略](../../src/core/policy/HydroModel.h)区分未编入的 `HYDRO_MODEL_NOT_COMPILED` 和拼写错误 `UNKNOWN_HYDRO_MODEL`。本阶段的模型提示在消息中给出。未来若提供结构化重编操作，须由受信任的本地构建配置确定目录和参数。下表保留后续交互的设计条件。
 
 | 用户遇到的情况 | 处理 |
 |---|---|
@@ -226,7 +212,7 @@ cmake --build build/linux-core --target ARCH --parallel 1
 | 缺单位、EOS 数据、物理参数或回调 | 标注参数、条件、预期单位、资产或回调来源。缺表与缺编译能力分别处理 |
 | 科学身份、状态版本或模型不符 | 指出冲突项。允许回到原二进制或原模型续算或从初态另起，不覆盖旧结果 |
 
-**Studio 交互。** [参数面板](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/src/components/ParameterPanel/StandardCatalog.tsx#L38-L54) 让用户先选模型再看生效组合，保留未选的牛顿配置、自由文本和自定义参数。展示“可直接切换 / 需要重编 / 缺参数 / 当前不支持”，允许查看全部冲突和精确差异。[已有构建识别](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/existingBuildProfile.ts#L63-L85) 与 [本地构建配置](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/localBuildProfile.ts#L11-L22) 加入模型集合与身份。通过 [Configure](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/configureRunner.ts#L125-L133) → [Build](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/buildRunner.ts#L208-L215) → 新二进制能力探测 → [准备复验](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/runPreparation.ts#L160-L169) 更新状态。后端生成受控参数数组，GUI 显示操作并由用户触发，不执行诊断中的任意字符串。构建失败、旧进程仍在使用旧文件或二进制未更新时明确显示旧能力。切换模型、案例或构建使旧预览和预检失效。
+**Studio 后续交互。** [参数面板](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/src/components/ParameterPanel/StandardCatalog.tsx#L38-L54) 让用户先选模型再看生效组合，保留未选的牛顿配置、自由文本和自定义参数。展示“可直接切换 / 需要重编 / 缺参数 / 当前不支持”，允许查看全部冲突和精确差异。[已有构建识别](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/existingBuildProfile.ts#L63-L85) 与 [本地构建配置](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/localBuildProfile.ts#L11-L22) 加入模型集合与身份。通过 [Configure](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/configureRunner.ts#L125-L133) → [Build](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/buildRunner.ts#L208-L215) → 新二进制能力探测 → [准备复验](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/studio/host/runPreparation.ts#L160-L169) 更新状态。后端生成受控参数数组，GUI 显示操作并由用户触发，不执行诊断中的任意字符串。构建失败、旧进程仍在使用旧文件或二进制未更新时明确显示旧能力。切换模型、案例或构建使旧预览和预检失效。
 
 ## 7　Ray-tracing 可以跟初期工作并行
 
@@ -295,4 +281,8 @@ cmake --build build/linux-core --target ARCH --parallel 1
 
 ---
 
-**首批变更边界**　先交付第 0–2 步的基线、模型身份、诊断和构建隔离，另行并行交付 R1。第 2.5 步先完成构建调度和牛顿对照，再进入状态读写契约与最小 SR 闭环。整套牛顿分类、AMR 事务和用户组合能力持续作为对照。把第 7 步通过作为“只改一行可保留核燃烧和热传导”的发布条件。
+## 下一步的边界
+
+下一项是第 8 步。先用同一组理想气体状态、波速、通量、恢复和失败条件验收设备侧单块，再扩展 AMR、恒星物质和热流。按后端配置常驻池和临时工作区，数学函数保持同源。每次只开放经过同端重启和跨端对照的组合。当前 BOTH 中的 CUDA 资格只覆盖牛顿求解器。
+
+多维、曲线坐标、组分扩散、黏性、引力和 GRHD 都需要各自的物理定义与验收。Studio 的 R1 初态显示、离线文件审计、运行中追踪和相对论辐射输运按第 7 节分别登记。第 9 步还需完成发布平台矩阵。

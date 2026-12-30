@@ -31,7 +31,7 @@ struct SrPrimitive {
 };
 
 enum class Failure : unsigned char {
-    none, invalid_input, superluminal, outside_domain, eos, iteration, residual, limits
+    none, invalid_input, superluminal, outside_domain, eos, iteration, residual, limits, transport
 };
 
 inline const char* failure_reason(Failure reason)
@@ -44,6 +44,7 @@ inline const char* failure_reason(Failure reason)
     case Failure::eos: return "equation of state failure";
     case Failure::iteration: return "iteration limit";
     case Failure::residual: return "conservative round-trip error";
+    case Failure::transport: return "invalid longitudinal heat law or signal spectrum";
     case Failure::limits: return "configured density or energy bounds exceeded";
     }
     return "unrecognized failure";
