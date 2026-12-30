@@ -18,6 +18,7 @@
 #include "interface/ProblemGenerator.h"
 #include "io/chk/CheckpointCompatibility.h"
 #include "io/srhd/Publication.h"
+#include "physics/eos/eosdispatch.h"
 
 namespace arch::srhd {
 namespace {
@@ -34,7 +35,8 @@ io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, Sr
         for (int i = grid.Is(); i < grid.Ie(); ++i) {
             const int idx = grid.GetIndex(i);
             const auto u = slot.load(idx);
-            const auto v = material.recover(u);
+            if (material.helm) out.composition.push_back(Fractions::load(slot,idx));
+            const auto v = material.helm ? material.recover(u,out.composition.back()) : material.recover(u);
             if (!std::isfinite(slot.enuc(idx)))
                 throw std::runtime_error("Non-finite ENUC in the SRHD output state.");
             out.cells.push_back(u);
@@ -48,7 +50,8 @@ io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, Sr
 void restore(amr::AMRControl& mesh, const SimConfig& cfg, SrState model, const io::sr::Frame& frame)
 {
     const std::vector<std::uint32_t> inactive(frame.level.size());
-    mesh.tree->LoadLeafGrid(cfg, 0, frame.level, frame.logical, inactive, inactive);
+    mesh.tree->LoadLeafGrid(cfg,frame.composition.empty() ? 0 : Fractions::count,
+                            frame.level,frame.logical,inactive,inactive);
     std::size_t row = 0, cell = 0;
     for (int id : mesh.tree->GetActiveBlocks()) {
         auto& block = mesh.pool->GetBlock(id);
@@ -60,13 +63,15 @@ void restore(amr::AMRControl& mesh, const SimConfig& cfg, SrState model, const i
         for (int i = grid.Is(); i < grid.Ie(); ++i, ++cell) {
             slot.store(grid.GetIndex(i), frame.cells.at(cell));
             slot.set_enuc(grid.GetIndex(i), frame.enuc.at(cell));
+            if (!frame.composition.empty()) frame.composition.at(cell).store(slot,grid.GetIndex(i));
         }
     }
 }
 
 } // namespace
 
-void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runtime,
+static void run_bound(const Material& material, std::string_view fingerprint,
+             ProblemGenerator& problem, const config::RuntimeConfiguration& runtime,
             const dispatch::ExecutionPreflight& preflight, dispatch::StartupOrder& order,
             const std::function<void()>& open_output)
 {
@@ -77,8 +82,9 @@ void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runti
     const auto model = SrState::bind(cfg.physics.hydro_model, plan.hydro_model, species.count());
     if (preflight.backend.resolved_backend != dispatch::ComputeBackend::Cpu)
         throw std::logic_error("SRHD execution requires the CPU binding.");
-    const Material material(cfg, species);
-    const auto provenance = io::inspect_checkpoint_provenance(cfg, species, plan.eos, false, "none", false);
+    const bool burn = cfg.physics.burn.use_burn;
+    const auto provenance = io::make_checkpoint_provenance(cfg,species,plan.eos,burn,
+        burn ? cfg.physics.burn.network_name : "none",false,fingerprint);
     auto identity = config::make_plot_source_identity(cfg, provenance, plan, preflight.backend.resolved_backend);
     identity.run_id = core::new_run_identity();
     order.record(StartupEvent::Constructed);
@@ -87,7 +93,11 @@ void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runti
     std::optional<io::sr::Resume> saved;
     if (cfg.io.restart) {
         saved = io::sr::read(cfg, identity);
-        for (const auto& u : saved->frame.cells) (void)material.recover(u);
+        for (std::size_t i=0; i<saved->frame.cells.size(); ++i) {
+            const auto u = saved->frame.cells[i];
+            if (burn) (void)material.recover(u,saved->frame.composition.at(i));
+            else (void)material.recover(u);
+        }
         for (double rate : saved->frame.enuc)
             if (!std::isfinite(rate)) throw std::invalid_argument("Invalid SRHD restart ENUC.");
         run = saved->run;
@@ -95,15 +105,17 @@ void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runti
     const int capacity = cfg.grid.amr_max_blocks > 0 ? cfg.grid.amr_max_blocks : 10000;
     amr::AMRControl mesh(capacity, cfg.grid.dim);
     Step step(cfg, material, model);
-    mesh.tree->ConfigureRefinementSpecies(cfg.amr,species);
     if (saved) {
         restore(mesh, cfg, model, saved->frame);
+        mesh.tree->ConfigureRefinementSpecies(cfg.amr,species);
         saved.reset();
     } else {
         mesh.tree->InitRootGrid(cfg, species.count());
-        problem.InitializeData(mesh, cfg, species, {plan.eos, plan.hydro_model});
+        mesh.tree->ConfigureRefinementSpecies(cfg.amr,species);
+        problem.InitializeData(mesh,cfg,species,{plan.eos,plan.hydro_model,material.helm});
         for (int pass = 0; pass < cfg.amr.lrefinemax; ++pass)
             if (!step.initial_pass(mesh)) break;
+        run.dt_burn = 1.e99;
     }
     order.record(StartupEvent::Allocated);
     SimulationController ctrl(cfg, run);
@@ -127,14 +139,14 @@ void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runti
         }
     };
     if (ctrl.should_write_initial_output()) publish(true, true);
-    ctrl.print_header(false, false);
+    ctrl.print_header(burn,false);
     int retries = 0;
     while (!ctrl.is_finished()) {
         bool plt, chk;
         ctrl.check_io(plt, chk);
         publish(plt, chk);
         const double hydro = step.courant(mesh, cfg.numerics.cfl);
-        double dt = ctrl.sync_dt(ctrl.calculate_next_dt(hydro, 1e99));
+        double dt = ctrl.sync_dt(ctrl.calculate_next_dt(hydro,run.dt_burn));
         for (int trial = 0; ; ++trial) {
             try {
                 const bool adapt = cfg.amr.lrefinemax > 0
@@ -150,7 +162,8 @@ void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runti
             }
         }
         ctrl.advance(dt);
-        ctrl.print_step(dt, hydro, 0, 0, false, false);
+        run.dt_burn = step.statistics().dt_burn;
+        ctrl.print_step(dt,hydro,run.dt_burn,0,burn,false);
     }
     if (ctrl.step_count > run.step) publish(true, true);
     const auto& stats = step.statistics();
@@ -158,8 +171,28 @@ void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runti
               << " regrids=" << stats.regrids << " refined=" << stats.refined
               << " coarsened=" << stats.coarsened << " limited=" << stats.limited
               << " constant=" << stats.constant << "\n";
+    if (burn)
+        std::cout << "[SRHD] reaction_calls=" << stats.reaction_calls << " skipped=" << stats.skipped
+                  << " accepted_substeps=" << stats.substeps << " rejected_substeps=" << stats.rejected_substeps
+                  << " corrections=" << stats.iterations << " peak_release=" << stats.peak_release
+                  << " worst_be_residual=" << stats.max_residual << " cache_hits=0\n";
     std::cout << "[SRHD] Accepted steps=" << ctrl.step_count << " time=" << ctrl.t_current
               << " rejected=" << retries << " repairs=0\n";
+}
+
+void evolve(ProblemGenerator& problem, const config::RuntimeConfiguration& runtime,
+            const dispatch::ExecutionPreflight& preflight, dispatch::StartupOrder& order,
+            const std::function<void()>& open_output)
+{
+    // One table owner and a checked digest cover initialization, recovery,
+    // burning and publication. The borrowed view never escapes this scope.
+    const auto& cfg = runtime.config();
+    const auto& species = runtime.species();
+    EOSDispatcher::dispatch_eos(preflight.plan.eos,cfg,species,
+        [&](const auto& eos, std::string_view fingerprint) {
+            const Material material(cfg,species,Material::borrow_helm(eos));
+            run_bound(material,fingerprint,problem,runtime,preflight,order,open_output);
+        });
 }
 
 } // namespace arch::srhd

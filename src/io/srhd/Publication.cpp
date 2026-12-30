@@ -1,6 +1,7 @@
 /** Pack the same native grid and formal producer metadata as the Newtonian writer. */
 #include "io/srhd/Publication.h"
 
+#include <algorithm>
 #include <iomanip>
 #include <map>
 #include <sstream>
@@ -17,6 +18,7 @@ void plot(const SimConfig& cfg, const amr::AMRControl& mesh, const Frame& frame,
     const auto& blocks = mesh.tree->GetActiveBlocks();
     if (identity.hydro_model != "srhd" || !identity.formal || frame.level.size() != blocks.size()
         || frame.cells.size() != blocks.size()*amr::BLOCK_NX
+        || frame.composition.size() != (identity.species_names.empty() ? 0 : frame.cells.size())
         || frame.primitives.size() != frame.cells.size() || frame.enuc.size() != frame.cells.size())
         throw std::invalid_argument("Incomplete SRHD Plotfile snapshot or producer identity.");
     PlotNativeGrid native;
@@ -57,7 +59,22 @@ void plot(const SimConfig& cfg, const amr::AMRControl& mesh, const Frame& frame,
         if (vars.w) fields["VELZ"].push_back(v.vz);
         if (vars.enuc) fields["ENUC"].push_back(frame.enuc[i]);
     }
+    if (!frame.composition.empty()) {
+        if (identity.species_names.size()!=arch::srhd::Fractions::count)
+            throw std::invalid_argument("Wrong species identity for SRHD Plotfile.");
+        for (int k=0; k<arch::srhd::Fractions::count; ++k) {
+            const auto& key = identity.species_names[k];
+            if (!vars.species && !std::any_of(cfg.io.plot_species_names.begin(),
+                    cfg.io.plot_species_names.end(),[&](const auto& name) {
+                        return arch::dispatch::ascii_iequals(name,key);
+                    })) continue;
+            metadata.emplace(key,plot_species_metadata());
+            auto& values = fields[key];
+            for (const auto& x : frame.composition) values.push_back(x.x[k]);
+        }
+    }
     for (const auto& [key, values] : fields) {
+        if (metadata.contains(key)) continue;
         auto info = plot_field_metadata(key, true);
         info.averaging = "derived-from-cell-averages";
         if (key == "D") info = {"g/cm^3", "scalar", "lab_baryon_mass_density", "", "cell-average"};
@@ -66,6 +83,8 @@ void plot(const SimConfig& cfg, const amr::AMRControl& mesh, const Frame& frame,
             info = {"g/cm^2/s", "cartesian", "momentum_density_component", "", "cell-average"};
         if (key == "TAU" || key == "ENER")
             info = {"erg/cm^3", "scalar", "lab_energy_density_minus_D_c2", "", "cell-average"};
+        if (key == "ENUC")
+            info = {"erg/g/s", "scalar", "binding_release_per_baryon_mass_lab_time", "", "cell-average"};
         if (key == "W") info = {"1", "scalar", "lorentz_factor", "", "derived-from-cell-averages"};
         metadata.emplace(key, std::move(info));
     }

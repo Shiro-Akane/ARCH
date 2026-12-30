@@ -265,9 +265,9 @@ constexpr std::string_view capability_name(BackendCapabilityCode code) noexcept
     case BackendCapabilityCode::SrhdCpuOnly:
         return "SRHD is qualified on CPU only. Select compute_backend=cpu or auto.";
     case BackendCapabilityCode::SrhdCombination:
-        return "SRHD requires a 1D Cartesian mesh, ideal gas, solver=HLL, "
-               "reconstruct=pcm or plm, time_integrator=rk2, and periodic, outflow or reflecting faces. "
-               "Gravity, burning and diffusion have no SRHD binding in this build.";
+        return "SRHD requires 1D Cartesian, solver=HLL, reconstruct=pcm or plm, time_integrator=rk2, "
+               "and periodic, outflow or reflecting faces. Select ideal without reactions, or "
+               "helmholtz with aprox13, BE_NR, DenseLU, use_nse=false. Gravity and diffusion are unavailable.";
     case BackendCapabilityCode::UnsupportedDimension: return "dimension unsupported";
     case BackendCapabilityCode::UnsupportedRootTopology: return "root topology unsupported";
     case BackendCapabilityCode::UnsupportedAmr: return "AMR unsupported";
@@ -301,18 +301,22 @@ inline CapabilityResult query_support(
 
     if (cpu_plan.hydro_model == HydroModelId::Srhd) {
         using Code = BackendCapabilityCode;
+        const bool gas = !requirements.burn && requirements.species_count == 0
+            && cpu_plan.eos == EosId::Ideal && cpu_plan.network == NetworkId::None
+            && cpu_plan.ode_solver == OdeSolverId::None && cpu_plan.linear_solver == LinearSolverId::None;
+        const bool stellar = requirements.burn && requirements.species_count == 13
+            && cpu_plan.eos == EosId::Helmholtz && cpu_plan.network == NetworkId::Aprox13
+            && cpu_plan.ode_solver == OdeSolverId::BeNr && cpu_plan.linear_solver == LinearSolverId::DenseLu;
         const bool supported = requirements.dimension == 1
             && requirements.geometry == GeometryId::Cartesian
-            && !requirements.burn && !requirements.diffusion && !requirements.use_nse
-            && requirements.gravity == GravityId::None && requirements.species_count == 0
+            && (gas || stellar) && !requirements.diffusion && !requirements.use_nse
+            && requirements.gravity == GravityId::None
             && !(requirements.boundary_features & (boundary_bit(BoundaryFeature::User)
                                                | boundary_bit(BoundaryFeature::Unknown)))
-            && cpu_plan.eos == EosId::Ideal && cpu_plan.flux == FluxId::Hll
+            && cpu_plan.flux == FluxId::Hll
             && (cpu_plan.reconstruction == ReconstructionId::Pcm
                 || cpu_plan.reconstruction == ReconstructionId::Muscl)
             && cpu_plan.time_integrator == TimeIntegratorId::Rk2
-            && cpu_plan.network == NetworkId::None && cpu_plan.ode_solver == OdeSolverId::None
-            && cpu_plan.linear_solver == LinearSolverId::None
             && cpu_plan.diffusion_integrator == DiffusionIntegratorId::None;
         return {supported, false, supported ? Code::Supported : Code::SrhdCombination, Code::SrhdCpuOnly};
     }

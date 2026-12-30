@@ -27,6 +27,7 @@ struct SrPrimitive {
     double energy;       // specific, excluding the fixed reference rest mass
     double sound2;       // adiabatic sound speed squared divided by c^2
     double W;
+    double thermal;      // EOS energy before the mass offset, for thermal controls
 };
 
 enum class Failure : unsigned char {

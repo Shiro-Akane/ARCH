@@ -27,12 +27,19 @@ boundary::ResolvedUserBoundaries ResolveEvolutionBoundaries(
         if (!ascii_iequals(config.physics.gravity.type, "none"))
             throw std::invalid_argument("SRHD cannot use Newtonian gravity. Select gravity_type=none "
                 "only for a gravity-free case. Self-gravitating cases require hydro_model=newtonian.");
-        if (problem.RegisteredName() != "SrWave")
+        const auto& burn = config.physics.burn;
+        const auto& name = problem.RegisteredName();
+        if (name != "SrWave" && name != "BurnGradient" && name != "BurnOneZone")
             throw std::invalid_argument("Case '" + problem.RegisteredName()
-                + "' has no SRHD initial-state contract. Select SrWave or a compatible Newtonian build.");
+                + "' has no SRHD initial-state contract. Select SrWave, BurnGradient, BurnOneZone or a compatible Newtonian build.");
+        if ((name == "SrWave") != !burn.use_burn)
+            throw std::invalid_argument("Use SrWave without burning, or BurnOneZone or BurnGradient with burning.");
+        if (burn.use_burn && (burn.use_nse || burn.use_shock_burn_limiter))
+            throw std::invalid_argument("SRHD aprox13 requires use_nse=false and use_shock_burn_limiter=false. "
+                                        "NSE projection and shock suppression have no relativistic closure.");
         if (config.numerics.hll_roe_wave_speed)
             throw std::invalid_argument("SRHD requires hll_wave_speed=davis for relativistic HLLE signal bounds.");
-        if (!(config.physics.gamma > 1 && config.physics.gamma <= 2))
+        if (!burn.use_burn && !(config.physics.gamma > 1 && config.physics.gamma <= 2))
             throw std::invalid_argument("SRHD requires 1 < gamma <= 2 for its ideal gas.");
         if (config.amr.refine_on_vorticity || config.amr.refine_on_div_v
             || config.amr.refine_on_entropy || config.amr.refine_on_jeans)

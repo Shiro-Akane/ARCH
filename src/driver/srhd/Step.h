@@ -9,6 +9,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <vector>
 #include "amr/AMRControl.h"
 #include "driver/srhd/Host.h"
@@ -18,9 +19,11 @@ namespace arch::srhd {
 
 struct Statistics {
     long long faces{}, interfaces{}, limited{}, constant{}, regrids{}, refined{}, coarsened{};
+    long long reaction_calls{}, skipped{}, substeps{}, rejected_substeps{}, iterations{};
+    double dt_burn{1.e99}, peak_release{}, max_residual{};
 };
 
-enum class Checkpoint { Interface, Migration, Activated };
+enum class Checkpoint { Reaction, Interface, Migration, Activated };
 using Inspection = std::function<void(Checkpoint)>;
 
 class Step {
@@ -46,6 +49,14 @@ class Step {
     std::vector<Traces> edges_;
     std::vector<SrConserved> faces_;
     Statistics accepted_, trial_;
+    // Empty for an ideal fluid. There is one linear workspace per serial
+    // executor, never a matrix per grid point.
+    struct Mixture {
+        BurnWorkspace work;
+        std::vector<Fractions> cells, lower, upper, flux;
+    };
+    std::unique_ptr<Mixture> mix_;
+    void burn(amr::AMRControl&,double dt,bool first,const Inspection&);
 
     void gather(amr::AMRControl&, Slot);
     Stencil stencil(int i) const;

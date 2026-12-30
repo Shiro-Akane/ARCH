@@ -18,6 +18,7 @@ Step::Step(const SimConfig& cfg, const Material& material, SrState model)
               == dispatch::ReconstructionId::Muscl),
       root_dx_((cfg.grid.x1_max-cfg.grid.x1_min)/cfg.grid.nblockx1/n)
 {
+    if (material_.helm) mix_ = std::make_unique<Mixture>();
     if (cfg.grid.dim != 1 || !(root_dx_ > 0) || !std::isfinite(root_dx_))
         throw std::invalid_argument("Invalid SRHD line geometry.");
     if (cfg.amr.lrefinemax && cfg.amr.regrid_interval < 1)
@@ -38,6 +39,12 @@ void Step::gather(amr::AMRControl& mesh, Slot slot)
     offset_.resize(ids.size());
     const int count = static_cast<int>(ids.size())*n;
     cells_.resize(count+2);
+    if (mix_) {
+        mix_->cells.resize(count+2);
+        mix_->lower.resize(count+1);
+        mix_->upper.resize(count+1);
+        mix_->flux.resize(count+1);
+    }
     std::uint64_t expected = 0;
     int j = 1;
     for (const auto* block : order_) {
@@ -51,12 +58,18 @@ void Step::gather(amr::AMRControl& mesh, Slot slot)
         for (int k = g.Is(); k < g.Ie(); ++k, ++j) {
             const int idx = g.GetIndex(k);
             const auto u = input.load(idx);
-            cells_[j] = {{u, material_.recover(u)}, dx, input.enuc(idx)};
+            if (mix_) mix_->cells[j] = Fractions::load(input,idx);
+            cells_[j] = {{u, mix_ ? material_.recover(u,mix_->cells[j]) : material_.recover(u)},
+                         dx, input.enuc(idx)};
         }
     }
     if (expected != (std::uint64_t(cfg_.grid.nblockx1) << cfg_.amr.lrefinemax))
         throw std::logic_error("SRHD leaf partition does not span the configured domain.");
     using enum dispatch::BoundaryFeature;
+    if (mix_) {
+        mix_->cells[0] = mix_->cells[left_ == Periodic ? count : 1];
+        mix_->cells[count+1] = mix_->cells[right_ == Periodic ? 1 : count];
+    }
     cells_[0] = cells_[left_ == Periodic ? count : 1];
     cells_[count+1] = cells_[right_ == Periodic ? 1 : count];
     if (left_ == Reflecting) cells_[0].center = reflect(cells_[0].center);
@@ -71,38 +84,46 @@ Stencil Step::stencil(int i) const
 Step::Traces Step::traces(int i, double fraction)
 {
     const auto& m = cells_[i].center;
-    if (fraction == 0.5) {
-        if (!linear_) return {m,m};
-        const auto distances = stencil(i);
-        auto face = [&](double factor) {
-            const auto p = distances.extrapolate(
-                cells_[i-1].center.v,m.v,cells_[i+1].center.v,factor);
-            return material_.gas.primitive(p.rho,p.vx,p.vy,p.vz,p.pressure);
-        };
-        for (int reduction = 0; reduction < 12; ++reduction) {
-            const auto a = face(-fraction), b = face(fraction);
-            if (a && b && material_.within_limits(a.point) && material_.within_limits(b.point)) {
-                if (reduction) ++trial_.limited;
-                return {{conserved(a.point),a.point},{conserved(b.point),b.point}};
+    const auto constant = [&] {
+        if (mix_) mix_->lower[i] = mix_->upper[i] = mix_->cells[i];
+        return Traces{m,m};
+    };
+    const bool faces = fraction == 0.5;
+    if (faces && !linear_) return constant();
+    const auto distances = stencil(i);
+    const auto delta = distances.increment(cells_[i-1].center.u,m.u,cells_[i+1].center.u);
+    const auto dx = mix_ ? distances.slope(mix_->cells[i-1],mix_->cells[i],mix_->cells[i+1])
+                         : Fractions{};
+    // Both traces must be admissible at the same scale. Face slopes are
+    // primitive, child averages use the conserved parent and D*X.
+    for (int reduction=0; reduction<12; ++reduction) {
+        Traces values;
+        auto side = [&](double factor,FaceState& out) {
+            if (!faces) out.u = m.u + factor*delta;
+            if (!faces && !(out.u.D>0)) return false;
+            Fractions x;
+            if (mix_) {
+                x = displaced(mix_->cells[i],dx,faces ? factor : factor*m.u.D/out.u.D);
+                if (!x.valid()) return false;
+                (factor < 0 ? mix_->lower : mix_->upper)[i] = x;
             }
-            fraction *= 0.5;
-        }
-        ++trial_.constant;
-        return {m,m};
-    }
-    auto delta = fraction*stencil(i).increment(cells_[i-1].center.u,m.u,cells_[i+1].center.u);
-    // One scaling for both children and all fields preserves the parent mean.
-    for (int reduction = 0; reduction < 12; ++reduction) {
-        const auto low = m.u-delta, high = m.u+delta;
-        const auto a = material_.try_recover(low), b = material_.try_recover(high);
-        if (a && b) {
+            auto recovered = faces
+                ? material_.face(distances.extrapolate(cells_[i-1].center.v,m.v,
+                                                       cells_[i+1].center.v,factor),x)
+                : material_.try_recover(out.u,x);
+            if (!recovered || !material_.within_limits(recovered.point)) return false;
+            out.v = recovered.point;
+            if (faces) out.u = conserved(out.v);
+            return true;
+        };
+        if (side(-fraction,values.lower) && side(fraction,values.upper)) {
             if (reduction) ++trial_.limited;
-            return {{low,a.point},{high,b.point}};
+            return values;
         }
-        delta = 0.5*delta;
+        fraction *= 0.5;
     }
     ++trial_.constant;
-    return {m,m};
+    return constant();
 }
 
 double Step::courant(amr::AMRControl& mesh, double cfl)
@@ -126,6 +147,7 @@ void Step::stage(amr::AMRControl& mesh, Slot current, Slot destination, double d
     for (int f = 0; f <= count; ++f) {
         if (f == count && right_ == Periodic) {
             faces_[f] = faces_[0];
+            if (mix_) mix_->flux[f] = mix_->flux[0];
             continue;
         }
         const auto a = f > 0 ? edges_[f].upper : left_ == Periodic ? edges_[count].upper
@@ -135,7 +157,14 @@ void Step::stage(amr::AMRControl& mesh, Slot current, Slot destination, double d
         // Synchronous 1D reflux: the coarse face uses exactly the fine face's
         // flux, before division by each leaf width. No second rounding of a
         // coarse prediction, and no flux register survives a stage or retry.
-        faces_[f] = hlle(a,b);
+        const auto fan = bounds(waves(a.v),waves(b.v));
+        faces_[f] = fan.solve(a.u,b.u,flux(a.u,a.v),flux(b.u,b.v));
+        if (mix_) {
+            const auto& x = f > 0 ? mix_->upper[f] : left_ == Periodic
+                          ? mix_->upper[count] : mix_->lower[1];
+            const auto& y = f < count ? mix_->lower[f+1] : mix_->upper[count];
+            mix_->flux[f] = partial_flux(a,b,x,y,fan,faces_[f].D);
+        }
         ++trial_.faces;
         if (cells_[f].dx != cells_[f+1].dx) {
             ++trial_.interfaces;
@@ -145,13 +174,21 @@ void Step::stage(amr::AMRControl& mesh, Slot current, Slot destination, double d
     int j = 1;
     for (auto* block : order_) {
         const auto& g = block->grid;
-        const auto start = model_.read(block->fluid_state,g.GetTotalSize());
+        const auto start = model_.read(mix_ ? block->state_scratch : block->fluid_state,g.GetTotalSize());
         const auto output = model_.write(block->*destination,g.GetTotalSize());
         for (int k = g.Is(); k < g.Ie(); ++k, ++j) {
             const int idx = g.GetIndex(k);
             const auto candidate = rk_update(start.load(idx),cells_[j].center.u,faces_[j-1],
                                              faces_[j],dt/cells_[j].dx,weight);
-            (void)material_.recover(candidate);
+            if (mix_) {
+                const auto x = partial_update(Fractions::load(start,idx),mix_->cells[j],
+                    mix_->flux[j-1],mix_->flux[j],faces_[j-1].D,faces_[j].D,
+                    cells_[j].center.u.D,candidate.D,dt/cells_[j].dx,weight);
+                if (!x.valid())
+                    throw std::domain_error("SRHD conservative update produced invalid D*X. Reduce cfl.");
+                (void)material_.recover(candidate,x);
+                x.store(output,idx);
+            } else (void)material_.recover(candidate);
             output.store(idx,candidate);
             output.set_enuc(idx,start.enuc(idx));
         }
@@ -166,9 +203,15 @@ void Step::rotate() noexcept
 
 void Step::advance(amr::AMRControl& mesh, double dt, bool adapt, const Inspection& inspect)
 {
+    if (!(dt>0) || !std::isfinite(dt))
+        throw std::invalid_argument("An SRHD step requires a positive finite time interval.");
     trial_ = accepted_;
-    stage(mesh,&amr::Block::fluid_state,&amr::Block::state_next,dt,1.0,inspect);
+    trial_.dt_burn = 1.e99;
+    if (mix_) burn(mesh,dt,true,inspect);
+    stage(mesh,mix_ ? &amr::Block::state_scratch : &amr::Block::fluid_state,
+          &amr::Block::state_next,dt,1.0,inspect);
     stage(mesh,&amr::Block::state_next,&amr::Block::state_scratch,dt,0.5,inspect);
+    if (mix_) burn(mesh,dt,false,inspect);
     if (!adapt || !regrid(mesh,&amr::Block::state_scratch,{},inspect)) rotate();
     accepted_ = trial_;
 }

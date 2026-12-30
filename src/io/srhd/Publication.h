@@ -10,7 +10,7 @@
 
 #include "data/GlobalDefs.h"
 #include "data/ProvenanceTypes.h"
-#include "numerics/srhd/State.h"
+#include "numerics/srhd/Composition.h"
 
 namespace amr { struct AMRControl; }
 
@@ -21,6 +21,7 @@ struct Frame {
     std::vector<std::uint32_t> logical;
     std::vector<arch::srhd::SrConserved> cells;
     std::vector<double> enuc;
+    std::vector<arch::srhd::Fractions> composition;
     std::vector<arch::srhd::SrPrimitive> primitives; // derived, never serialized for restart
 };
 

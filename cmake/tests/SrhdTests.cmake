@@ -20,3 +20,11 @@ target_include_directories(arch_srhd_mesh PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src" "${ARCH_CUSTOM_REGISTRY_DIR}")
 target_link_libraries(arch_srhd_mesh PRIVATE arch_driver_runtime arch_physics)
 add_test(NAME srhd_mesh COMMAND arch_srhd_mesh)
+
+add_executable(arch_srhd_stellar tests/host/srhd/test_srhd_stellar.cpp)
+target_include_directories(arch_srhd_stellar PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src" "${ARCH_CUSTOM_REGISTRY_DIR}")
+target_link_libraries(arch_srhd_stellar PRIVATE arch_driver_runtime arch_physics)
+add_test(NAME srhd_stellar COMMAND arch_srhd_stellar
+    "${CMAKE_CURRENT_SOURCE_DIR}/EOS_toolkit/tables/helmholtz/helm_table.dat")
+set_tests_properties(srhd_stellar PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

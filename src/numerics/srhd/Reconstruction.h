@@ -8,7 +8,7 @@
 #include "amr/refinement/RefinementIndicatorMath.h"
 #include "core/policy/PolicyIds.h"
 #include "numerics/reconstruction/Limiters.h"
-#include "numerics/srhd/Hyperbolic.h"
+#include "numerics/srhd/Composition.h"
 
 namespace arch::srhd {
 
@@ -44,6 +44,20 @@ struct Stencil {
         return {increment(l.D,m.D,r.D), increment(l.sx,m.sx,r.sx),
                 increment(l.sy,m.sy,r.sy), increment(l.sz,m.sz,r.sz),
                 increment(l.tau,m.tau,r.tau)};
+    }
+
+    // Project the increment onto the composition simplex, not the state.
+    // Child D*X = (D +/- dD) X +/- D dX conserves each species separately.
+    ARCH_INLINE Fractions slope(const Fractions& l, const Fractions& m, const Fractions& r) const
+    {
+        Fractions delta;
+        math::CompensatedSum sum;
+        for (int k=0; k<Fractions::count; ++k) {
+            delta.x[k] = increment(l.x[k],m.x[k],r.x[k]);
+            sum.add(delta.x[k]);
+        }
+        for (int k=0; k<Fractions::count; ++k) delta.x[k] -= m.x[k]*sum.value();
+        return delta;
     }
 
     // Reconstruct thermodynamic pressure and the three physical velocities

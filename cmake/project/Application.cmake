@@ -31,7 +31,7 @@ list(SORT ARCH_CASE_SOURCES)
 # An unannotated case keeps its Newtonian registration. Include only the
 # reviewed case directories (and their boundary helpers) in an SR-only build.
 if(NOT ARCH_HAS_NEWTONIAN)
-    list(FILTER ARCH_CASE_SOURCES INCLUDE REGEX "/simulation/(SrWave)/")
+    list(FILTER ARCH_CASE_SOURCES INCLUDE REGEX "/simulation/(SrWave|BurnGradient|BurnOneZone)/")
 elseif(NOT ARCH_HAS_SRHD)
     list(FILTER ARCH_CASE_SOURCES EXCLUDE REGEX "/simulation/SrWave/")
 endif()
@@ -136,7 +136,8 @@ endif()
 if(ARCH_HAS_SRHD)
     list(APPEND ARCH_NUMERICS_SOURCES src/numerics/srhd/StateAccess.cpp)
     list(APPEND ARCH_DRIVER_RUNTIME_SOURCES
-        src/driver/srhd/Host.cpp src/driver/srhd/Step.cpp src/driver/srhd/Regrid.cpp)
+        src/driver/srhd/Host.cpp src/driver/srhd/Step.cpp src/driver/srhd/Regrid.cpp
+        src/driver/srhd/Burn.cpp)
     list(APPEND ARCH_IO_SOURCES src/io/srhd/Publication.cpp src/io/srhd/Checkpoint.cpp)
     list(APPEND ARCH_DISPATCH_SOURCES src/driver/srhd/Evolution.cpp)
 endif()

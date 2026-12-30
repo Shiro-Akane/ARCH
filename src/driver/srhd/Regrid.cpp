@@ -12,7 +12,7 @@ void Step::tag(amr::AMRControl& mesh)
     const auto& cfg = cfg_.amr;
     const auto fields = amr::indicator::make_selection(cfg,1,mesh.tree->RefinementSpecies(),
         GridMetrics::geometry_kind(mesh.tree->GetRootGrid()),true);
-    auto sample = [](amr::indicator::Selection selection, const Cell& c) {
+    auto sample = [&](amr::indicator::Selection selection, const Cell& c) {
         using enum amr::indicator::Field;
         const auto& v = c.center.v;
         switch (selection.field) {
@@ -24,6 +24,10 @@ void Step::tag(amr::AMRControl& mesh)
         case VelocityZ: return v.vz;
         case Energy: return c.center.u.tau;
         case NuclearEnergyRate: return c.enuc;
+        case Species:
+            if (!mix_ || selection.species < 0 || selection.species >= Fractions::count)
+                throw std::invalid_argument("Invalid SRHD refinement species.");
+            return mix_->cells[&c-cells_.data()].x[selection.species];
         default: throw std::invalid_argument("Unsupported SRHD refinement field. Review refine_var.");
         }
     };
@@ -59,6 +63,10 @@ void Step::prolong(const amr::Block& parent, int index, amr::Block& child)
         const int b = g.GetIndex(g.Is()+2*pair+1);
         output.store(a,values.lower.u);
         output.store(b,values.upper.u);
+        if (mix_) {
+            mix_->lower[i].store(output,a);
+            mix_->upper[i].store(output,b);
+        }
         output.set_enuc(a,cells_[i].enuc);
         output.set_enuc(b,cells_[i].enuc);
     }
@@ -75,7 +83,11 @@ void Step::restrict_parent(const amr::Block** children, amr::Block& parent)
         const auto& b = cells_[i+1];
         const int j = g.GetIndex(g.Is()+k);
         const auto u = restrict_pair(a.center.u,b.center.u);
-        (void)material_.recover(u);
+        if (mix_) {
+            const auto x = merge_fractions(mix_->cells[i],mix_->cells[i+1],a.center.u.D,b.center.u.D);
+            (void)material_.recover(u,x);
+            x.store(output,j);
+        } else (void)material_.recover(u);
         output.store(j,u);
         output.set_enuc(j, (a.center.u.D*a.enuc + b.center.u.D*b.enuc)/(2*u.D));
     }

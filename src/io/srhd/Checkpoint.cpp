@@ -23,6 +23,8 @@ using HighFive::File;
 using arch::srhd::SrConserved;
 constexpr int version = 8;
 constexpr char layout[] = "srhd-flat-1d-D-Sxyz-tau-X-ENUC-f64-v1";
+constexpr char stellar_layout[] = "srhd-1d-D-Sxyz-tau-ENUC-X-species-major-f64-aprox13-v1";
+constexpr char mass_reference[] = "timmes-baryon-helm-net-electrons-binding-v1";
 constexpr char energy[] = "total-minus-D-c2";
 constexpr std::pair<const char*, double SrConserved::*> components[] = {
     {"D", &SrConserved::D}, {"SX", &SrConserved::sx}, {"SY", &SrConserved::sy},
@@ -89,6 +91,12 @@ void checkpoint(const SimConfig& cfg, const Frame& frame,
                 const RunState& run, const PlotSourceIdentity& identity)
 {
     check_run(run);
+    const bool burn = cfg.physics.burn.use_burn;
+    constexpr int species = arch::srhd::Fractions::count;
+    if (identity.species_names.size() != (burn ? species : 0)
+        || frame.composition.size() != (burn ? frame.cells.size() : 0)
+        || (burn && (!(run.dt_burn>0) || !std::isfinite(run.dt_burn))))
+        throw std::invalid_argument("Invalid SRHD burning checkpoint state.");
     if (identity.hydro_model != "srhd" || !identity.formal || frame.level.empty()
         || frame.logical.size() != frame.level.size()
         || frame.cells.size() != frame.level.size()*amr::BLOCK_NX
@@ -100,7 +108,7 @@ void checkpoint(const SimConfig& cfg, const Frame& frame,
     write_atomic_hdf5(name.str(), "SRHD checkpoint", [&](File& f) {
         f.createAttribute("checkpoint_version", version);
         f.createAttribute("hydro_model", std::string("srhd"));
-        f.createAttribute("layout", std::string(layout));
+        f.createAttribute("layout", std::string(burn ? stellar_layout : layout));
         f.createAttribute("energy_reference", std::string(energy));
         f.createAttribute("unit_system", std::string("cgs"));
         f.createAttribute("trajectory_sha256", trajectory(identity));
@@ -119,15 +127,29 @@ void checkpoint(const SimConfig& cfg, const Frame& frame,
             f.createDataSet(key, values);
         }
         f.createDataSet("ENUC", frame.enuc);
+        if (burn) {
+            f.createAttribute("species_count",species);
+            f.createAttribute("mass_reference",std::string(mass_reference));
+            f.createAttribute("dt_burn",run.dt_burn);
+            std::vector<double> x(frame.cells.size()*species);
+            for (std::size_t i=0; i<frame.cells.size(); ++i) {
+                if (!frame.composition[i].valid())
+                    throw std::invalid_argument("Invalid SRHD checkpoint mass fractions.");
+                for (int k=0; k<species; ++k) x[k*frame.cells.size()+i] = frame.composition[i].x[k];
+            }
+            f.createDataSet("X",x);
+        }
     });
 }
 
 Resume read(const SimConfig& cfg, const PlotSourceIdentity& identity)
 {
     File f(cfg.io.restart_file, File::ReadOnly);
+    const bool burn = cfg.physics.burn.use_burn;
+    constexpr int species = arch::srhd::Fractions::count;
     if (scalar<int>(f, "checkpoint_version") != version || identity.hydro_model != "srhd"
         || scalar<std::string>(f, "hydro_model") != "srhd"
-        || scalar<std::string>(f, "layout") != layout
+        || scalar<std::string>(f, "layout") != (burn ? stellar_layout : layout)
         || scalar<std::string>(f, "energy_reference") != energy
         || scalar<std::string>(f, "unit_system") != "cgs")
         throw std::runtime_error("Expected an SRHD v8 checkpoint with the same layout and CGS energy convention. "
@@ -147,6 +169,15 @@ Resume read(const SimConfig& cfg, const PlotSourceIdentity& identity)
     run.plt_idx = scalar<int>(f, "next_plot");
     run.chk_idx = scalar<int>(f, "checkpoint_index");
     check_run(run);
+    if (burn) {
+        if (scalar<int>(f,"species_count")!=species || identity.species_names.size()!=species
+            || scalar<std::string>(f,"mass_reference")!=mass_reference)
+            throw std::invalid_argument("SRHD restart species or mass_reference mismatch.");
+        run.dt_burn = scalar<double>(f,"dt_burn");
+        if (!(run.dt_burn>0) || !std::isfinite(run.dt_burn))
+            throw std::invalid_argument("Invalid SRHD restart dt_burn.");
+    } else if (f.exist("X") || f.hasAttribute("mass_reference") || f.hasAttribute("dt_burn"))
+        throw std::invalid_argument("Unexpected reaction state in an ideal SRHD checkpoint.");
     run.has_timestep_state = true;
     if (cfg.io.tmax < run.time || (cfg.io.max_steps >= 0 && cfg.io.max_steps < run.step))
         throw std::runtime_error("The requested endpoint precedes the SRHD checkpoint.");
@@ -162,6 +193,15 @@ Resume read(const SimConfig& cfg, const PlotSourceIdentity& identity)
         for (std::size_t i = 0; i < count; ++i) frame.cells[i].*member = values[i];
     }
     frame.enuc = field<double>(f, "ENUC", count);
+    if (burn) {
+        const auto x = field<double>(f,"X",species*count);
+        frame.composition.resize(count);
+        for (std::size_t i=0; i<count; ++i) {
+            for (int k=0; k<species; ++k) frame.composition[i].x[k] = x[k*count+i];
+            if (!frame.composition[i].valid())
+                throw std::invalid_argument("Invalid SRHD restart mass fractions.");
+        }
+    }
     return out;
 }
 

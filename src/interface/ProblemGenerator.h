@@ -32,10 +32,14 @@ namespace amr {
 struct AMRControl;
 }
 
+struct HelmEosHostView;
+
 struct ProblemInitializationContext
 {
     arch::dispatch::EosId eos = arch::dispatch::EosId::Ideal;
     arch::dispatch::HydroModelId hydro_model = arch::dispatch::HydroModelId::Newtonian;
+    // Optional, non-owning and valid only during this initialization call.
+    const HelmEosHostView* helm = nullptr;
 };
 
 class ProblemRegistry;

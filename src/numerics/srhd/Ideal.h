@@ -23,7 +23,7 @@ struct Ideal {
         if (!(b2 < 1)) return {{}, Failure::superluminal};
         const double e = (p/rho)/(gamma-1);
         const SrPrimitive v{rho, vx, vy, vz, p, e/cv, e,
-                            (gamma*(p/rho))/(c2+gamma*e), 1/std::sqrt(1-b2)};
+                            (gamma*(p/rho))/(c2+gamma*e), 1/std::sqrt(1-b2), e};
         if (!admissible(v)) return {};
         return {v, Failure::none};
     }

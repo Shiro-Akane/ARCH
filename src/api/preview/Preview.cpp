@@ -203,9 +203,9 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
 #if ARCH_REGISTER_SRHD
         std::optional<srhd::Material> sr_material;
         if (relativistic) {
-            if (request.case_id != "SrWave")
+            if (request.case_id != "SrWave" && request.case_id != "BurnGradient"
+                && request.case_id != "BurnOneZone")
                 throw std::invalid_argument("This case has no SRHD initial-state contract.");
-            sr_material.emplace(config, specs);
         }
 #endif
         const auto selected_eos = EOSDispatcher::configured_eos(config);
@@ -224,6 +224,9 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         std::vector<std::vector<double>> values(field_count);
         for (auto &field_values : values) field_values.reserve(sampling.count);
         EOSDispatcher::dispatch_eos(eos_id, config, specs, [&](auto &&eos, std::string_view fingerprint) {
+#if ARCH_REGISTER_SRHD
+            if (relativistic) sr_material.emplace(config,specs,srhd::Material::borrow_helm(eos));
+#endif
             state["eos"]["status"] = "ready";
             if (dispatch::eos_requires_external_table(eos_id))
                 state["eos"]["loadedTablePath"] = EOSDispatcher::table_path(config, "Preview");
@@ -238,7 +241,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
                             check_time();
                             control.tree->InitRootGrid(config, specs.count());
                             control.tree->ConfigureRefinementSpecies(config.amr,specs);
-                            problem->InitializeData(control, config, specs, {eos_id, config.physics.hydro_model});
+                            problem->InitializeData(control, config, specs, {eos_id, config.physics.hydro_model,sr_material->helm});
                             srhd::Step step(config,*sr_material,srhd::SrState::bind(
                                 config.physics.hydro_model,dispatch::HydroModelId::Srhd,specs.count()));
                             for (int pass = 0; pass < config.amr.lrefinemax; ++pass) {
@@ -293,8 +296,9 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
                         const auto row = conversions.evaluate(data, [&]() -> InitialSampleCache::Row {
 #if ARCH_REGISTER_SRHD
                             if (relativistic) {
-                                const auto u = srhd::conserved(sr_material->initial(data, point.x));
-                                const auto v = sr_material->recover(u);
+                                const auto x = sr_material->composition(data);
+                                const auto u = srhd::conserved(sr_material->initial(data, point.x,x));
+                                const auto v = sr_material->recover(u,x);
                                 return {v.rho, v.pressure, v.temperature, v.vx, u.tau, v.energy, v.vy, v.vz};
                             }
 #endif
