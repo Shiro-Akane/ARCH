@@ -6,6 +6,7 @@
 #pragma once
 
 #include "numerics/diffusion/DiffusionTypes.h"
+#include "numerics/state/NewtonianState.h"
 #include "driver/dispatch/capability/ResolvedExecutionPlan.h"
 #include "data/GlobalDefs.h"
 #include "driver/dispatch/PolicyDescriptor.h"
@@ -36,6 +37,7 @@ struct CudaLaunchConfig {
 inline CudaLaunchConfig make_cuda_launch_config(
     const dispatch::ResolvedExecutionPlan& plan, const SimConfig& config)
 {
+    (void)state::NewtonianState::bind(config.physics.hydro_model, plan.hydro_model);
     const auto gravity = dispatch::parse_gravity(config.physics.gravity.type);
     if (!gravity.ok)
         throw std::invalid_argument("Unknown CUDA gravity policy");

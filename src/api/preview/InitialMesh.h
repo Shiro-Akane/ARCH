@@ -29,6 +29,7 @@ MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
                            const Eos& eos, const PreviewRequest& request,
                            const arch::boundary::ResolvedUserBoundaries& user_boundaries = {}) {
     using detail::Json;
+    const auto model = state::NewtonianState::bind(config.physics.hydro_model);
     const auto start = std::chrono::steady_clock::now();
     const auto check_time = [&] {
         if (std::chrono::steady_clock::now() - start > std::chrono::seconds(contract::mesh_seconds))
@@ -64,10 +65,10 @@ MeshResult BuildInitialMesh(ProblemGenerator& problem, const SimConfig& config,
     amr::AMRControl control(capacity, config.grid.dim);
     control.tree->ConfigureRefinementSpecies(config.amr, species);
     driver::InitializeRootState(control, problem, config, species,
-        {eos_id});
+        {eos_id, config.physics.hydro_model});
     // Initialize through the shared point-state owner, then bind the same
     // EOS used by the bounded refinement pass. Preview enters no time loop.
-    amr::BindRefinementThermodynamics(*control.tree, eos);
+    amr::BindRefinementThermodynamics(*control.tree, model, eos, species.count());
     BCHandler boundaries(config, user_boundaries);
     boundaries.bind(eos, species);
     bool complete = true;

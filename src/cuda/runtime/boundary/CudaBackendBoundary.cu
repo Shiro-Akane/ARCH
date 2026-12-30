@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "cuda/runtime/control/CudaBackendInternal.h"
+#include "cuda/common/NewtonianDeviceState.cuh"
 #include "cuda/hydro/GridGeometryAdapter.cuh"
 #include "cuda/hydro/boundary/Boundary.cuh"
 #include "cuda/hydro/policies/CheckedHydroEos.cuh"
@@ -24,22 +25,43 @@
 namespace arch::cuda {
 namespace {
 
-/** Gather/scatter conserved, diagnostic and composition values in cell order. */
-__global__ void boundary_slice(DeviceStateView state, const int* indices,
-    double* values, int count, bool write) {
+// Five conserved components and ENUC precede X in each callback row.
+// Widen before adding the validated (signed) species count or offset.
+constexpr std::size_t kBoundaryFields = 6;
+
+/** Pack immutable donors in the existing Host callback order. */
+__global__ void gather_boundary(NewtonianDeviceRead input, const int* indices,
+    double* values, int count)
+{
     const int n = blockIdx.x * blockDim.x + threadIdx.x;
     if (n >= count) return;
-    const int cell = indices[n], stride = 6 + state.n_species;
-    double* fields[6]{state.rho, state.mom_u, state.mom_v, state.mom_w, state.eng, state.enuc_rate};
-    for (int f = 0; f < 6; ++f) {
-        if (write) fields[f][cell] = values[n * stride + f];
-        else values[n * stride + f] = fields[f][cell];
-    }
-    for (int s = 0; s < state.n_species; ++s) {
-        if (write) state.set_species(s, cell, values[n * stride + 6 + s]);
-        else values[n * stride + 6 + s] = state.species(s, cell);
-    }
+    const int cell = indices[n];
+    double* row = values + static_cast<std::size_t>(n) * (kBoundaryFields + input.species_count());
+    const FluidVector fluid = input.load(cell);
+    row[0] = fluid.rho;
+    row[1] = fluid.mom_u;
+    row[2] = fluid.mom_v;
+    row[3] = fluid.mom_w;
+    row[4] = fluid.eng;
+    row[5] = input.enuc(cell);
+    for (int s = 0; s < input.species_count(); ++s)
+        row[kBoundaryFields + s] = input.fraction(s, cell);
 }
+
+/** Write only the prevalidated, deduplicated ghost destinations. */
+__global__ void scatter_boundary(NewtonianDeviceWrite output, const int* indices,
+    const double* values, int count)
+{
+    const int n = blockIdx.x * blockDim.x + threadIdx.x;
+    if (n >= count) return;
+    const int cell = indices[n];
+    const double* row = values + static_cast<std::size_t>(n) * (kBoundaryFields + output.species_count());
+    output.store(cell, {row[0], row[1], row[2], row[3], row[4]});
+    output.set_enuc(cell, row[5]);
+    for (int s = 0; s < output.species_count(); ++s)
+        output.set_fraction(s, cell, row[kBoundaryFields + s]);
+}
+
 /** Check every offset before launching a kernel that can touch state memory. */
 void validate_indices(const DeviceStateView& state, std::span<const int> indices, bool ghosts,
     const DeviceGridView& grid) {
@@ -93,19 +115,21 @@ backend::BoundaryCells CudaBackend::Impl::read_boundary_cells(backend::BackendSt
 {
     auto& block = resolve(access);
     const auto state = block.require_access(access);
+    const NewtonianDeviceRead input(state::NewtonianState::bind(launch.plan.hydro_model),
+                                     state, block.grid.total_size, species_count);
     if(region!=state::StateRegion::Interior && region!=state::StateRegion::Ghost)
         throw std::invalid_argument("Unknown boundary snapshot region");
     validate_indices(state, indices, region==state::StateRegion::Ghost, block.grid);
     select_device();
-    const std::size_t stride = 6 + state.n_species;
+    const std::size_t stride = kBoundaryFields + state.n_species;
     std::vector<double> packed(indices.size() * stride);
     block.user_boundary_indices.reserve(indices.size());
     block.user_boundary_values.reserve(packed.size());
     CudaQuiescenceGuard guard{*this};
     check_cuda(cudaMemcpyAsync(block.user_boundary_indices.get(), indices.data(), indices.size_bytes(),
         cudaMemcpyHostToDevice, stream.get()), "upload user boundary donors");
-    boundary_slice<<<(indices.size() + 127) / 128, 128, 0, stream.get()>>>(state,
-        block.user_boundary_indices.get(), block.user_boundary_values.get(), static_cast<int>(indices.size()), false);
+    gather_boundary<<<(indices.size() + 127) / 128, 128, 0, stream.get()>>>(input,
+        block.user_boundary_indices.get(), block.user_boundary_values.get(), static_cast<int>(indices.size()));
     check_cuda(cudaGetLastError(), "gather user boundary donors");
     check_cuda(cudaMemcpyAsync(packed.data(), block.user_boundary_values.get(), packed.size() * sizeof(double),
         cudaMemcpyDeviceToHost, stream.get()), "download boundary slice");
@@ -121,7 +145,7 @@ backend::BoundaryCells CudaBackend::Impl::read_boundary_cells(backend::BackendSt
     for (std::size_t n = 0; n < indices.size(); ++n) {
         const auto* p = packed.data() + n * stride;
         result.conserved[n] = {p[0], p[1], p[2], p[3], p[4]}; result.enuc[n] = p[5];
-        if (state.n_species) std::copy_n(p + 6, state.n_species, result.composition.data() + n * state.n_species);
+        if (state.n_species) std::copy_n(p + kBoundaryFields, state.n_species, result.composition.data() + n * state.n_species);
     }
     return result;
 }
@@ -179,6 +203,8 @@ void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access,
 {
     auto& block = resolve(access);
     auto state = block.require_access(access);
+    const NewtonianDeviceWrite output(state::NewtonianState::bind(launch.plan.hydro_model),
+                                       state, block.grid.total_size, species_count);
     std::size_t owner = block.state_storage.size();
     for (std::size_t candidate = 0; candidate < block.state_storage.size(); ++candidate)
         if (block.state_storage[candidate].rho.get() == state.rho) owner = candidate;
@@ -191,7 +217,7 @@ void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access,
         for (int face = 0; face < 6; ++face) {
             const auto& source = controls->faces[face];
             const std::size_t expected = static_cast<std::size_t>(physical_face_cells(block.grid, face))
-                * static_cast<std::size_t>(4 + state.n_species);
+                * (4 + static_cast<std::size_t>(state.n_species));
             if (!source.empty() && source.size() != expected)
                 throw std::invalid_argument("Diffusion boundary controls do not match the actual face shape");
         }
@@ -208,8 +234,9 @@ void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access,
     for (const auto& [cell, n] : final) {
         destinations.push_back(cell); const auto& u = values.conserved[n];
         packed.insert(packed.end(), {u.rho, u.mom_u, u.mom_v, u.mom_w, u.eng, values.enuc[n]});
-        packed.insert(packed.end(), values.composition.begin() + n * state.n_species,
-            values.composition.begin() + (n + 1) * state.n_species);
+        if (state.n_species)
+            packed.insert(packed.end(), values.composition.begin() + n * state.n_species,
+                values.composition.begin() + (n + 1) * state.n_species);
     }
     select_device();
     block.user_boundary_indices.reserve(destinations.size()); block.user_boundary_values.reserve(packed.size());
@@ -218,8 +245,8 @@ void CudaBackend::Impl::write_boundary_cells(backend::BackendStateAccess access,
         cudaMemcpyHostToDevice, stream.get()), "upload user ghost offsets");
     check_cuda(cudaMemcpyAsync(block.user_boundary_values.get(), packed.data(), packed.size() * sizeof(double),
         cudaMemcpyHostToDevice, stream.get()), "upload user ghost values");
-    boundary_slice<<<(destinations.size() + 127) / 128, 128, 0, stream.get()>>>(state,
-        block.user_boundary_indices.get(), block.user_boundary_values.get(), static_cast<int>(destinations.size()), true);
+    scatter_boundary<<<(destinations.size() + 127) / 128, 128, 0, stream.get()>>>(output,
+        block.user_boundary_indices.get(), block.user_boundary_values.get(), static_cast<int>(destinations.size()));
     check_cuda(cudaGetLastError(), "scatter user ghost slice");
     std::size_t bytes = 0;
     if (controls != nullptr) {
@@ -254,13 +281,13 @@ void CudaBackend::configure_boundary_flux_capture(
             throw std::invalid_argument(
                 "boundary flux capture names an unknown CUDA block");
         auto& observer = found->boundary_flux_observer;
-        const int fields = 6 + found->state_storage[0].species_count;
+        const std::size_t fields = kBoundaryFields + found->state_storage[0].species_count;
         for (int face = 0; face < 6; ++face) {
             const std::size_t cells = planes.stage[face].size();
             observer.active_elements[face] = cells;
             if (cells == 0) { observer.owned[face] = false; continue; }
-            if (cells % static_cast<std::size_t>(fields) != 0
-                || cells / static_cast<std::size_t>(fields)
+            if (cells % fields != 0
+                || cells / fields
                     != static_cast<std::size_t>(physical_face_cells(found->grid, face)))
                 throw std::invalid_argument(
                     "boundary flux capture plane does not match the owned face");

@@ -190,12 +190,13 @@ inline double ApplyScalarPrescription(const ScalarBoundaryCondition& condition,
 // existing InitialStateConversion authority, reject any repair (never hide a
 // clamp), and require a strictly finite state inside the selected EOS domain.
 template <class Eos>
-FluidVector BuildBoundaryConserved(const PrimitiveData& primitive, const Eos& eos,
+FluidVector BuildBoundaryConserved(state::NewtonianState model,
+                                   const PrimitiveData& primitive, const Eos& eos,
                                    const SimConfig& config, const char* label)
 {
     arch::state::Repair report{};
     const FluidVector state = ProblemHelper::detail::InitialConservedState(
-        primitive, eos, config.numerics, &report);
+        model, primitive, eos, config.numerics, &report);
     if (report.status == arch::state::Status::repaired)
         throw std::runtime_error(std::string(label)
             + " required a conserved-state repair; physical boundary requests are rejected instead of clamped");
@@ -221,13 +222,14 @@ FluidVector BuildBoundaryConserved(const PrimitiveData& primitive, const Eos& eo
 // already carries it; a pressure-based one recovers the specific internal
 // energy through the same conservation authority used for the ghost build.
 template <class Eos>
-double BoundaryBaseTemperature(const PrimitiveData& primitive, const Eos& eos,
+double BoundaryBaseTemperature(state::NewtonianState model,
+                               const PrimitiveData& primitive, const Eos& eos,
                                const SimConfig& config, const char* label)
 {
     if (primitive.has_temperature) return primitive.temperature;
     arch::state::Repair report{};
     const FluidVector state = ProblemHelper::detail::InitialConservedState(
-        primitive, eos, config.numerics, &report);
+        model, primitive, eos, config.numerics, &report);
     if (report.status == arch::state::Status::repaired)
         throw std::runtime_error(std::string(label)
             + " required a conserved-state repair; physical boundary requests are rejected instead of clamped");
@@ -421,31 +423,30 @@ inline BoundaryCoordinates MakeBoundaryCoordinates(const Grid& grid,
  * `composition` for the duration of the call.
  */
 template <class Eos>
-PrimitiveData BoundaryInteriorPrimitive(const FluidVector& interior,
+PrimitiveData BoundaryInteriorPrimitive(state::NewtonianState model, const FluidVector& interior,
                                        std::span<const double> composition, const Eos& eos)
 {
     if (!(interior.rho > 0.0) || !std::isfinite(interior.rho))
         throw std::invalid_argument(
             "interior boundary density must be finite and positive; exact vacuum is unsupported");
-    const auto kinematics = arch::state::recover(interior);
-    if (kinematics.status != arch::state::Status::valid)
-        throw std::runtime_error("interior boundary state has no resolvable thermal energy");
     const int species_count = static_cast<int>(composition.size());
     detail::RequireMassFractions(composition, species_count, true, "interior boundary composition");
-    const double* xi = composition.empty() ? nullptr : composition.data();
+    if (composition.empty()) composition = {};
+    const auto point = state::recover_point(model, interior, composition, eos);
+    const auto& material = point.material;
     PrimitiveData primitive;
-    primitive.rho = interior.rho;
-    primitive.u = kinematics.u;
-    primitive.v = kinematics.v;
-    primitive.w = kinematics.w;
-    primitive.temperature = eos.get_temperature(interior.rho, kinematics.internal, xi);
+    primitive.rho = material.rho_b;
+    primitive.u = point.motion.u;
+    primitive.v = point.motion.v;
+    primitive.w = point.motion.w;
+    primitive.temperature = material.temperature;
     if (!(primitive.temperature > 0.0) || !std::isfinite(primitive.temperature))
         throw std::runtime_error("interior boundary state lies outside the selected EOS temperature domain");
-    primitive.p = eos.get_pressure(interior, xi);
+    primitive.p = material.eos.get_pressure(interior, material.fractions.data());
     if (!(primitive.p > 0.0) || !std::isfinite(primitive.p))
         throw std::runtime_error("interior boundary state lies outside the selected EOS pressure domain");
     primitive.has_temperature = true;
-    primitive.mass_fractions.assign(composition.begin(), composition.end());
+    primitive.mass_fractions.assign(material.fractions.begin(), material.fractions.end());
     return primitive;
 }
 
@@ -464,7 +465,8 @@ PrimitiveData BoundaryInteriorPrimitive(const FluidVector& interior,
  * no new time policy is introduced here or in the existing wrapper.
  */
 template <class Eos>
-PhysicalBoundaryEvaluation ResolvePhysicalBoundaryData(const BoundaryCoordinates& coordinates,
+PhysicalBoundaryEvaluation ResolvePhysicalBoundaryData(state::NewtonianState model,
+    const BoundaryCoordinates& coordinates,
     const SimConfig& config, const Eos& eos, const PhysicalBoundaryData& data,
     const FluidVector& interior, std::span<const double> composition,
     const PrimitiveData& interior_primitive, const FluidVector* inherited_ghost = nullptr,
@@ -502,7 +504,7 @@ PhysicalBoundaryEvaluation ResolvePhysicalBoundaryData(const BoundaryCoordinates
         if (state_changing_channel)
             throw std::invalid_argument(
                 "Value/NormalGradient diffusion channels cannot change a Hydro physical boundary request");
-        evaluation.conserved = detail::BuildBoundaryConserved(*data.hydro, eos, config, "hydro ghost");
+        evaluation.conserved = detail::BuildBoundaryConserved(model, *data.hydro, eos, config, "hydro ghost");
         evaluation.mass_fractions = data.hydro->mass_fractions;
         return evaluation;
     }
@@ -557,9 +559,9 @@ PhysicalBoundaryEvaluation ResolvePhysicalBoundaryData(const BoundaryCoordinates
             "interior boundary composition must supply one mass fraction per registered species");
     PrimitiveData ghost = data.hydro ? *data.hydro
         : inherited_primitive ? *inherited_primitive
-        : BoundaryInteriorPrimitive(inherited, inherited_x, eos);
+        : BoundaryInteriorPrimitive(model, inherited, inherited_x, eos);
     if (!ghost.has_temperature)
-        ghost.temperature = detail::BoundaryBaseTemperature(ghost, eos, config, "diffusion ghost base");
+        ghost.temperature = detail::BoundaryBaseTemperature(model, ghost, eos, config, "diffusion ghost base");
     ghost.has_temperature = true;
 
     if (changes_state(data.temperature)) {
@@ -589,7 +591,7 @@ PhysicalBoundaryEvaluation ResolvePhysicalBoundaryData(const BoundaryCoordinates
         detail::RequireMassFractions(std::span<const double>(ghost.mass_fractions), species_count,
             true, "diffusion ghost composition");
     }
-    evaluation.conserved = detail::BuildBoundaryConserved(ghost, eos, config, "diffusion ghost");
+    evaluation.conserved = detail::BuildBoundaryConserved(model, ghost, eos, config, "diffusion ghost");
     evaluation.mass_fractions = ghost.mass_fractions;
     return evaluation;
 }
@@ -607,7 +609,8 @@ PhysicalBoundaryEvaluation ResolvePhysicalBoundaryData(const BoundaryCoordinates
  * states, non-finite results and channel misuse are rejected.
  */
 template <class Eos, class Callback>
-PhysicalBoundaryEvaluation EvaluatePhysicalBoundary(const BoundaryCoordinates& coordinates,
+PhysicalBoundaryEvaluation EvaluatePhysicalBoundary(state::NewtonianState model,
+    const BoundaryCoordinates& coordinates,
     const SimConfig& config, const SpeciesManager& species, const Eos& eos,
     const Callback& callback, const FluidVector& interior, std::span<const double> composition,
     const FluidVector* inherited_ghost = nullptr, std::span<const double> inherited_composition = {})
@@ -625,11 +628,23 @@ PhysicalBoundaryEvaluation EvaluatePhysicalBoundary(const BoundaryCoordinates& c
     if (!std::isfinite(coordinates.physical_distance) || coordinates.physical_distance < 0.0)
         throw std::invalid_argument("physical boundary distance must be finite and non-negative");
 
-    const PrimitiveData interior_primitive = BoundaryInteriorPrimitive(interior, composition, eos);
+    const PrimitiveData interior_primitive = BoundaryInteriorPrimitive(model, interior, composition, eos);
     const PhysicalBoundaryContext context(coordinates, config, species, interior_primitive);
     PhysicalBoundaryData data = callback(context);
-    return ResolvePhysicalBoundaryData(coordinates, config, eos, data, interior,
+    return ResolvePhysicalBoundaryData(model, coordinates, config, eos, data, interior,
         composition, interior_primitive, inherited_ghost, inherited_composition);
+}
+
+/** Direct, single-point entry. Batch handlers bind the model once in bind(). */
+template <class Eos, class Callback>
+PhysicalBoundaryEvaluation EvaluatePhysicalBoundary(const BoundaryCoordinates& coordinates,
+    const SimConfig& config, const SpeciesManager& species, const Eos& eos,
+    const Callback& callback, const FluidVector& interior, std::span<const double> composition,
+    const FluidVector* inherited_ghost = nullptr, std::span<const double> inherited_composition = {})
+{
+    return EvaluatePhysicalBoundary(state::NewtonianState::bind(config.physics.hydro_model),
+        coordinates, config, species, eos, callback, interior, composition,
+        inherited_ghost, inherited_composition);
 }
 
 } // namespace arch::boundary

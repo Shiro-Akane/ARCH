@@ -607,10 +607,28 @@ bool unchanged_counters_after_query(const arch::backend::ComputeBackend& backend
     return backend.counters()==expected;
 }
 
+/** Compare a callback row against an independent Host slot, including signed zero. */
+void check_boundary_row(const arch::backend::BoundaryCells& rows, std::size_t row,
+                        const FluidState& slot, int cell)
+{
+    const auto bits = [](double value) { return std::bit_cast<std::uint64_t>(value); };
+    const auto count = static_cast<std::size_t>(slot.GetNumSpecies());
+    require(rows.species_count == count && rows.composition.size() == count * rows.conserved.size(),
+            "boundary gather changed the composition stride");
+    const auto& u = rows.conserved.at(row);
+    require(bits(u.rho) == bits(slot.rho[cell]) && bits(u.mom_u) == bits(slot.mom_u[cell])
+            && bits(u.mom_v) == bits(slot.mom_v[cell]) && bits(u.mom_w) == bits(slot.mom_w[cell])
+            && bits(u.eng) == bits(slot.eng[cell]) && bits(rows.enuc.at(row)) == bits(slot.enuc_rate[cell]),
+            "boundary gather changed a field or its sign");
+    for (int s = 0; s < slot.GetNumSpecies(); ++s)
+        require(bits(rows.composition.at(row * count + s)) == bits(slot.X(s, cell)),
+                "boundary gather lost the species-major offset");
+}
+
 /** Exercise live resident controls, observer planes and all three slots.
  * Three real cyclic rotations expose each physical owner and restore the map.
- * Explicit test uploads restore replay inputs; they are not a production
- * rollback or a replacement for the retired macro-savepoint facility.
+ * Explicit uploads isolate the diffusion replay. A separate rollback check
+ * uses the production macro-step backup after changing the slot mapping.
  */
 void run_resident_controls_and_rotations(int device_count)
 {
@@ -654,6 +672,9 @@ void run_resident_controls_and_rotations(int device_count)
         for(int b=0;b<2;++b)for(auto slot:{StateSlot::Current,StateSlot::Next,StateSlot::Scratch}) {
             auto access=accesses[b];access.slot=slot;const std::array ghost{blocks[b].grid.GetIndex(0)};
             const auto values=backend->read_boundary_cells(access,ghost,StateRegion::Ghost);
+            const std::array<const FluidState*, 3> source{
+                &blocks[b].fluid_state, &blocks[b].state_next, &blocks[b].state_scratch};
+            check_boundary_row(values, 0, *source[static_cast<int>(slot)], ghost[0]);
             backend->write_boundary_cells(access,ghost,values,controls);
         }
         std::array<backend::BoundaryFluxPlanes,2> layout;
@@ -730,6 +751,53 @@ void run_resident_controls_and_rotations(int device_count)
         require(written.conserved[0].eng==values.conserved[0].eng,"resident boundary write lost a field update");
         diffuse();const auto grown_surfaces=backend->download_boundary_flux_capture();
         require(grown_surfaces[0].stage[1]!=reference_surfaces[0].stage[1],"new upper heat-flux control was not consumed");
+        // Exercise the real ghost-only scatter after the physics replay. Two
+        // distinct destinations and a repeated last writer expose transposition
+        // and ownership errors even if gather and scatter share the same bug.
+        const auto saved = all_slots();
+        backend->save_macro_step_state(accesses);
+        auto expected = saved;
+        auto& target = expected[0][0];
+        const int left = ghost[0];
+        const int right = blocks[0].grid.GetIndex(blocks[0].grid.GetTotalX() - 1);
+        const std::array offsets{right, left, right};
+        backend::BoundaryCells rows;
+        rows.species_count = count;
+        rows.conserved = {{1., 2., 3., 4., 5.}, {6., -0., -2., 3., 12.}, {7., -1., 4., -0., 15.}};
+        rows.enuc = {3., -0., -11.};
+        if (count) rows.composition = {0.5, 0.5, 0.125, 0.875, 0.625, 0.375};
+        for (std::size_t n = 0; n < offsets.size(); ++n) {
+            target.set(offsets[n], rows.conserved[n]);
+            target.enuc_rate[offsets[n]] = rows.enuc[n];
+            for (int s = 0; s < count; ++s)
+                target.X(s, offsets[n]) = rows.composition[n * count + s];
+        }
+        const std::array wrong_role{right, blocks[0].grid.GetIndex(blocks[0].grid.Is()), left};
+        rejects_no_work([&] { backend->write_boundary_ghost_cells(accesses[0], wrong_role, rows); });
+        rejects_no_work([&] { (void)backend->read_boundary_cells(accesses[0], offsets, StateRegion::Interior); });
+        backend->write_boundary_ghost_cells(accesses[0], offsets, rows);
+        same_slots(expected);
+        const auto actual = backend->read_boundary_cells(accesses[0], offsets, StateRegion::Ghost);
+        for (std::size_t n = 0; n < offsets.size(); ++n)
+            check_boundary_row(actual, n, target, offsets[n]);
+        // A rejected macro step can change both the logical mapping and the
+        // stored fields. Overwrite every owner so a pointer-only restore fails.
+        for (auto access : accesses) {
+            backend->rotate_slots(access, cycle);
+            for (auto slot : {StateSlot::Current, StateSlot::Next, StateSlot::Scratch}) {
+                access.slot = slot;
+                backend->write_boundary_ghost_cells(access, offsets, rows);
+            }
+        }
+        const auto changed = all_slots();
+        for (int b = 0; b < 2; ++b)
+            for (int slot = 0; slot < 3; ++slot)
+                require(!same_bits(changed[b][slot], saved[b][slot]),
+                        "rollback fixture failed to change a resident slot");
+        backend->restore_macro_step_state(accesses);
+        same_slots(saved);
+        std::cout << "RESIDENT_BOUNDARY_ROLLBACK_PASS species=" << count
+                  << " blocks=2 slots=3 duplicate_ghost=1\n";
         std::cout<<"RESIDENT_CONTROLS_ROTATIONS_PASS species="<<count
             <<" slots=3 controls_replay=1 growth=1 observers=1 stale_reject=1\n";
     }

@@ -196,6 +196,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         ReportStage(request, result, "eos");
         error_code = "EOS_FAILED";
         state["eos"]["status"] = "error";
+        const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model);
         const auto selected_eos = EOSDispatcher::configured_eos(config);
         if (!selected_eos) throw std::invalid_argument("Unknown EOS type: " + config.physics.eos_type);
         const auto eos_id = *selected_eos;
@@ -240,17 +241,19 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
                             x_coordinates[i], config.grid.dim >= 2 ? y_coordinates[j] : 0.0,
                             config.grid.dim == 3 ? z_coordinates[k] : 0.0);
                         problem->SampleInitialPrimitive(point, data);
-                        if (data.mass_fractions.size() != std::size_t(specs.count())
-                            || !std::isfinite(data.rho) || data.rho <= 0)
-                            throw std::runtime_error("Invalid density or composition extent from initializer");
+                        ProblemHelper::detail::RequireInitialCompositionExtent(data, specs.count());
+                        if (!std::isfinite(data.rho) || data.rho <= 0)
+                            throw std::runtime_error("Initial density must be finite and positive.");
                         for (double fraction : data.mass_fractions)
                             if (!std::isfinite(fraction)) throw std::runtime_error("Non-finite initial composition");
                         const auto row = conversions.evaluate(data, [&] {
-                            const FluidVector conserved = ProblemHelper::detail::InitialConservedState(data, eos, config.numerics);
+                            const FluidVector conserved = ProblemHelper::detail::InitialConservedState(model, data, eos, config.numerics);
                             const double pressure = eos.get_pressure(conserved, data.mass_fractions.data());
-                            const double eint = eos_utils::extract_specific_internal_energy(conserved);
-                            const double temperature = eos.get_temperature(conserved.rho, eint, data.mass_fractions.data());
-                            const InitialSampleCache::Row converted{conserved.rho, pressure, temperature, data.u, conserved.eng, eint, data.v, data.w};
+                            const auto recovered = arch::state::recover_point(model, conserved, data.mass_fractions, eos);
+                            const double temperature = recovered.material.temperature;
+                            // Preview reports the sampled Init velocities, including after a floor repair.
+                            const InitialSampleCache::Row converted{recovered.material.rho_b, pressure, temperature,
+                                data.u, conserved.eng, recovered.motion.internal, data.v, data.w};
                             if (pressure <= 0 || temperature <= 0)
                                 throw std::runtime_error("EOS returned non-positive initial pressure or temperature");
                             for (double value : converted)

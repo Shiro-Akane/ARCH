@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 // Geometry fixture only: no scientific model formula or simulation Driver.
 class GeometryFixture final : public ProblemGenerator {
@@ -42,6 +43,14 @@ int main() {
     GeometryFixture problem;
     PreviewRequest request;
     request.mesh_max_blocks = 1; request.mesh_memory_mib = 128;
+    auto wrong_model = config;
+    wrong_model.physics.hydro_model = arch::dispatch::HydroModelId::Srhd;
+    bool rejected_model = false;
+    try { (void)BuildInitialMesh(problem, wrong_model, species, arch::dispatch::EosId::Ideal, eos, request); }
+    catch (const std::invalid_argument& error) {
+        rejected_model = std::string_view(error.what()).find("hydro_model") != std::string_view::npos;
+    }
+    require(rejected_model && problem.initializations == 0, "Mesh budget masked an incompatible model");
     const auto limited = BuildInitialMesh(problem, config, species,
         arch::dispatch::EosId::Ideal, eos, request);
     require(!limited.constructed && !limited.complete && problem.initializations == 0,

@@ -14,6 +14,7 @@
 #include "amr/AMRControl.h"
 #include "driver/DriverUtils.h"
 #include "interface/ProblemGenerator.h"
+#include "numerics/state/NewtonianState.h"
 #include "physics/boundary/PhysicalBoundaryHandler.h"
 
 namespace arch::driver {
@@ -21,6 +22,7 @@ namespace arch::driver {
 inline void InitializeRootState(amr::AMRControl& control, ProblemGenerator& problem,
                                 const SimConfig& config, const SpeciesManager& species,
                                 ProblemInitializationContext context) {
+    (void)state::NewtonianState::bind(config.physics.hydro_model, context.hydro_model);
     control.tree->InitRootGrid(config, species.count());
     problem.InitializeData(control, config, species, context);
 }

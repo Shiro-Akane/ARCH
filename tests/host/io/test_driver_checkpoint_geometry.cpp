@@ -1,7 +1,7 @@
 // Actual CPU DriverIO checkpoint path; no timestep advancement.
 #include "amr/AMRControl.h"
 #include "driver/DriverUtils.h"
-#include "driver/io/DriverIO.h"
+#include "driver/io/NewtonianOutput.h"
 #include "math/io/PlotIdentityFixture.h"
 #include "driver/runtime/DriverRuntime.h"
 #include "physics/boundary/PhysicalBoundaryHandler.h"
@@ -39,7 +39,8 @@ static void jeans_runtime_gate() {
         for(int cell=0;cell<block.grid.GetTotalSize();++cell)
             block.fluid_state.set(cell,{1e7,0.,0.,0.,1e7*4./3.});
     }
-    amr::BindRefinementThermodynamics(*control.tree,eos);
+    amr::BindRefinementThermodynamics(*control.tree,
+        arch::state::NewtonianState::bind(config.physics.hydro_model), eos, species.count());
     RunState start;SimulationController counters(config,start);
     BCHandler boundaries(config);
     arch::driver::DriverRuntime runtime(control,boundaries,config,species,counters);
@@ -108,11 +109,21 @@ int main(int argc,char** argv) {
         runtime.initialize_topology();
         const auto provenance=io::inspect_checkpoint_provenance(config,species,
             arch::dispatch::EosId::Ideal,false,"none",false);
-        auto pressure=+[](const FluidVector&,const double*,const void*){return 2.;};
-        auto temperature=+[](const FluidVector&,const double*,const void*){return 2.5;};
-        auto gamma=+[](const FluidVector&,const double*,const void*){return 1.4;};
         const auto plot_identity=fixture_plot_identity(config,species);
-        arch::driver::DriverIO output(runtime,counters,provenance,plot_identity,pressure,temperature,gamma,nullptr);
+        auto output = arch::driver::make_newtonian_output(
+            arch::state::NewtonianState::bind(config.physics.hydro_model),
+            runtime, counters, provenance, plot_identity, runtime_eos);
+        auto& first = control.pool->GetBlock(control.tree->GetActiveBlocks().front());
+        const int cell = first.grid.GetIndex(first.grid.Is(), first.grid.Js(), first.grid.Ks());
+        first.fluid_state.enuc_rate[cell] = std::numeric_limits<double>::quiet_NaN();
+        bool invalid_enuc = false;
+        try { output.write_checkpoint(.02, true); }
+        catch (const std::runtime_error& error) {
+            invalid_enuc = std::string(error.what()).find("Non-finite ENUC") != std::string::npos;
+        }
+        require(invalid_enuc && counters.chk_file_index == 7 && !std::filesystem::exists(root),
+                "Invalid ENUC reached checkpoint publication or consumed an index");
+        first.fluid_state.enuc_rate[cell] = -.25;
         // A real serializer rejection must propagate without consuming an index.
         // Keep the scientific state valid; corrupt only the repair-ledger shape.
         const auto ledger=counters.repairs.values;

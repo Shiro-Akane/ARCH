@@ -11,6 +11,7 @@
  * 5. Hand completed state and diagnostics to the next scheduled stage.
  */
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -25,6 +26,7 @@
 #include "driver/runtime/DriverRuntime.h"
 #include "io/plot/PlotGridMetadata.h"
 #include "driver/schedule/DriverControl.h"
+#include "numerics/state/NewtonianState.h"
 #include "numerics/state/StateAdmissibility.h"
 #include "physics/species/Species.h"
 
@@ -47,6 +49,7 @@ void close_diagnostic(std::ofstream& output, const char* description)
 void validate_output_state(DriverRuntime& runtime, PressureFunc pressure,
                           TemperatureFunc temperature, Gamma1Func gamma1, const void* eos)
 {
+    const auto model = arch::state::NewtonianState::bind(runtime.configuration().physics.hydro_model);
     const auto& limits=runtime.configuration().numerics;
     const int species=runtime.species().count();
     std::vector<double> fractions(species);
@@ -54,16 +57,17 @@ void validate_output_state(DriverRuntime& runtime, PressureFunc pressure,
     for (int id : control.tree->GetActiveBlocks()) {
         const auto& block=control.pool->GetBlock(id);
         const auto& grid=block.grid;
-        const auto& state=block.fluid_state;
-        const auto geometry=GridMetrics::make_geometry_view(grid);
-        const auto read=[&state](int index) { return state.get(index); };
+        (void)GridMetrics::make_geometry_view(grid);
+        const auto input = model.read(block.fluid_state, grid.GetTotalSize(), species);
         for (int k=grid.Ks(); k<grid.Ke(); ++k)
             for (int j=grid.Js(); j<grid.Je(); ++j)
                 for (int i=grid.Is(); i<grid.Ie(); ++i) {
                     const int cell=grid.GetIndex(i,j,k);
                     try {
-                        state.get_species_to_buffer(cell,fractions.data());
-                        const FluidVector eos_mean=read(cell);
+                        if (!std::isfinite(input.enuc(cell)))
+                            throw std::runtime_error("Non-finite ENUC in the accepted output state.");
+                        input.composition(cell, fractions);
+                        const FluidVector eos_mean = input.load(cell);
                         if (arch::state::validate(eos_mean,fractions.data(),species,1,
                             limits.sml_rho,limits.min_eint,limits.max_eint)!=arch::state::Status::valid)
                             throw std::runtime_error("Invalid conserved output state");

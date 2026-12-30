@@ -427,6 +427,18 @@ void test_host_lowering_and_executor()
                      "Host executor accepted a mismatched state layout");
     require(invalid.rho == before, "Host validation failure wrote state");
 
+    FluidState invalid_stride;
+    seed_state(invalid_stride, grid, 2);
+    --invalid_stride.block_total_size_;
+    // The seeded composition contains a NaN payload. Compare stored bits.
+    const auto fields_before = state_hash(invalid_stride, false);
+    const auto enuc_before = state_hash(invalid_stride, true);
+    require_rejected([&] { arch::boundary::host::execute(compiled, invalid_stride); },
+                     "Host executor accepted a stale species plane stride");
+    require(state_hash(invalid_stride, false) == fields_before
+            && state_hash(invalid_stride, true) == enuc_before,
+            "Host stride rejection changed state");
+
     FluidState invalid_conserved;
     seed_state(invalid_conserved, grid, 2);
     invalid_conserved.rho.pop_back();

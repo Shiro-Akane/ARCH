@@ -211,7 +211,7 @@ target_link_libraries(arch_mainline_authority PRIVATE Threads::Threads)
 add_test(NAME mainline_authority COMMAND arch_mainline_authority)
 
 # Handles, scheduler state and backend-neutral AMR plans.
-foreach(contract IN ITEMS amr/block_handle driver/state_residency)
+foreach(contract IN ITEMS amr/block_handle driver/state_residency driver/state_access)
     get_filename_component(contract_directory "${contract}" DIRECTORY)
     get_filename_component(contract "${contract}" NAME)
     add_executable(arch_${contract} tests/host/${contract_directory}/test_${contract}.cpp)

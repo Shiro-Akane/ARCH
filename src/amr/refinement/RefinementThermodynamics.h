@@ -15,22 +15,24 @@
 #include <vector>
 
 #include "amr/topology/AmrTree.h"
+#include "numerics/state/NewtonianState.h"
 
 namespace amr {
 // One EOS batch adapter for the simulation driver and the CPU initial mesh preview.
 template<class EosPolicy>
-void BindRefinementThermodynamics(AmrTree& tree, const EosPolicy& eos) {
+void BindRefinementThermodynamics(AmrTree& tree, arch::state::NewtonianState model,
+                                  const EosPolicy& eos, int n_species) {
     tree.SetJeansEvaluator([&eos](const FluidVector& state, const double* fractions,
         const GridMetrics::GeometryView& geometry, int i, int j) {
         const double pressure=eos.get_pressure(state,fractions);
         const double sound=eos.get_sound_speed(state,pressure,fractions);
         return JeansDiagnostics::evaluate_cell(state.rho,sound*sound,geometry,i,j);
     });
-    tree.SetThermodynamicEvaluator([&eos](const FluidState& state,
+    tree.SetThermodynamicEvaluator([&eos, model, n_species](const FluidState& state,
         const Grid& grid, std::vector<double>* pressure,
         std::vector<double>* temperature, std::vector<double>* gamma1) {
-        const int total_size = static_cast<int>(state.rho.size());
-        const int n_species = state.GetNumSpecies();
+        const int total_size = grid.GetTotalSize();
+        const auto input = model.read(state, total_size, n_species);
         if (pressure) pressure->assign(total_size, 0.0);
         if (temperature) temperature->assign(total_size, 0.0);
         if (gamma1) gamma1->assign(total_size, std::numeric_limits<double>::quiet_NaN());
@@ -51,10 +53,9 @@ void BindRefinementThermodynamics(AmrTree& tree, const EosPolicy& eos) {
                             continue;
                         }
                         const int index = grid.GetIndex(i, j, k);
-                        for (int species = 0; species < n_species; ++species)
-                            Xi[species] = state.X(species, index);
+                        input.composition(index, Xi);
                         const auto values = amr::indicator::thermodynamics(
-                            state.get(index), n_species > 0 ? Xi.data() : nullptr, eos,
+                            input.load(index), n_species > 0 ? Xi.data() : nullptr, eos,
                             pressure != nullptr, temperature != nullptr, gamma1 != nullptr);
                         if (pressure) (*pressure)[index] = values.pressure;
                         if (temperature) (*temperature)[index] = values.temperature;

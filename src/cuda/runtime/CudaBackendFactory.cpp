@@ -107,6 +107,7 @@ std::unique_ptr<CudaBackend> make_cuda_backend_impl(
     const CudaLaunchConfig& launch, const SpeciesManager& species,
     const Eos& eos)
 {
+    (void)state::NewtonianState::bind(launch.plan.hydro_model);
     if (launch.plan.eos != host_eos_id(eos))
         throw std::invalid_argument(
             "resolved EOS does not match the CUDA factory owner");

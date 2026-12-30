@@ -82,6 +82,7 @@ BCHandler::BCHandler(const SimConfig& config,
 
 arch::boundary::BoundaryPlan BCHandler::make_logical_plan(const SimConfig& config) {
     using namespace arch::boundary;
+    (void)arch::state::NewtonianState::bind(config.physics.hydro_model);
     BoundaryPlanInput input{};
     input.dimension = config.grid.dim;
     input.active_extent = {amr::BLOCK_NX, config.grid.dim >= 2 ? amr::BLOCK_NY : 1,
@@ -280,6 +281,7 @@ arch::boundary::HydroBoundaryView BCHandler::hydro_physical_faces(
     }
 
 const arch::boundary::BoundaryPlan& BCHandler::logical_plan(const Grid& grid) const {
+    (void)arch::state::NewtonianState::bind(config_->physics.hydro_model);
     if (!(arch::boundary::host::make_layout(grid) == compiled_.layout))
         throw std::invalid_argument("Grid does not match prepared boundary layout");
     (void)GridMetrics::make_geometry_view(grid);
@@ -368,37 +370,7 @@ void BCHandler::require_hydro_input_frame(const HydroInputFrame& frame,
 
 void BCHandler::apply(FluidState& state, const Grid& grid,
     double time, arch::boundary::BoundaryPurpose purpose) const {
-    if (!std::isfinite(time)) throw std::invalid_argument("Non-finite boundary stage time");
-    apply_builtin(state,grid);
-
-    if (!callback_) return;
-    if (!evaluate_) throw std::logic_error("User boundary EOS has not been bound");
-    auto storage = make_diffusion_storage(grid, state.GetNumSpecies(), purpose);
-    const auto list=ghosts(grid, time, purpose, BoundaryStagePass::CompleteSingleBlock);
-    std::vector<FluidVector> inherited;
-    std::vector<double> inherited_x;
-    if(purpose==arch::boundary::BoundaryPurpose::Diffusion) {
-        // Snapshot the builtin plan before any callback writes a corner;
-        // CUDA gathers the same immutable surface in one operation.
-        for(const auto& ghost:list) {
-            inherited.push_back(state.get(ghost.destination));
-            for(int species=0;species<state.GetNumSpecies();++species)
-                inherited_x.push_back(state.X(species,ghost.destination));
-        }
-    }
-    std::vector<double> composition(state.GetNumSpecies());
-    for (std::size_t i=0;i<list.size();++i) {
-        const auto& ghost=list[i];
-        for (int species=0;species<state.GetNumSpecies();++species) composition[species]=state.X(species,ghost.source);
-        const auto data=evaluate_(ghost.coordinates,state.get(ghost.source),composition,
-            inherited.empty()?nullptr:&inherited[i],inherited.empty()?std::span<const double>{}
-                :std::span<const double>(inherited_x).subspan(i*state.GetNumSpecies(),state.GetNumSpecies()));
-        state.set(ghost.destination,data.conserved);
-        for(int species=0;species<state.GetNumSpecies();++species) state.X(species,ghost.destination)=data.mass_fractions[species];
-        state.enuc_rate[ghost.destination]=state.enuc_rate[ghost.source];
-        store_conditions(*storage,ghost,data.conditions,state.GetNumSpecies(),purpose);
-    }
-    state.diffusion_boundary = std::move(storage);
+    apply_physical_faces(state, grid, time, purpose, BoundaryStagePass::CompleteSingleBlock);
 }
 
 void BCHandler::apply(FluidState& state, const Grid& grid) const {
@@ -407,37 +379,46 @@ void BCHandler::apply(FluidState& state, const Grid& grid) const {
 
 void BCHandler::apply_pre_exchange(FluidState& state, const Grid& grid,
     double time, arch::boundary::BoundaryPurpose purpose) const {
-    if (!std::isfinite(time)) throw std::invalid_argument("Non-finite boundary stage time");
-    apply_builtin(state, grid);
+    apply_physical_faces(state, grid, time, purpose, BoundaryStagePass::PreExchange);
+}
 
-    if (!callback_) return;
+void BCHandler::apply_physical_faces(FluidState& state, const Grid& grid, double time,
+    arch::boundary::BoundaryPurpose purpose, BoundaryStagePass pass) const {
+    if (!std::isfinite(time)) throw std::invalid_argument("Non-finite boundary stage time");
+    if (!callback_) {
+        apply_builtin(state, grid);
+        return;
+    }
     if (!evaluate_) throw std::logic_error("User boundary EOS has not been bound");
-    auto storage = make_diffusion_storage(grid, state.GetNumSpecies(), purpose);
-    const auto list = ghosts(grid, time, purpose, BoundaryStagePass::PreExchange);
+    const auto output = arch::state::NewtonianState::bind(config_->physics.hydro_model)
+        .write(state, grid.GetTotalSize(), bound_species_);
+    apply_builtin(state, grid);
+    const auto input = output.read();
+    auto storage = make_diffusion_storage(grid, input.species_count(), purpose);
+    const auto list = ghosts(grid, time, purpose, pass);
     std::vector<FluidVector> inherited;
     std::vector<double> inherited_x;
     if (purpose == arch::boundary::BoundaryPurpose::Diffusion) {
+        // Freeze the inherited ghost values before scattering any user corrections.
         for (const auto& ghost : list) {
-            inherited.push_back(state.get(ghost.destination));
-            for (int species = 0; species < state.GetNumSpecies(); ++species)
-                inherited_x.push_back(state.X(species, ghost.destination));
+            inherited.push_back(input.load(ghost.destination));
+            for (int species = 0; species < input.species_count(); ++species)
+                inherited_x.push_back(input.fraction(species, ghost.destination));
         }
     }
-    std::vector<double> composition(state.GetNumSpecies());
+    std::vector<double> composition(input.species_count());
     for (std::size_t i = 0; i < list.size(); ++i) {
         const auto& ghost = list[i];
-        for (int species = 0; species < state.GetNumSpecies(); ++species)
-            composition[species] = state.X(species, ghost.source);
-        const auto data = evaluate_(ghost.coordinates, state.get(ghost.source), composition,
+        input.composition(ghost.source, composition);
+        const auto data = evaluate_(ghost.coordinates, input.load(ghost.source), composition,
             inherited.empty() ? nullptr : &inherited[i],
             inherited.empty() ? std::span<const double>{}
                 : std::span<const double>(inherited_x).subspan(
-                    i * state.GetNumSpecies(), state.GetNumSpecies()));
-        state.set(ghost.destination, data.conserved);
-        for (int species = 0; species < state.GetNumSpecies(); ++species)
-            state.X(species, ghost.destination) = data.mass_fractions[species];
-        state.enuc_rate[ghost.destination] = state.enuc_rate[ghost.source];
-        store_conditions(*storage, ghost, data.conditions, state.GetNumSpecies(), purpose);
+                    i * input.species_count(), input.species_count()));
+        output.store(ghost.destination, data.conserved);
+        output.set_composition(ghost.destination, data.mass_fractions);
+        output.set_enuc(ghost.destination, input.enuc(ghost.source));
+        store_conditions(*storage, ghost, data.conditions, input.species_count(), purpose);
     }
     state.diffusion_boundary = std::move(storage);
 }
@@ -451,15 +432,18 @@ void BCHandler::apply_post_exchange_corners(FluidState& state, const Grid& grid,
     if (!std::isfinite(time)) throw std::invalid_argument("Non-finite boundary stage time");
     if (!callback_) return;
     if (!evaluate_) throw std::logic_error("User boundary EOS has not been bound");
+    const auto output = arch::state::NewtonianState::bind(config_->physics.hydro_model)
+        .write(state, grid.GetTotalSize(), bound_species_);
+    const auto input = output.read();
     const auto list = ghosts(grid, time, purpose, BoundaryStagePass::PostExchangeCorners);
     if (list.empty()) return;
     std::vector<FluidVector> inherited;
     std::vector<double> inherited_x;
     if (purpose == arch::boundary::BoundaryPurpose::Diffusion) {
         for (const auto& ghost : list) {
-            inherited.push_back(state.get(ghost.destination));
-            for (int species = 0; species < state.GetNumSpecies(); ++species)
-                inherited_x.push_back(state.X(species, ghost.destination));
+            inherited.push_back(input.load(ghost.destination));
+            for (int species = 0; species < input.species_count(); ++species)
+                inherited_x.push_back(input.fraction(species, ghost.destination));
         }
     }
     // Snapshot exchanged transverse ghost donors before scattering corner writes
@@ -469,26 +453,25 @@ void BCHandler::apply_post_exchange_corners(FluidState& state, const Grid& grid,
     std::vector<double> donor_x;
     donors.reserve(list.size());
     donor_enuc.reserve(list.size());
-    donor_x.reserve(list.size() * static_cast<std::size_t>(state.GetNumSpecies()));
+    donor_x.reserve(list.size() * static_cast<std::size_t>(input.species_count()));
     for (const auto& ghost : list) {
-        donors.push_back(state.get(ghost.source));
-        donor_enuc.push_back(state.enuc_rate[ghost.source]);
-        for (int species = 0; species < state.GetNumSpecies(); ++species)
-            donor_x.push_back(state.X(species, ghost.source));
+        donors.push_back(input.load(ghost.source));
+        donor_enuc.push_back(input.enuc(ghost.source));
+        for (int species = 0; species < input.species_count(); ++species)
+            donor_x.push_back(input.fraction(species, ghost.source));
     }
     for (std::size_t i = 0; i < list.size(); ++i) {
         const auto& ghost = list[i];
         const auto comp = std::span<const double>(donor_x).subspan(
-            i * state.GetNumSpecies(), state.GetNumSpecies());
+            i * input.species_count(), input.species_count());
         const auto data = evaluate_(ghost.coordinates, donors[i], comp,
             inherited.empty() ? nullptr : &inherited[i],
             inherited.empty() ? std::span<const double>{}
                 : std::span<const double>(inherited_x).subspan(
-                    i * state.GetNumSpecies(), state.GetNumSpecies()));
-        state.set(ghost.destination, data.conserved);
-        for (int species = 0; species < state.GetNumSpecies(); ++species)
-            state.X(species, ghost.destination) = data.mass_fractions[species];
-        state.enuc_rate[ghost.destination] = donor_enuc[i];
+                    i * input.species_count(), input.species_count()));
+        output.store(ghost.destination, data.conserved);
+        output.set_composition(ghost.destination, data.mass_fractions);
+        output.set_enuc(ghost.destination, donor_enuc[i]);
     }
 }
 

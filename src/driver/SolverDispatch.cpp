@@ -196,8 +196,9 @@ void DispatchSolver(ProblemGenerator &problem,
     const auto& plan = preflight.plan;
     const auto& requirements = preflight.requirements;
     const auto& backend = preflight.backend;
-    // The shared Grid owner validates the retained chart; initialization lends only EOS identity.
-    const ProblemInitializationContext initialization{plan.eos};
+    // Reject a mismatched model before either root initialization or restart.
+    (void)arch::state::NewtonianState::bind(config.physics.hydro_model, plan.hydro_model);
+    const ProblemInitializationContext initialization{plan.eos, plan.hydro_model};
 
     const int required_ng = requirements.required_ghost_depth;
     if (required_ng > amr::MAX_NG) {

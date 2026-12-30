@@ -72,7 +72,8 @@ void verify_thermodynamic_sample_domain() {
         auto pool = std::make_shared<amr::MemoryPool>(8, dimension);
         amr::AmrTree tree(pool);
         tree.InitRootGrid(config, 1);
-        amr::BindRefinementThermodynamics(tree, eos);
+        const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model);
+        amr::BindRefinementThermodynamics(tree, model, eos, 1);
 
         amr::Block& block = pool->GetBlock(tree.GetActiveBlocks().front());
         const Grid& grid = block.grid;

@@ -176,6 +176,7 @@ namespace ProblemHelper
                        ProblemInitializationContext context,
                        std::function<void(const PointCoords&, PrimitiveData&)> init_callback)
     {
+        const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model, context.hydro_model);
         arch::config::ValidateControls(config, specs.count());
         int n_species = specs.count();
         const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
@@ -185,6 +186,7 @@ namespace ProblemHelper
             if (grid.dim != config.grid.dim || grid.geometry != config.grid.geometry)
                 throw std::invalid_argument("Initialization native grid/config geometry mismatch");
             (void)GridMetrics::make_geometry_view(grid);
+            (void)model.read(block.fluid_state, grid.GetTotalSize(), n_species);
         }
 
         EOSDispatcher::dispatch_eos(context.eos, config, specs, [&](auto &&eos) {
@@ -199,6 +201,7 @@ namespace ProblemHelper
                 {
                     try {
                     amr::Block& b = amr_ctrl.pool->GetBlock(active_blocks[b_idx]);
+                    const auto output = model.write(b.fluid_state, b.grid.GetTotalSize(), n_species);
                     b.fluid_state.stage_repairs.reset(n_species);
 
                     for (int k = 0; k < b.grid.GetTotalZ(); ++k) {
@@ -222,9 +225,10 @@ namespace ProblemHelper
                                 std::fill(data.mass_fractions.begin(), data.mass_fractions.end(), 0.0);
 
                                 init_callback(p, data);
+                                RequireInitialCompositionExtent(data, n_species);
 
                                 arch::state::Repair repair;
-                                const FluidVector state = InitialConservedState(data, eos, config.numerics, &repair);
+                                const FluidVector state = InitialConservedState(model, data, eos, config.numerics, &repair);
                                 if (repair.status == arch::state::Status::repaired
                                     && i >= b.grid.Is() && i < b.grid.Ie()
                                     && j >= b.grid.Js() && j < b.grid.Je()
@@ -241,14 +245,8 @@ namespace ProblemHelper
                                     report.conserved(delta.rho,delta.mom_u,delta.mom_v,delta.mom_w,delta.eng);
                                     for (int sp=0;sp<n_species;++sp) report.species_mass(sp,delta.rho*data.mass_fractions[sp]);
                                 }
-                                b.fluid_state.rho[idx] = state.rho;
-                                b.fluid_state.mom_u[idx] = state.mom_u;
-                                b.fluid_state.mom_v[idx] = state.mom_v;
-                                b.fluid_state.mom_w[idx] = state.mom_w;
-                                b.fluid_state.eng[idx] = state.eng;
-
-                                for (int s = 0; s < n_species; ++s)
-                                    b.fluid_state.X(s, idx) = data.mass_fractions[s];
+                                output.store(idx, state);
+                                output.set_composition(idx, data.mass_fractions);
                             }
                         }
                     }

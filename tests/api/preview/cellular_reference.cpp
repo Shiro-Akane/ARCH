@@ -29,12 +29,13 @@ int main(int argc, char **argv) {
         grid.dx2 = (grid.x2_max - grid.x2_min) / ny;
         using arch::api::detail::Json;
         auto rows = Json::array();
+        const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model);
         EOSDispatcher::dispatch_eos(config, species, [&](auto &&eos) {
             for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
                 const auto point = grid.GetPhysicalCoords(i + grid.ng, j + grid.ng);
                 PrimitiveData primitive{};
                 problem.Init(point, primitive);
-                const auto state = ProblemHelper::detail::InitialConservedState(primitive, eos);
+                const auto state = ProblemHelper::detail::InitialConservedState(model, primitive, eos);
                 const double eint = eos_utils::extract_specific_internal_energy(state);
                 rows.push(Json::array({point.x, point.y, point.z, primitive.rho,
                     eos.get_pressure(state, primitive.mass_fractions.data()),

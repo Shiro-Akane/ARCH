@@ -35,6 +35,7 @@ struct AMRControl;
 struct ProblemInitializationContext
 {
     arch::dispatch::EosId eos = arch::dispatch::EosId::Ideal;
+    arch::dispatch::HydroModelId hydro_model = arch::dispatch::HydroModelId::Newtonian;
 };
 
 class ProblemRegistry;

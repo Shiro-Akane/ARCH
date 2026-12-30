@@ -26,6 +26,7 @@
 #include "data/GlobalDefs.h"
 
 #include "io/IO.h"
+#include "numerics/state/NewtonianState.h"
 #include "numerics/state/StateAdmissibility.h"
 #include "io/chk/CheckpointCompatibility.h"
 #include "io/hdf5/HDF5Writer.h"
@@ -56,9 +57,9 @@ void write_chk(amr::AMRControl &amr_ctrl,
                const arch::state::RepairBudget &repairs,
                const io::CheckpointGeometryIdentity &geometry_identity)
 {
+    const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model);
     io::require_checkpoint_geometry_compatible(config.grid.dim, config.grid.geometry,
                                                geometry_identity, geometry_identity);
-    if (!fs::exists(config.io.out_dir)) fs::create_directories(config.io.out_dir);
 
     std::ostringstream filename;
     filename << config.io.out_dir << "/" << config.io.base_name << "_chk_"
@@ -107,8 +108,7 @@ void write_chk(amr::AMRControl &amr_ctrl,
 
     for (size_t block_index = 0; block_index < active_blocks.size(); ++block_index) {
         const amr::Block& block = amr_ctrl.pool->GetBlock(active_blocks[block_index]);
-        if (block.fluid_state.GetNumSpecies() != checkpoint.num_species)
-            throw std::runtime_error("AMR blocks disagree on their species count.");
+        const auto input = model.read(block.fluid_state, block.grid.GetTotalSize(), checkpoint.num_species);
         checkpoint.levels.push_back(block.level);
         checkpoint.logical_x1.push_back(block.logical_x1);
         checkpoint.logical_x2.push_back(block.logical_x2);
@@ -120,23 +120,24 @@ void write_chk(amr::AMRControl &amr_ctrl,
                 for (int i = block.grid.Is(); i < block.grid.Ie(); ++i, ++local_cell) {
                     const size_t offset = block_index * cells_per_block + local_cell;
                     const int cell = block.grid.GetIndex(i, j, k);
-                    checkpoint.rho[offset] = block.fluid_state.rho[cell];
-                    checkpoint.mom_u[offset] = block.fluid_state.mom_u[cell];
-                    checkpoint.mom_v[offset] = block.fluid_state.mom_v[cell];
-                    checkpoint.mom_w[offset] = block.fluid_state.mom_w[cell];
-                    checkpoint.eng[offset] = block.fluid_state.eng[cell];
-                    checkpoint.enuc_rate[offset] =
-                        block.fluid_state.enuc_rate[cell];
+                    const auto fluid = input.load(cell);
+                    checkpoint.rho[offset] = fluid.rho;
+                    checkpoint.mom_u[offset] = fluid.mom_u;
+                    checkpoint.mom_v[offset] = fluid.mom_v;
+                    checkpoint.mom_w[offset] = fluid.mom_w;
+                    checkpoint.eng[offset] = fluid.eng;
+                    checkpoint.enuc_rate[offset] = input.enuc(cell);
                     for (int species = 0; species < checkpoint.num_species; ++species) {
                         const size_t entry = static_cast<size_t>(species) * field_size + offset;
-                        checkpoint.mass_fractions[entry] = block.fluid_state.X(species, cell);
+                        checkpoint.mass_fractions[entry] = input.fraction(species, cell);
                         checkpoint.rhoX[entry] =
-                            block.fluid_state.rho[cell] * checkpoint.mass_fractions[entry];
+                            fluid.rho * checkpoint.mass_fractions[entry];
                     }
                 }
             }
         }
     }
+    if (!fs::exists(config.io.out_dir)) fs::create_directories(config.io.out_dir);
     io::write_hdf5_chk_impl(filename.str(), checkpoint);
 }
 
@@ -147,6 +148,7 @@ void read_chk(const std::string &filepath, amr::AMRControl &amr_ctrl,
               const io::CheckpointProvenance &expected_provenance,
               const io::CheckpointGeometryIdentity &expected_geometry)
 {
+    const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model);
     io::CheckpointData checkpoint = io::read_hdf5_chk_impl(filepath);
     io::require_checkpoint_geometry_compatible(checkpoint.dim, checkpoint.geometry,
                                                checkpoint.geometry_identity, expected_geometry);
@@ -216,21 +218,19 @@ void read_chk(const std::string &filepath, amr::AMRControl &amr_ctrl,
     const size_t field_size = active_blocks.size() * cells_per_block;
     for (size_t block_index = 0; block_index < active_blocks.size(); ++block_index) {
         amr::Block& block = amr_ctrl.pool->GetBlock(active_blocks[block_index]);
+        const auto output = model.write(block.fluid_state, block.grid.GetTotalSize(), expected_species);
         size_t local_cell = 0;
         for (int k = block.grid.Ks(); k < block.grid.Ke(); ++k) {
             for (int j = block.grid.Js(); j < block.grid.Je(); ++j) {
                 for (int i = block.grid.Is(); i < block.grid.Ie(); ++i, ++local_cell) {
                     const size_t offset = block_index * cells_per_block + local_cell;
                     const int cell = block.grid.GetIndex(i, j, k);
-                    block.fluid_state.rho[cell] = checkpoint.rho[offset];
-                    block.fluid_state.mom_u[cell] = checkpoint.mom_u[offset];
-                    block.fluid_state.mom_v[cell] = checkpoint.mom_v[offset];
-                    block.fluid_state.mom_w[cell] = checkpoint.mom_w[offset];
-                    block.fluid_state.eng[cell] = checkpoint.eng[offset];
-                    block.fluid_state.enuc_rate[cell] = checkpoint.enuc_rate[offset];
+                    output.store(cell, {checkpoint.rho[offset], checkpoint.mom_u[offset],
+                                        checkpoint.mom_v[offset], checkpoint.mom_w[offset], checkpoint.eng[offset]});
+                    output.set_enuc(cell, checkpoint.enuc_rate[offset]);
                     for (int species = 0; species < expected_species; ++species) {
-                        block.fluid_state.X(species, cell) =
-                            checkpoint.mass_fractions[static_cast<size_t>(species) * field_size + offset];
+                        output.set_fraction(species, cell,
+                            checkpoint.mass_fractions[static_cast<size_t>(species) * field_size + offset]);
                     }
                 }
             }

@@ -36,7 +36,7 @@ void tree_transaction_contract()
     auto pool=std::make_shared<amr::MemoryPool>(16,1);
     amr::AmrTree tree(pool);
     tree.InitRootGrid(config,0);
-    amr::BindRefinementThermodynamics(tree,eos);
+    amr::BindRefinementThermodynamics(tree, arch::state::NewtonianState::bind(config.physics.hydro_model), eos, species.count());
     auto fill=[&](amr::AmrTree& target,amr::MemoryPool& memory,double energy) {
         for(int id:target.GetActiveBlocks()) {
             auto& block=memory.GetBlock(id);
@@ -94,7 +94,7 @@ void tree_transaction_contract()
     config.amr.refine_on_jeans=false;
     tree.EvaluateRefinement(config);
     require(calls==0,"disabled JENS traversed EOS");
-    amr::BindRefinementThermodynamics(tree,eos);
+    amr::BindRefinementThermodynamics(tree, arch::state::NewtonianState::bind(config.physics.hydro_model), eos, species.count());
     config.amr.refine_on_jeans=true;
     for(double bad:{0.,3.,std::numeric_limits<double>::quiet_NaN()}) {
         config.amr.jeans_cells=bad;rejected=false;
@@ -104,7 +104,7 @@ void tree_transaction_contract()
     auto small_pool=std::make_shared<amr::MemoryPool>(2,1);
     amr::AmrTree small(small_pool);
     small.InitRootGrid(config,0);fill(small,*small_pool,4./3.);
-    amr::BindRefinementThermodynamics(small,eos);
+    amr::BindRefinementThermodynamics(small, arch::state::NewtonianState::bind(config.physics.hydro_model), eos, species.count());
     config.amr.jeans_cells=8.;const auto small_before=small.GetActiveBlocks();
     rejected=false;
     try {small.Regrid(config);}catch(const std::runtime_error&){rejected=true;}
@@ -131,7 +131,7 @@ void frozen_uniform_tree_gate()
                 block.fluid_state.X(0,cell)=1.;
             }
         }
-        amr::BindRefinementThermodynamics(tree,eos);
+        amr::BindRefinementThermodynamics(tree, arch::state::NewtonianState::bind(config.physics.hydro_model), eos, species.count());
     };
     auto require=[](bool value,const char* message) {
         if(!value)throw std::runtime_error(message);

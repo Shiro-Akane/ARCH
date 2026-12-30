@@ -521,6 +521,26 @@ void test_cylindrical_restart(const std::filesystem::path& directory)
                                state.time,state.step,state.dt_old,state.dt_burn,state.chk_idx,state.plt_idx);
     };
     const auto before=snapshot();
+    auto incompatible = config;
+    incompatible.physics.hydro_model = arch::dispatch::HydroModelId::Srhd;
+    expect_rejected([&] { read_chk(path.string(), target, state, incompatible, species, provenance, chart); },
+                    "Newtonian checkpoint was interpreted as SR state");
+    expect(snapshot() == before, "A model mismatch changed the live hierarchy");
+    incompatible.io.out_dir = (directory / "rejected-model").string();
+    expect_rejected([&] {
+        write_chk(source, 0, 0, 3, .03, .01, .01, false, incompatible, species,
+                  provenance, arch::state::RepairBudget(2), chart);
+    }, "SR state entered the Newtonian checkpoint writer");
+    expect(!std::filesystem::exists(incompatible.io.out_dir), "Rejected checkpoint created an output directory");
+    incompatible.physics.hydro_model = arch::dispatch::HydroModelId::Newtonian;
+    auto& malformed = source.pool->GetBlock(source.tree->GetActiveBlocks().front()).fluid_state;
+    --malformed.block_total_size_;
+    expect_rejected([&] {
+        write_chk(source, 0, 0, 3, .03, .01, .01, false, incompatible, species,
+                  provenance, arch::state::RepairBudget(2), chart);
+    }, "The checkpoint writer accepted a stale species plane stride");
+    ++malformed.block_total_size_;
+    expect(!std::filesystem::exists(incompatible.io.out_dir), "Malformed state created an output directory");
     for(int corruption=0;corruption<6;++corruption) {
         io::write_hdf5_chk_impl(path.string(),saved);
         {

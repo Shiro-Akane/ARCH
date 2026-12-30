@@ -77,6 +77,21 @@ $$
 
 **提交与重试。** 以 [元数据快照恢复](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/src/driver/runtime/StateResidency.h#L508-L523) 和 [重网格事务](https://github.com/Shiro-Akane/ARCH/blob/140a3843e4c4b961a61f44a36e15f482bd26ae1a/src/driver/runtime/DriverRegrid.cpp#L429-L476) 为边界。验证数据与元数据一同恢复，包含旧 dt、建议步长、阶段时间、记录的面通量、修复预算、扩散日程、版本和完成令牌。分别测试关闭燃烧、只开燃烧、只开扩散和全开。失败步不能进入输出、加密判断或下一步缓存。回滚占用只在有需求的运行分配。
 
+### 3.3　第 3 步的实现边界
+
+[状态读写验收](SrhdStateAcceptance.zh-CN.md)记录牛顿 CPU / CUDA 的结构、编译、算例、性能和重启对照。
+
+[主线独立合入记录](README.md#integration-history)对应 [#37](https://github.com/Shiro-Akane/ARCH/pull/37)。主线沿用原有牛顿目标、有效配置 v1 和 checkpoint v7。物理分支在父提交 `c605abae8` 上合入 `main` 的 `bbfbca546`，以本地合并点 `ace6b48a8` 为第 3 步的对照。分支保留第 2 步拆分后的目标、有效配置 v2 和第 2.5 步的单次任务池注册。往后合并时沿用这一关系，避免再次应用调度、诊断和目录创建顺序的补丁。
+
+| 读写位置 | 当前约定 | 应保持的行为 |
+|---|---|---|
+| [Host](../../src/numerics/state/NewtonianState.h) 与 [CUDA](../../src/cuda/common/NewtonianDeviceState.cuh) | 先确认方程身份。在存在执行计划时比对配置与计划。每次操作用当前槽和含幽灵区、对齐区的完整步长构造视图 | 状态驻留、块句柄、拓扑代、槽轮换、回滚与同步仍由原拥有者管理。跨任何槽变更重新借用。无常驻点缓存 |
+| [初态](../../src/core/problem/InitialStateConversion.h)、[预览](../../src/api/preview/Preview.cpp)、[物理边界](../../src/physics/boundary/PhysicalBoundary.h) | Init 回调返回后先检查组分长度，再交给缓存或 EOS。沿用牛顿能量构造、修复记账和原有边界拒绝条件。[物质点](../../src/data/MaterialPoint.h) 借用当前 EOS、连续 X，提供 CGS 的静止系密度和温度 | 预览保留用户给出的初始速度。边界保留原始内点与继承幽灵值、分阶段标量条件和交换后角点快照。CUDA 批量回调先验证槽所有者，重复目的单元保留最后一次写入 |
+| [AMR 热力学](../../src/amr/refinement/RefinementThermodynamics.h)、[输出闭合](../../src/driver/io/NewtonianOutput.h)、[Plot](../../src/io/plot/PlotIO.cpp) | 按块读取现有状态，保留加密采样区域和各 EOS 原有逆解工作区。Plot 原生速度仍为储存动量除以密度 | 关闭的字段不额外求解。轴对称 VELZ、派生诊断与用户选择的组分照常输出。加密判据和守恒转移算法保持原定义 |
+| [保存前检查](../../src/driver/io/DriverIO.cpp) 与 [重启](../../src/io/chk/ChkIO.cpp) | 已接受的 Current 物化后再检查守恒态、X、ENUC 与 EOS。牛顿 checkpoint 在创建目录或读取文件前确认模型身份 | 保留原生 X 与 ρX，沿用 v7。校验失败时保留原输出编号。其他模型不得借用牛顿文件入口 |
+
+新增检查见 [Host 读写](../../tests/host/driver/test_state_access.cpp)、[设备类型](../../tests/cuda/runtime/test_cuda_compile_probe.cu) 和 [设备驻留](../../tests/cuda/runtime/test_cuda_store_lifecycle.cpp)。运行验收还需要独立构建、真实预览会话、双向 fresh restart、三槽和回滚、同后端数值逐位对照以及 CPU/CUDA 原标准。编译图一致只能排除新增生产编译任务。第 3 步继续使用直接访问存储的既有牛顿计算内核，不新增模型与 EOS、通量、网络的组合实例。SRHD 的守恒量、恢复和微物理写回仍按第 4–7 步分别交付。
+
 ## 4　燃烧和扩散如何真正保留
 
 ### 4.1　燃烧分三层

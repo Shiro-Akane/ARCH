@@ -19,15 +19,26 @@
 #include "data/GlobalDefs.h"
 #include "data/UserTypes.h"
 #include "numerics/curvilinear/GridMetrics.h"
+#include "numerics/state/NewtonianThermodynamics.h"
 #include "numerics/state/StateAdmissibility.h"
 #include "physics/eos/eos_Utils.h"
 
 namespace ProblemHelper::detail {
 
+// Check the user's vector before an EOS or a preview cache can inspect it.
+inline void RequireInitialCompositionExtent(const PrimitiveData& data, int species)
+{
+    if (species < 0 || data.mass_fractions.size() != static_cast<std::size_t>(species))
+        throw std::invalid_argument(
+            "Init must supply one mass fraction per registered species. "
+            "Do not resize the composition to a different length.");
+}
+
 // Shared by mesh population and application preview. Keep the exact energy
 // construction here so temperature-based cases have one initialization path.
 template <class Eos>
-FluidVector InitialConservedState(const PrimitiveData &data, const Eos &eos,
+FluidVector InitialConservedState(arch::state::NewtonianState model, const PrimitiveData &data,
+                                 const Eos &eos,
                                  const NumericsConfig& limits = {}, arch::state::Repair* report = nullptr)
 {
     if (!(data.rho > 0.0) || !std::isfinite(data.rho))
@@ -64,9 +75,9 @@ FluidVector InitialConservedState(const PrimitiveData &data, const Eos &eos,
     if (recovery.status == arch::state::Status::repaired) {
         // A positive repaired state can still lie outside a tabulated EOS domain.
         // Validate it before either preview or mesh initialization publishes it.
-        const auto thermal = arch::state::recover(state);
-        const auto* fractions = data.mass_fractions.data();
-        const double temperature = eos.get_temperature(state.rho, thermal.internal, fractions);
+        const auto point = arch::state::recover_point(model, state, data.mass_fractions, eos);
+        const auto* fractions = point.material.fractions.data();
+        const double temperature = point.material.temperature;
         const double pressure = eos.get_pressure(state, fractions);
         const double sound_speed = eos.get_sound_speed(state, pressure, fractions);
         if (!(temperature > 0.0) || !std::isfinite(temperature) ||

@@ -42,10 +42,12 @@ struct BCHandler {
     template<class Eos> void bind(const Eos& eos, const SpeciesManager& species) {
 
         if (!callback_) return;
-        evaluate_ = [this, &eos, &species](const arch::boundary::BoundaryCoordinates& coordinates,
+        const auto model = arch::state::NewtonianState::bind(config_->physics.hydro_model);
+        bound_species_ = species.count();
+        evaluate_ = [this, model, &eos, &species](const arch::boundary::BoundaryCoordinates& coordinates,
             const FluidVector& interior, std::span<const double> composition,
             const FluidVector* inherited, std::span<const double> inherited_composition) {
-            return arch::boundary::EvaluatePhysicalBoundary(coordinates, *config_, species,
+            return arch::boundary::EvaluatePhysicalBoundary(model, coordinates, *config_, species,
                 eos, callback_, interior, composition, inherited, inherited_composition);
         };
     }
@@ -171,6 +173,8 @@ private:
         PreExchange = 1,
         PostExchangeCorners = 2,
     };
+    void apply_physical_faces(FluidState&, const Grid&, double time,
+                              arch::boundary::BoundaryPurpose, BoundaryStagePass) const;
     struct Ghost {
         int source, destination;
         int face, plane;
@@ -205,6 +209,7 @@ private:
     std::function<arch::boundary::PhysicalBoundaryEvaluation(
         const arch::boundary::BoundaryCoordinates&, const FluidVector&, std::span<const double>,
         const FluidVector*, std::span<const double>)> evaluate_;
+    int bound_species_ = 0;
     double time_ = 0.;
     std::uint64_t stage_revision_ = 1;
     arch::boundary::BoundaryPurpose purpose_ = arch::boundary::BoundaryPurpose::Hydro;

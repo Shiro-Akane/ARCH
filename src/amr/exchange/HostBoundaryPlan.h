@@ -194,7 +194,8 @@ inline void validate_state(
 {
     const auto size = static_cast<std::size_t>(compiled.layout.total_size);
     const auto n_species = state.GetNumSpecies();
-    if (state.rho.size() != size || state.mom_u.size() != size
+    if (state.block_total_size_ != compiled.layout.total_size
+        || state.rho.size() != size || state.mom_u.size() != size
         || state.mom_v.size() != size || state.mom_w.size() != size
         || state.eng.size() != size || state.enuc_rate.size() != size
         || n_species < 0

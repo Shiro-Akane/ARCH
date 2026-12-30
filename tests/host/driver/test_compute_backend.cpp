@@ -185,6 +185,14 @@ void test_cuda_launch_config()
         arch::dispatch::OdeSolverId::Ros4,
         arch::dispatch::LinearSolverId::DenseLu,
         arch::dispatch::DiffusionIntegratorId::Rkl2};
+    auto other = plan;
+    other.hydro_model = arch::dispatch::HydroModelId::Srhd;
+    require_failure([&] { (void)arch::cuda::make_cuda_launch_config(other, config); },
+                    "CUDA lowering accepted a different plan model");
+    auto other_config = config;
+    other_config.physics.hydro_model = other.hydro_model;
+    require_failure([&] { (void)arch::cuda::make_cuda_launch_config(other, other_config); },
+                    "Newtonian CUDA lowering accepted SR state");
     const auto lowered = arch::cuda::make_cuda_launch_config(plan, config);
     require(lowered.plan.flux == plan.flux
                 && lowered.plan.reconstruction == plan.reconstruction
@@ -320,7 +328,8 @@ void test_parallel_boundary_surface()
         primitive.u = 2.; primitive.v = -.5; primitive.w = .25;
         primitive.SetTemperature(1000.);
         primitive.mass_fractions = {.7, .3};
-        initial.set(cell, ProblemHelper::detail::InitialConservedState(primitive, eos, config.numerics));
+        initial.set(cell, ProblemHelper::detail::InitialConservedState(
+            arch::state::NewtonianState::bind(config.physics.hydro_model), primitive, eos, config.numerics));
         initial.X(0, cell) = .7; initial.X(1, cell) = .3;
         initial.enuc_rate[cell] = cell * .125;
     }

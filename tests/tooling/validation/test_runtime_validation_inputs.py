@@ -289,6 +289,16 @@ class PrivateFixtureRecipeTests(unittest.TestCase):
             " -o arch_gravity_stage_contract libarch_driver_runtime.a libarch_diffusion_math.a " \
             "libarch_gravity_cpu.a -lm -fopenmp && :"
 
+    def test_checkpoint_dependencies_follow_only_the_configured_test(self):
+        link = (": && /usr/bin/g++ test.o -o arch_checkpoint_compatibility "
+                "libarch_run_identity.a /lib/libhdf5.so /lib/libz.so -lm && :")
+        self.assertEqual(fixture_build.checkpoint_link_dependencies(self.link_line() + "\n" + link),
+                         ["/lib/libhdf5.so", "/lib/libz.so", "-lm"])
+        for bad in (self.link_line(), link + "\n" + link, link.replace("libhdf5", "libother"),
+                    link.replace("-lm", "libarch_solver_dispatch.a"), link.replace("-lm", "other.o")):
+            with self.subTest(bad=bad), self.assertRaises(RuntimeError):
+                fixture_build.checkpoint_link_dependencies(bad)
+
     def test_fixture_archives_follow_only_declared_configured_owners(self):
         with tempfile.TemporaryDirectory() as directory:
             build = Path(directory).resolve()

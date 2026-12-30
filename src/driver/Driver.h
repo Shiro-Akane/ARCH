@@ -22,13 +22,12 @@
 #include "driver/stages/DriverMacroStep.h"
 #include "driver/stages/DriverStages.h"
 #include "driver/stages/GravityStage.h"
-#include "driver/io/DriverIO.h"
+#include "driver/io/NewtonianOutput.h"
+#include "numerics/state/NewtonianState.h"
 #include "amr/refinement/RefinementThermodynamics.h"
 #include "driver/schedule/StageScheduler.h"
 #include "numerics/curvilinear/GridMetrics.h"
-#include "numerics/state/StateAdmissibility.h"
 #include <iostream>
-#include <limits>
 #include "core/ArchPortability.h"
 #if ARCH_USE_OPENMP
 #include <omp.h>
@@ -57,6 +56,7 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
     const auto& config = runtime_config.config();
     const auto& specs = runtime_config.species();
     const auto& plan = preflight.plan;
+    const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model, plan.hydro_model);
     const auto& backend = preflight.backend;
     const auto diffusion_method = Numerics::Diffusion::resolve_rkl_method(
         config.physics.diffusion.use_diffusion, plan.diffusion_integrator);
@@ -77,31 +77,14 @@ void run_simulation(amr::AMRControl &amr_ctrl, const EosPolicy &eos,
     DriverRuntime runtime(amr_ctrl, bc_handler, config, specs, ctrl, user_boundaries);
     if (!config.io.restart)
         for (int id : amr_ctrl.tree->GetActiveBlocks()) ctrl.repairs.combine(amr_ctrl.pool->GetBlock(id).fluid_state.stage_repairs);
-    amr::BindRefinementThermodynamics(*amr_ctrl.tree, eos);
-    const auto p_func = [](const FluidVector& U, const double* Xi, const void* context) -> double {
-        return static_cast<const EosPolicy*>(context)->get_pressure(U, Xi);
-    };
-    const auto t_func = [](const FluidVector& U, const double* Xi, const void* context) -> double {
-        return static_cast<const EosPolicy*>(context)->get_temperature(
-            U.rho, arch::state::recover(U).internal, Xi);
-    };
-    const auto gamma1_func = [](const FluidVector& U, const double* Xi, const void* context) -> double {
-        if (U.rho <= 0.0) return std::numeric_limits<double>::quiet_NaN();
-        const EosPolicy* active_eos = static_cast<const EosPolicy*>(context);
-        const double pressure = active_eos->get_pressure(U, Xi);
-        const double sound_speed = active_eos->get_sound_speed(U, pressure, Xi);
-        if (!std::isfinite(pressure) || pressure <= 0.0 || !std::isfinite(sound_speed) || sound_speed <= 0.0) {
-            return std::numeric_limits<double>::quiet_NaN();
-        }
-        return U.rho * sound_speed * sound_speed / pressure;
-    };
+    amr::BindRefinementThermodynamics(*amr_ctrl.tree, model, eos, specs.count());
     // Freeze final typed controls, accepted EOS and actual executable/backend
     // provenance once. Each published output reuses this immutable run record.
     const auto plot_source_identity = arch::config::make_plot_source_identity(
         config, checkpoint_provenance, plan,
         backend.resolved_backend);
-    DriverIO output(runtime, ctrl, checkpoint_provenance, plot_source_identity,
-                    p_func, t_func, gamma1_func, &eos);
+    auto output = make_newtonian_output(model, runtime, ctrl, checkpoint_provenance,
+                                        plot_source_identity, eos);
     CpuStageTimings cpu_stages;
     const bool time_cpu_stages = backend.resolved_backend
         == arch::dispatch::ComputeBackend::Cpu;

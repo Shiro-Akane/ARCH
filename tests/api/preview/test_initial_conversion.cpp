@@ -21,6 +21,7 @@ struct DensityBoundedIdealGas : IdealGas {
 // This is an initialization arithmetic check, not a physical high-velocity
 // model or a qualification of subnormal-density evolution on a full grid.
 static void test_extreme_ideal_initialization() {
+    const auto model = arch::state::NewtonianState::bind(arch::dispatch::HydroModelId::Newtonian);
     SpeciesManager material;
     material.add_species("binary", 1., 1., 2., 1.);
     IdealGas eos(2., material);
@@ -49,7 +50,7 @@ static void test_extreme_ideal_initialization() {
         for (bool temperature_input : {false, true}) {
             if (temperature_input) data.SetTemperature(reference.internal);
             arch::state::Repair receipt;
-            const auto state = ProblemHelper::detail::InitialConservedState(data, eos, limits, &receipt);
+            const auto state = ProblemHelper::detail::InitialConservedState(model, data, eos, limits, &receipt);
             require(receipt.status == arch::state::Status::valid,
                     "representable extreme Init must not need an energy or density repair");
             require(state.rho == reference.rho
@@ -93,7 +94,7 @@ static void test_extreme_ideal_initialization() {
     for (bool temperature_input : {false, true}) {
         if (temperature_input) invalid.SetTemperature(std::ldexp(1., -6));
         bool rejected = false;
-        try { (void)ProblemHelper::detail::InitialConservedState(invalid, eos, limits); }
+        try { (void)ProblemHelper::detail::InitialConservedState(model, invalid, eos, limits); }
         catch (const std::runtime_error&) { rejected = true; }
         require(rejected, "Init accepted an unrepresentable conserved momentum");
     }
@@ -107,6 +108,7 @@ int main() {
     require(std::abs(air.get_eint_from_T(1, 300, nullptr) - 2.154e9) < 1e-5, "CGS air Cv times temperature");
     require(std::abs(air.get_temperature(1, 2.154e9, nullptr) - 300) < 1e-10, "CGS energy to kelvin");
     require(std::abs(air.get_pressure_from_rho_T(1, 300, nullptr) - 8.616e8) < 1e-4, "CGS ideal pressure from density and temperature");
+    const auto model = arch::state::NewtonianState::bind(arch::dispatch::HydroModelId::Newtonian);
     SpeciesManager species;
     species.add_species("test", 1, 1, 1.4, 2.0);
     IdealGas eos(1.4, species);
@@ -116,26 +118,40 @@ int main() {
     data.v = 4;
     data.p = 5;
     data.mass_fractions = {1};
-    const auto pressure_state = ProblemHelper::detail::InitialConservedState(data, eos);
+    ProblemHelper::detail::RequireInitialCompositionExtent(data, species.count());
+    for (int wrong : {-1, 0, 2}) {
+        bool invalid_extent = false;
+        try { ProblemHelper::detail::RequireInitialCompositionExtent(data, wrong); }
+        catch (const std::invalid_argument&) { invalid_extent = true; }
+        require(invalid_extent, "Init accepted an incompatible species count before EOS evaluation");
+    }
+    const auto pressure_state = ProblemHelper::detail::InitialConservedState(model, data, eos);
+    const auto converted = arch::state::recover_point(model, pressure_state, data.mass_fractions, eos);
+    require(converted.material.rho_b == data.rho && converted.material.units == "cgs"
+            && converted.material.fractions.data() == data.mass_fractions.data()
+            && &converted.material.eos == &eos && converted.motion.u == 3. && converted.motion.v == 4.
+            && converted.material.temperature == eos.get_temperature(data.rho, converted.motion.internal,
+                                                                      data.mass_fractions.data()),
+            "material sample changed the selected EOS, composition or rest-frame state");
     require(std::abs(pressure_state.eng - 37.5) < 1e-12, "pressure initial energy");
     require(pressure_state.mom_u == 6 && pressure_state.mom_v == 8, "initial momentum");
     data.SetTemperature(10);
-    const auto thermal_state = ProblemHelper::detail::InitialConservedState(data, eos);
+    const auto thermal_state = ProblemHelper::detail::InitialConservedState(model, data, eos);
     require(std::abs(thermal_state.eng - 65) < 1e-12, "temperature must own thermal energy");
     NumericsConfig limits;
     limits.sml_rho = 4.0;
     arch::state::Repair repair;
-    const auto repaired = ProblemHelper::detail::InitialConservedState(data, eos, limits, &repair);
+    const auto repaired = ProblemHelper::detail::InitialConservedState(model, data, eos, limits, &repair);
     require(repaired.rho == 4.0 && repaired.eng == 130.0 &&
             repair.status == arch::state::Status::repaired, "valid initial repair");
     DensityBoundedIdealGas bounded(1.4, species);
     bool invalid_repair = false;
-    try { (void)ProblemHelper::detail::InitialConservedState(data, bounded, limits); }
+    try { (void)ProblemHelper::detail::InitialConservedState(model, data, bounded, limits); }
     catch (const std::runtime_error&) { invalid_repair = true; }
     require(invalid_repair, "a repair must not publish a state outside the EOS domain");
     data.temperature = std::numeric_limits<double>::quiet_NaN();
     bool rejected = false;
-    try { (void)ProblemHelper::detail::InitialConservedState(data, eos); }
+    try { (void)ProblemHelper::detail::InitialConservedState(model, data, eos); }
     catch (const std::runtime_error &) { rejected = true; }
     require(rejected, "invalid temperature conversion must fail");
 

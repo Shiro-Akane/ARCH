@@ -25,7 +25,7 @@
 
 #include "amr/AMRControl.h"
 #include "core/config/RuntimeParams.h" // For SimConfig
-#include "data/FluidState.h"
+#include "numerics/state/NewtonianState.h"
 #include "data/GlobalDefs.h"
 #include "grid/Grid.h"
 #include "physics/diagnostics/VelocityDiagnostics.h"
@@ -61,13 +61,21 @@ void write_plt(amr::AMRControl &amr_ctrl,
                const io::CheckpointProvenance* runtime_provenance, std::string_view run_id,
                const io::PlotSourceIdentity* frozen_source_identity)
 {
+    using arch::state::NewtonianRead;
+    const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model);
+    const auto read = [&](const amr::Block& block) {
+        return model.read(block.fluid_state, block.grid.GetTotalSize(), specs.count());
+    };
     if (config.io.vars.jens && config.physics.gravity.type != "self")
         throw std::invalid_argument("JENS output requires self gravity.");
     const auto& active_blocks = amr_ctrl.tree->GetActiveBlocks();
     if (active_blocks.empty())
         throw std::invalid_argument("Cannot publish Plotfile without active leaf blocks.");
-    for (int id : active_blocks)
-        (void)GridMetrics::make_geometry_view(amr_ctrl.pool->GetBlock(id).grid);
+    for (int id : active_blocks) {
+        const auto& block = amr_ctrl.pool->GetBlock(id);
+        (void)GridMetrics::make_geometry_view(block.grid);
+        (void)read(block);
+    }
     if (!frozen_source_identity || !frozen_source_identity->formal)
         throw std::invalid_argument("Production Plotfile requires frozen complete runtime provenance");
     if (!fs::exists(config.io.out_dir))
@@ -141,10 +149,6 @@ void write_plt(amr::AMRControl &amr_ctrl,
     }
 
     std::map<std::string, std::vector<double>> data_map;
-    /** The original path passes each cell's conserved U unchanged to the same
-     * EOS callbacks; no alternate mean is reconstructed for the Plotfile.
-     */
-    const auto mean_for_eos=[](const FluidState& state,int index) { return state.get(index); };
     /** Traverse original leaf order. */
     auto extract_and_store = [&](const std::string &name, auto extract_func)
     {
@@ -152,10 +156,11 @@ void write_plt(amr::AMRControl &amr_ctrl,
         size_t buf_idx = 0;
         for (size_t b_idx = 0; b_idx < num_blocks; ++b_idx) {
             const amr::Block& b = amr_ctrl.pool->GetBlock(active_blocks[b_idx]);
+            const auto input = read(b);
             for (int k = b.grid.Ks(); k < b.grid.Ke(); ++k) {
                 for (int j = b.grid.Js(); j < b.grid.Je(); ++j) {
                     for (int i = b.grid.Is(); i < b.grid.Ie(); ++i) {
-                        buffer[buf_idx++] = extract_func(b.fluid_state, b.grid.GetIndex(i, j, k));
+                        buffer[buf_idx++] = extract_func(input, b.grid.GetIndex(i, j, k));
                     }
                 }
             }
@@ -171,17 +176,16 @@ void write_plt(amr::AMRControl &amr_ctrl,
         for (size_t block_index = 0; block_index < num_blocks; ++block_index) {
             const amr::Block& block = amr_ctrl.pool->GetBlock(active_blocks[block_index]);
             const Grid& grid = block.grid;
-            const FluidState& state = block.fluid_state;
+            const auto state = read(block);
             const int state_size = grid.GetTotalSize();
             std::vector<double> vel_x(state_size, 0.0);
             std::vector<double> vel_y(state_size, 0.0);
             std::vector<double> vel_z(state_size, 0.0);
             for (int index = 0; index < state_size; ++index) {
-                const double rho = state.rho[index];
-                if (rho > 0.0) {
-                    vel_x[index] = state.mom_u[index] / rho;
-                    vel_y[index] = state.mom_v[index] / rho;
-                    vel_z[index] = state.mom_w[index] / rho;
+                if (state.load(index).rho > 0.0) {
+                    vel_x[index] = state.native_u(index);
+                    vel_y[index] = state.native_v(index);
+                    vel_z[index] = state.native_w(index);
                 }
             }
             for (int k = grid.Ks(); k < grid.Ke(); ++k) {
@@ -201,44 +205,44 @@ void write_plt(amr::AMRControl &amr_ctrl,
     };
 
     if (vars.rho)
-        extract_and_store("DENS", [](const FluidState &s,int idx) { return s.get(idx).rho; });
+        extract_and_store("DENS", [](NewtonianRead s, int idx) { return s.load(idx).rho; });
 
     if (vars.p) {
         std::vector<double> Xi_temp(specs.count());
-        extract_and_store("PRES", [&](const FluidState &s,int idx) {
-            for(int k=0; k<s.GetNumSpecies(); ++k) Xi_temp[k] = s.X(k, idx);
-            return p_func(mean_for_eos(s,idx), Xi_temp.data(), p_context);
+        extract_and_store("PRES", [&](NewtonianRead s, int idx) {
+            s.composition(idx, Xi_temp);
+            return p_func(s.load(idx), Xi_temp.data(), p_context);
         });
     }
 
     if (vars.temp) {
         std::vector<double> Xi_temp(specs.count());
-        extract_and_store("TEMP", [&](const FluidState &s,int idx) {
-            for (int k = 0; k < s.GetNumSpecies(); ++k) Xi_temp[k] = s.X(k, idx);
-            return t_func(mean_for_eos(s,idx), Xi_temp.data(), p_context);
+        extract_and_store("TEMP", [&](NewtonianRead s, int idx) {
+            s.composition(idx, Xi_temp);
+            return t_func(s.load(idx), Xi_temp.data(), p_context);
         });
     }
     if (vars.eng)
-        extract_and_store("ENER", [](const FluidState &s,int idx) { return s.get(idx).eng; });
+        extract_and_store("ENER", [](NewtonianRead s, int idx) { return s.load(idx).eng; });
 
     // These are native representative m_i/rho values. Thermal recovery is
     // unrelated to reading velocity; the recovered EOS momentum must never
     // replace the stored VELZ convention.
     if (vars.u)
-        extract_and_store("VELX", [](const FluidState &s,int idx) { return s.mom_u[idx]/s.rho[idx]; });
+        extract_and_store("VELX", [](NewtonianRead s, int idx) { return s.native_u(idx); });
 
     if (vars.v && dim >= 2)
-        extract_and_store("VELY", [](const FluidState &s,int idx) { return s.mom_v[idx]/s.rho[idx]; });
+        extract_and_store("VELY", [](NewtonianRead s, int idx) { return s.native_v(idx); });
 
     if (vars.w && (dim == 3 || (dim == 2 && geom == "cylindrical")))
-        extract_and_store("VELZ", [](const FluidState &s,int idx) { return s.mom_w[idx]/s.rho[idx]; });
+        extract_and_store("VELZ", [](NewtonianRead s, int idx) { return s.native_w(idx); });
 
     if (vars.entr) {
         std::vector<double> Xi_temp(specs.count());
-        extract_and_store("ENTR", [&](const FluidState& state,int index) {
-            for (int species = 0; species < state.GetNumSpecies(); ++species) Xi_temp[species] = state.X(species, index);
-            const double rho = state.rho[index];
-            const FluidVector U = mean_for_eos(state,index);
+        extract_and_store("ENTR", [&](NewtonianRead state, int index) {
+            state.composition(index, Xi_temp);
+            const FluidVector U = state.load(index);
+            const double rho = U.rho;
             const double gamma1 = gamma1_func(U, Xi_temp.data(), p_context);
             return p_func(U, Xi_temp.data(), p_context) / std::pow(rho, gamma1);
         });
@@ -254,14 +258,13 @@ void write_plt(amr::AMRControl &amr_ctrl,
             const auto& block=amr_ctrl.pool->GetBlock(id);
             const auto& grid=block.grid;
             const auto geometry=GridMetrics::make_geometry_view(grid);
-            const auto& state=block.fluid_state;
+            const auto state = read(block);
             for (int k=grid.Ks();k<grid.Ke();++k)
                 for (int j=grid.Js();j<grid.Je();++j)
                     for (int i=grid.Is();i<grid.Ie();++i) {
                         const int cell=grid.GetIndex(i,j,k);
-                        for (int species=0;species<state.GetNumSpecies();++species)
-                            fractions[species]=state.X(species,cell);
-                        const auto fluid=mean_for_eos(state,cell);
+                        state.composition(cell, fractions);
+                        const auto fluid = state.load(cell);
                         const double pressure=p_func(fluid,fractions.data(),p_context);
                         // Gamma1 callback is rho*adiabatic_cs^2/P from the
                         // current EOS, not the configurable fallback gamma.
@@ -280,7 +283,7 @@ void write_plt(amr::AMRControl &amr_ctrl,
     }
 
     if (vars.enuc)
-        extract_and_store("ENUC", [](const FluidState& state,int index) { return state.enuc_rate[index]; });
+        extract_and_store("ENUC", [](NewtonianRead state, int index) { return state.enuc(index); });
 
     if (vars.vort || vars.divv) {
         extract_velocity_diagnostics(vars.vort, vars.divv);
@@ -307,8 +310,8 @@ void write_plt(amr::AMRControl &amr_ctrl,
     for (const int species : selected_species) {
         const std::string& var_name = specs.get_name(species);
         field_metadata[var_name] = io::plot_species_metadata();
-        extract_and_store(var_name, [species](const FluidState &s,int idx) {
-            return s.X(species, idx);
+        extract_and_store(var_name, [species](NewtonianRead s, int idx) {
+            return s.fraction(species, idx);
         });
     }
 

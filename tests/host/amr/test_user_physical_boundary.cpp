@@ -122,6 +122,7 @@ PrimitiveData interior_primitive(const std::vector<double>& composition)
 FluidVector interior_state(const Fixture& fixture, const std::vector<double>& composition)
 {
     return ProblemHelper::detail::InitialConservedState(
+        arch::state::NewtonianState::bind(fixture.config.physics.hydro_model),
         interior_primitive(composition), fixture.eos, fixture.config.numerics);
 }
 
@@ -529,8 +530,9 @@ void test_invalid_hydro_requests(const Fixture& fixture)
     }, "negative hydro ghost mass fraction was accepted");
 
     // Interior snapshot validation: a well-formed snapshot round-trips.
+    const auto model = arch::state::NewtonianState::bind(fixture.config.physics.hydro_model);
     const PrimitiveData snapshot = BoundaryInteriorPrimitive(
-        interior, std::span<const double>(kComposition), fixture.eos);
+        model, interior, std::span<const double>(kComposition), fixture.eos);
     require(snapshot.rho == 0.5 && snapshot.u == 2.0 && snapshot.v == -0.5 && snapshot.w == 0.25,
             "interior snapshot density/velocity");
     require(snapshot.has_temperature && snapshot.temperature == 1000.0,
@@ -557,7 +559,7 @@ void test_invalid_hydro_requests(const Fixture& fixture)
     FluidVector unresolved = interior;
     unresolved.eng = 0.0;
     require_rejected([&] {
-        (void)BoundaryInteriorPrimitive(unresolved, std::span<const double>(kComposition), fixture.eos);
+        (void)BoundaryInteriorPrimitive(model, unresolved, std::span<const double>(kComposition), fixture.eos);
     }, "interior state without resolvable thermal energy was accepted");
 
     // A requested ghost that needs a conserved-state repair is rejected, never clamped.
@@ -1015,6 +1017,17 @@ void test_handler_domain_and_stage_time()
         state.set(cell,interior);
         for(int species=0;species<fixture.species.count();++species) state.X(species,cell)=kComposition[species];
     }
+    const auto density_before = state.rho;
+    fixture.config.physics.hydro_model = arch::dispatch::HydroModelId::Srhd;
+    require_rejected([&] { handler.apply(state, grid, .375, BoundaryPurpose::Hydro); },
+                     "A changed model reused a Newtonian boundary callback");
+    fixture.config.physics.hydro_model = arch::dispatch::HydroModelId::Newtonian;
+    FluidState wrong_species;
+    wrong_species.Preallocate(grid.GetTotalSize());
+    wrong_species.InitSpecies(1);
+    require_rejected([&] { handler.apply_pre_exchange(wrong_species, grid, .375, BoundaryPurpose::Diffusion); },
+                     "The boundary callback accepted the wrong number of species");
+    require(calls == 0 && state.rho == density_before, "A rejected boundary call touched state or invoked user code");
     handler.apply(state, grid, .375, BoundaryPurpose::Hydro);
     for(int depth=1;depth<=grid.ng;++depth) {
         close(state.mom_u[grid.GetIndex(grid.Is()-depth,0,0)] / interior.rho,

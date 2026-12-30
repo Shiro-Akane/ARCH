@@ -20,7 +20,9 @@ providers={name:REUSABLE_SOURCES[name] for name in ["src/io/chk/ChkIO.cpp",
     "src/physics/eos/sources/Tabular3DEOS.cpp","src/physics/eos/sources/Tabular4DEOS.cpp",
     "src/driver/io/DriverIO.cpp"]}
 headers=["tests/math/io/PlotIdentityFixture.h","src/driver/io/DriverIO.h",
-         "src/driver/runtime/DriverRuntime.h","src/numerics/state/StateAdmissibility.h",
+         "src/driver/io/NewtonianOutput.h","src/numerics/state/NewtonianState.h",
+         "src/amr/refinement/RefinementThermodynamics.h","src/numerics/state/NewtonianThermodynamics.h",
+         "src/data/MaterialPoint.h","src/driver/runtime/DriverRuntime.h","src/numerics/state/StateAdmissibility.h",
          "src/numerics/curvilinear/GridMetrics.h","src/physics/boundary/PhysicalBoundaryHandler.h"]
 exe,build_record,frozen=build_cpu_fixture(build=build,output=out,source=root/source,
     executable_name="driver-checkpoint-geometry",owner_sources=list(RUNTIME_SOURCES),

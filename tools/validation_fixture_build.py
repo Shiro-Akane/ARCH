@@ -433,6 +433,34 @@ def selected_link_owners(entries: list[dict[str, Any]], root: Path, build: Path,
     return result
 
 
+def checkpoint_link_dependencies(commands: str) -> list[str]:
+    """Reuse the configured HDF5 dependencies of the CPU compatibility test."""
+    target = "arch_checkpoint_compatibility"
+    matches = []
+    for line in commands.splitlines():
+        raw = shlex.split(line)
+        if not any(raw[i:i+2] == ["-o", target] for i in range(len(raw))):
+            continue
+        tokens = command_tokens(line)
+        if tokens.count("-o") != 1:
+            raise RuntimeError("ambiguous checkpoint test link output")
+        suffix = tokens[tokens.index("-o") + 2:]
+        dependencies = []
+        for flag in suffix:
+            if flag == "libarch_run_identity.a":
+                continue
+            if flag.startswith("-Wl,-rpath,") or flag in {"-lm", "-ldl", "-pthread"}:
+                dependencies.append(flag)
+            elif Path(flag).is_absolute() and re.fullmatch(r"lib[^/]+\.(?:a|so(?:\.\d+)*)", Path(flag).name):
+                dependencies.append(flag)
+            else:
+                raise RuntimeError("unexpected checkpoint fixture dependency: " + flag)
+        matches.append(dependencies)
+    if len(matches) != 1 or not any(Path(x).name.startswith("libhdf5") for x in matches[0]):
+        raise RuntimeError("missing or ambiguous configured HDF5 checkpoint link")
+    return matches[0]
+
+
 def fixture_identity_defines(root: Path, source: Path, enabled: bool) -> list[str]:
     """Bind only the two real IO fixtures to their own exact source path and SHA."""
     if not isinstance(enabled, bool):
@@ -495,13 +523,26 @@ def build_cpu_fixture(*, build: Path, output: Path, source: Path,
     commands = subprocess.check_output(["ninja", "-t", "commands", TARGET],
                                        cwd=build, text=True, timeout=30)
     obj, exe = output / "0.o", output / executable_name
-    compile_tokens, additions = fixture_compile_recipe(originals[0], production, source, obj,
+    # The application entry no longer imports HighFive after the target split.
+    # Borrow the validated IO owner's flags, including its actual include roots.
+    fixture_entry = production
+    if io_fixture_identity:
+        owners = [p for p in providers if p["source"] == "src/io/hdf5/HDF5Writer.cpp"]
+        if len(owners) != 1 or compile_recipe != "production":
+            raise RuntimeError("IO fixture requires the configured HDF5 writer")
+        fixture_entry = owners[0]["compileEntry"]
+    compile_tokens, additions = fixture_compile_recipe(originals[0], fixture_entry, source, obj,
                                                        recipe=compile_recipe)
     identity_defines = fixture_identity_defines(root, source, io_fixture_identity)
     compile_tokens += identity_defines
     link_tokens = fixture_link_recipe(commands, [entry["output"] for entry in originals], obj, exe,
                                       [p["object"] for p in providers])
     link_tokens.extend(archive for archive in fixture_archives if archive not in link_tokens)
+    if io_fixture_identity:
+        checkpoint_commands = subprocess.check_output(
+            ["ninja", "-t", "commands", "arch_checkpoint_compatibility"],
+            cwd=build, text=True, timeout=30)
+        link_tokens.extend(checkpoint_link_dependencies(checkpoint_commands))
     libraries = []
     for token in link_tokens:
         if re.search(r"\.(?:a|so(?:\.\d+)*)$", token):

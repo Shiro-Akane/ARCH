@@ -12,6 +12,7 @@
 #include "cuda/runtime/diffusion/CudaBackendDiffusion.h"
 #include "cuda/common/CudaLaunchConfig.h"
 #include "cuda/common/DeviceAllocation.h"
+#include "cuda/common/NewtonianDeviceState.cuh"
 #include "cuda/microphysics/common.h"
 #include "physics/constant/PhysicalConstants.h"
 
@@ -25,6 +26,28 @@ static_assert(!complete_type<Tabular3DEOSView>);
 static_assert(!complete_type<Tabular4DEOSView>);
 struct Grid;
 static_assert(!complete_type<Grid>);
+
+template<class View, class Value>
+concept CanStoreCell = requires(View view, Value u) { view.store(0, u); };
+template<class View>
+concept CanStoreFraction = requires(View view) { view.set_fraction(0, 0, 0.5); };
+template<class View>
+concept CanStoreEnuc = requires(View view) { view.set_enuc(0, 0.); };
+
+struct OtherConserved { double density, sx, sy, sz, tau; };
+static_assert(std::is_constructible_v<arch::cuda::NewtonianDeviceRead,
+    arch::state::NewtonianState, const arch::cuda::DeviceStateView&, int, int>);
+static_assert(!std::is_constructible_v<arch::cuda::NewtonianDeviceWrite,
+    arch::state::NewtonianState, const arch::cuda::DeviceStateView&, int, int>);
+static_assert(std::is_constructible_v<arch::cuda::NewtonianDeviceWrite,
+    arch::state::NewtonianState, arch::cuda::DeviceStateView&, int, int>);
+static_assert(!CanStoreCell<arch::cuda::NewtonianDeviceRead, FluidVector>);
+static_assert(!CanStoreFraction<arch::cuda::NewtonianDeviceRead>);
+static_assert(!CanStoreEnuc<arch::cuda::NewtonianDeviceRead>);
+static_assert(CanStoreCell<arch::cuda::NewtonianDeviceWrite, FluidVector>);
+static_assert(CanStoreFraction<arch::cuda::NewtonianDeviceWrite>);
+static_assert(CanStoreEnuc<arch::cuda::NewtonianDeviceWrite>);
+static_assert(!CanStoreCell<arch::cuda::NewtonianDeviceWrite, OtherConserved>);
 
 ARCH_HOST_DEVICE ARCH_FORCE_INLINE int arch_cuda_probe_value(int value)
 {
