@@ -282,6 +282,13 @@ target_link_libraries(arch_api
 add_library(arch_cases OBJECT ${ARCH_CASE_SOURCES})
 target_include_directories(arch_cases PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(arch_cases PRIVATE arch_build_contract)
+# Cases include the same inline network IDs and parser as Core through
+# UserInterface.h. Supply only the names, never the generated types or the
+# private include directory. Empty builds retain their original commands.
+if(ARCH_CUSTOM_COUNT GREATER 0)
+    target_compile_definitions(arch_cases PRIVATE
+        ARCH_CASE_NETWORK_REGISTRY="${ARCH_CUSTOM_REGISTRY_HEADER}")
+endif()
 
 add_executable(ARCH ${ARCH_APPLICATION_SOURCES} $<TARGET_OBJECTS:arch_cases>)
 target_include_directories(ARCH PRIVATE

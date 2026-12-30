@@ -375,8 +375,22 @@ inline StandardInputResolution ResolveStandardInput(const ConfigParser& parser,
                 else if (definition.type == "expression") record.parsed = ConfigParser::ParseExpression(key, raw);
                 else if (definition.type == "bool") record.parsed = parser.GetBool(key, false);
                 else record.parsed = raw;
-                if (definition.type == "string" && !input_detail::valid_option(key, raw))
+                if (definition.type == "string" && !input_detail::valid_option(key, raw)) {
+                    if (key == "network_name" && dispatch::ascii_iequals(
+                            std::string_view(raw).substr(0, 7), "custom:")) {
+                        const auto id = raw.substr(7);
+                        const bool printable = !id.empty() && id.size() <= 48 &&
+                            id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_")
+                                == std::string::npos;
+                        throw ConfigValueError(key, "INVALID_OPTION",
+                            "Unknown custom network" + (printable ? " '" + id + "'" : std::string{}) +
+                            ". Check the ID and the generated package in ARCH_CUSTOM_NETWORK_ROOT. "
+                            "To enable all installed packages, run cmake -S . -B build -DARCH_CUSTOM_NETWORKS= "
+                            "then cmake --build build --target ARCH. To retain a subset, include the ID "
+                            "in the semicolon-separated list. Use your configured build directory.");
+                    }
                     throw ConfigValueError(key, "INVALID_OPTION", "Unknown registered option.");
+                }
                 if ((key == "nblockx1" || key == "nblockx2" || key == "nblockx3")
                     && std::get<int>(*record.parsed) < (key == "nblockx1" ? 1 : 0))
                     throw ConfigValueError(key, "INVALID_RANGE", "Invalid active-axis block count.");

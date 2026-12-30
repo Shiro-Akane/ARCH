@@ -17,7 +17,9 @@
 
 #include "HydroModel.h"
 
-#if __has_include("CustomNetworkRegistry.generated.h")
+#if defined(ARCH_CASE_NETWORK_REGISTRY)
+#include ARCH_CASE_NETWORK_REGISTRY
+#elif __has_include("CustomNetworkRegistry.generated.h")
 #include "CustomNetworkRegistry.generated.h"
 #else
 #define ARCH_FOR_EACH_CUSTOM_NETWORK(MACRO)

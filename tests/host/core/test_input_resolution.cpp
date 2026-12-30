@@ -136,6 +136,13 @@ int main(int argc, char** argv) {
         require(error(unknown, "eos_type", "INVALID_OPTION"), "unknown EOS accepted");
         require(!unknown.parameters.at("gamma").requirement.value, "invalid EOS drove condition");
         require(!unknown.parameters.at("solver").parsed, "unknown method became effective value");
+        const auto absent = resolve("network_name=custom:unavailable-test");
+        require(error(absent, "network_name", "INVALID_OPTION"), "unknown custom network accepted");
+        bool hint=false;
+        for (const auto& diag : absent.diagnostics)
+            if (diag.key=="network_name" && diag.message.find("ARCH_CUSTOM_NETWORKS")!=std::string::npos
+                && diag.message.find("cmake --build")!=std::string::npos) hint=true;
+        require(hint, "custom network diagnostic lacks rebuild guidance");
         const auto duplicate = resolve("use_burn=false\nuse_burn=true");
         require(duplicate.parameters.at("use_burn").state == InputState::Duplicate, "duplicate lost");
         require(!duplicate.parameters.at("use_burn").resolved, "duplicate selected an occurrence");

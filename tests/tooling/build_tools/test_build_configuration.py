@@ -81,6 +81,56 @@ class HydroBuildTests(unittest.TestCase):
                     self.assertNotIn("/src/physics/srhd/", full)
 
 
+    @unittest.skipUnless(
+        os.name == "posix" and all(shutil.which(tool) for tool in ("cmake", "ninja", "c++")),
+        "POSIX C++, CMake and Ninja are required",
+    )
+    def test_case_uses_selected_network_ids_without_private_headers(self):
+        # Compile one probe with the real case target's include and definition
+        # contract. Selection changes in-place, including an empty registry.
+        with tempfile.TemporaryDirectory(prefix="arch case ") as directory:
+            root = Path(directory) / "project"
+            root.mkdir()
+            for folder in ("cmake", "src", "include", "simulation"):
+                (root / folder).symlink_to(ROOT / folder, target_is_directory=True)
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.22)\n"
+                "include(cmake/project/HydroModels.cmake)\n"
+                "project(CaseRegistry LANGUAGES CXX)\n"
+                "include(cmake/project/Application.cmake)\n"
+                "target_sources(arch_cases PRIVATE probe.cpp)\n"
+                "target_compile_definitions(arch_cases PRIVATE EXPECTED_ID=${EXPECTED_ID})\n")
+            (root / "probe.cpp").write_text(
+                '#include "src/core/policy/PolicyIds.h"\n'
+                '#if __has_include("CustomNetworks.generated.h")\n'
+                '#error "Generated network implementations visible to a case"\n#endif\n'
+                'static_assert(arch::dispatch::parse_network_id("custom:sample").ok == (EXPECTED_ID == 1));\n'
+                'static_assert(arch::dispatch::parse_network_id("custom:other").ok == (EXPECTED_ID == 2));\n')
+            for name in ("sample", "other"):
+                package = root.parent / "packages" / name
+                package.mkdir(parents=True)
+                (package / "Net.h").touch()
+                (package / "Net.cpp").touch()
+                (package / "network.cmake").write_text(
+                    f"set(ARCH_CUSTOM_NETWORK_ID {name})\n"
+                    f"set(ARCH_CUSTOM_NETWORK_TYPE Net_{name})\n"
+                    'set(ARCH_CUSTOM_NETWORK_HEADER "${CMAKE_CURRENT_LIST_DIR}/Net.h")\n'
+                    'set(ARCH_CUSTOM_NETWORK_SOURCE "${CMAKE_CURRENT_LIST_DIR}/Net.cpp")\n')
+                (package / "manifest.json").write_text(json.dumps({
+                    "schema_version": 1, "generator_version": 3, "network_id": name, "species_count": 3}))
+            build = root / "build"
+            for expected, name in enumerate(("", "sample", "other")):
+                packages = root.parent / ("packages" if name else "empty")
+                packages.mkdir(exist_ok=True)
+                with self.subTest(network=name):
+                    for cmd in (["cmake", "-S", root, "-B", build, "-G", "Ninja",
+                                 "-DARCH_CUSTOM_NETWORK_ROOT=" + str(packages),
+                                 "-DARCH_CUSTOM_NETWORKS=" + name, "-DEXPECTED_ID=" + str(expected)],
+                                ["ninja", "-C", build, "CMakeFiles/arch_cases.dir/probe.cpp.o"]):
+                        result = subprocess.run(cmd, text=True, capture_output=True, timeout=60)
+                        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 class BuildPresetTests(unittest.TestCase):
     def effective_preset(self, presets, name):
         # Inheriting presets only declare their deltas, so resolve the full
