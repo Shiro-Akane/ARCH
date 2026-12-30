@@ -21,7 +21,7 @@ Use the same profile name in the prepare, configure and build commands. Each wri
 Core-only builds require neither Node nor objdump. Enabling Studio in the same build directory requires the desktop dependencies. Desktop profiles include the window and its tools by default; `with-cuda` adds CUDA to a program that also retains CPU execution. The [README](../../README.md#build) gives Core-only commands. To add Studio to an existing Core tree, use [the desktop section](#build-and-launch-the-desktop).
 
 <a id="presets-and-build-options"></a>
-All eight profiles use Release and Ninja. OpenMP and KLU are enabled, tests are off, and the build uses one job by default. CUDA profiles target the GPU visible during configuration. GNU profiles retain build-input evidence for later use in Studio. `cmake --list-presets` lists these and the direct-configuration presets described under [advanced configuration](#advanced-configuration).
+All eight profiles use Release and Ninja. OpenMP and KLU are enabled and tests are off. CPU-only presets default to one job. CUDA profiles target the GPU visible during configuration and [schedule jobs according to available CPUs and memory](#parallel-compilation-and-memory). GNU profiles retain build-input evidence for later use in Studio. `cmake --list-presets` lists these and the direct-configuration presets described under [advanced configuration](#advanced-configuration).
 
 ## Tools and dependencies
 
@@ -415,17 +415,55 @@ Use the CUDA build directory for that backend. The installation includes ARCH, s
 
 ## Parallel compilation and memory
 
-Start with `ARCH_CUDA_HEAVY_COMPILE_JOBS=1` and `--parallel 1`. Ninja enforces the heavy CUDA/dispatch job pool as well as the total job limit. Other generators do not use this job pool. CUDA compilation consumes host RAM and CPU; free GPU memory does not reduce those requirements. Larger generated networks and additional GPU architectures increase compile work.
+**Keep the default `AUTO` for a new CUDA build.** After preparing dependencies, use the same two commands. On native Windows, substitute `windows-core-with-cuda`. The direct `cuda-release` and `cuda-debug` presets and CUDA desktop presets use the same scheduling policy.
 
-On Linux / WSL2, the memory guard can stop the owned build before sustained memory pressure:
+```sh
+cmake --preset linux-core-with-cuda
+cmake --build --preset linux-core-with-cuda
+```
+
+Look for `[BUILD] CUDA scheduling` in the configure output. With `heavy=1, regular=1`, Ninja can compile a large network alongside a smaller hydro or host unit. Generated and custom CUDA routes, CUDA tests, precompiled headers and links use the heavy pool. The backend archive must finish before driver compilation and the application waits for the driver archives. Scheduling preserves the EOS, flux families, networks, physics options and compiler settings.
+
+CMake samples available logical CPUs and host memory at configure time. On Linux and WSL it uses process affinity and `MemAvailable`, constrained by visible cgroup v2 CPU quotas and memory headroom. AUTO reserves 2,048 MiB, allocates pairs of heavy and regular jobs at 2,048 and 1,536 MiB each, then adds one more regular job if resources permit. Unknown resources, fewer than two CPUs or less than 5,632 MiB available select one shared slot for compilation and linking. Reconfigure to refresh the estimate. Pool sizes stay fixed during the build and other programs can still consume RAM.
+
+**For an 8 GiB WSL2 guest** with 16 logical CPUs, about 6.5 GiB available at configuration and a single SM86 target, keep AUTO's one heavy and one regular slot. Use `--parallel 1` to leave more headroom for other programs. If you originally configured with `cmake -S . -B build-cuda`, run `cmake -S . -B build-cuda -DARCH_CUDA_HEAVY_COMPILE_JOBS=AUTO` once to keep your compiler, GPU target and dependency selections.
+
+The table gives the minimum budgets for selected pairs, including the 2 GiB reserve. Each slot admits one concurrent Ninja command. ARCH keeps the existing NVCC options. The compiler and linker control their own internal threads. The logical CPU count caps scheduled work. Physical cores, memory bandwidth and the longest translation unit also affect elapsed time.
+
+| Available logical CPUs | Available memory | Heavy slots | Regular slots |
+| ---: | ---: | ---: | ---: |
+| 2 | 5.5 GiB | 1 | 1 |
+| 4 | 9 GiB | 2 | 2 |
+| 6 | 12.5 GiB | 3 | 3 |
+| 8 | 16 GiB | 4 | 4 |
+| 12 | 23 GiB | 6 | 6 |
+| 16 | 30 GiB | 8 | 8 |
+
+| Adjustment | Command |
+| --- | --- |
+| Switch an older tree with a cached `1` to AUTO or restore automatic selection | `cmake --preset linux-core-with-cuda -DARCH_CUDA_HEAVY_COMPILE_JOBS=AUTO` |
+| Limit this build to two jobs overall | `cmake --build --preset linux-core-with-cuda --parallel 2` |
+| Resume serially under memory pressure | `cmake --build --preset linux-core-with-cuda --parallel 1` |
+| After measuring sufficient headroom, allow two shared CUDA jobs | `cmake --preset linux-core-with-cuda -DARCH_CUDA_HEAVY_COMPILE_JOBS=2`, then build |
+
+A positive integer stays in the build tree. It places the CUDA backend and dispatch compiles in one pool of that depth. Independent host compiles may use the remaining budget. An explicit `2` can overlap two large networks. To cap all jobs use `--parallel N` or `CMAKE_BUILD_PARALLEL_LEVEL`. A global limit cannot enlarge a pool. Limits supplied by Studio or site scripts still apply. With other generators use `--parallel N` directly. `ARCH_PREPARE_JOBS` separately controls dependency preparation.
+
+You can also build the backend library first and resume the application later in the same directory. The second command reuses up-to-date objects and runs the remaining compiles and final link one job at a time.
+
+```sh
+cmake --build --preset linux-core-with-cuda --target arch_cuda_backend
+cmake --build --preset linux-core-with-cuda --target ARCH --parallel 1
+```
+
+On Linux and WSL2, the memory guard can stop the automatic build under sustained memory pressure.
 
 ```bash
 /usr/bin/python3 tools/run_memory_guarded.py --min-available-mib 2048 \
   --max-swap-growth-mib 0 --pressure-guard -- \
-  cmake --build build/linux-core-with-cuda --target ARCH --parallel 1
+  cmake --build build/linux-core-with-cuda --target ARCH
 ```
 
-Use the available column of `free -h` inside WSL to size the build. Measure a single job through the final LTO link. Increase the job count only when the measured headroom above the floor can cover another heavy job under the same configuration.
+Check the available column of `free -h` inside WSL. Available memory includes reclaimable file cache. After heavy file I/O even a small swap increase can trigger a zero-growth guard while available memory is still high. GPU memory cannot replace host RAM during compilation. Multiple GPU architectures, large custom networks and compiler versions can change peak demand. After a guard stop, free memory and resume in the same directory with `--parallel 1`. Measure through the final LTO link before raising concurrency. The minimum headroom above the guard floor should cover another heavy job under the same configuration.
 
 The guard checks available RAM, swap growth and Linux PSI full-stall counters. The example stops at less than 2 GiB available RAM, any increase in swap use, or 20% memory / 50% I/O full-stall sustained for 10 seconds. It needs `/proc`, PSI, Python `os.pidfd_open`/`signal.pidfd_send_signal` and Linux child-subreaper support. `--log <new-file>` before `--` saves measurements. `Ctrl+C` stops the build's owned descendants.
 

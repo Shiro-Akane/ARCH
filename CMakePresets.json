@@ -42,7 +42,6 @@
         "ARCH_ENABLE_OPENMP": "ON",
         "BUILD_TESTING": "OFF",
         "CMAKE_CUDA_ARCHITECTURES": "native",
-        "ARCH_CUDA_HEAVY_COMPILE_JOBS": "1",
         "ARCH_RUNTIME_OUTPUT_DIRECTORY": "${sourceDir}/build-cuda/bin"
       }
     },
@@ -57,7 +56,6 @@
         "ARCH_ENABLE_OPENMP": "ON",
         "BUILD_TESTING": "ON",
         "CMAKE_CUDA_ARCHITECTURES": "native",
-        "ARCH_CUDA_HEAVY_COMPILE_JOBS": "1",
         "ARCH_RUNTIME_OUTPUT_DIRECTORY": "${sourceDir}/build-cuda-debug/bin"
       }
     },
@@ -104,8 +102,7 @@
       },
       "cacheVariables": {
         "ARCH_ENABLE_CUDA": "ON",
-        "CMAKE_CUDA_ARCHITECTURES": "native",
-        "ARCH_CUDA_HEAVY_COMPILE_JOBS": "1"
+        "CMAKE_CUDA_ARCHITECTURES": "native"
       }
     },
     {
@@ -135,8 +132,7 @@
       "cacheVariables": {
         "ARCH_BUILD_STUDIO": "ON",
         "ARCH_ENABLE_CUDA": "ON",
-        "CMAKE_CUDA_ARCHITECTURES": "native",
-        "ARCH_CUDA_HEAVY_COMPILE_JOBS": "1"
+        "CMAKE_CUDA_ARCHITECTURES": "native"
       }
     },
     {
@@ -164,7 +160,6 @@
       "cacheVariables": {
         "ARCH_ENABLE_CUDA": "ON",
         "CMAKE_CUDA_ARCHITECTURES": "native",
-        "ARCH_CUDA_HEAVY_COMPILE_JOBS": "1",
         "ARCH_EMIT_LINK_DEPENDENCIES": "OFF",
         "ARCH_RETAIN_LTO_LINK_INPUTS": "OFF"
       }
@@ -198,8 +193,7 @@
         "ARCH_EMIT_LINK_DEPENDENCIES": "OFF",
         "ARCH_RETAIN_LTO_LINK_INPUTS": "OFF",
         "ARCH_ENABLE_CUDA": "ON",
-        "CMAKE_CUDA_ARCHITECTURES": "native",
-        "ARCH_CUDA_HEAVY_COMPILE_JOBS": "1"
+        "CMAKE_CUDA_ARCHITECTURES": "native"
       }
     }
   ],
@@ -216,13 +210,11 @@
     },
     {
       "name": "cuda-release",
-      "configurePreset": "cuda-release",
-      "jobs": 1
+      "configurePreset": "cuda-release"
     },
     {
       "name": "cuda-debug",
-      "configurePreset": "cuda-debug",
-      "jobs": 1
+      "configurePreset": "cuda-debug"
     },
     {
       "name": "linux-core",
@@ -231,8 +223,7 @@
     },
     {
       "name": "linux-core-with-cuda",
-      "configurePreset": "linux-core-with-cuda",
-      "jobs": 1
+      "configurePreset": "linux-core-with-cuda"
     },
     {
       "name": "linux-desktop",
@@ -241,8 +232,7 @@
     },
     {
       "name": "linux-desktop-with-cuda",
-      "configurePreset": "linux-desktop-with-cuda",
-      "jobs": 1
+      "configurePreset": "linux-desktop-with-cuda"
     },
     {
       "name": "windows-core",
@@ -251,8 +241,7 @@
     },
     {
       "name": "windows-core-with-cuda",
-      "configurePreset": "windows-core-with-cuda",
-      "jobs": 1
+      "configurePreset": "windows-core-with-cuda"
     },
     {
       "name": "windows-desktop",
@@ -261,8 +250,7 @@
     },
     {
       "name": "windows-desktop-with-cuda",
-      "configurePreset": "windows-desktop-with-cuda",
-      "jobs": 1
+      "configurePreset": "windows-desktop-with-cuda"
     }
   ]
 }

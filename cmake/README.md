@@ -8,12 +8,14 @@
 | --- | --- |
 | [HydroModels.cmake](project/HydroModels.cmake) | Validate the cached model request before compiler and dependency discovery. Only `NEWTONIAN` is implemented. |
 | [BuildOptions.cmake](project/BuildOptions.cmake) | C++ standard, options, compiler cache, optimized-build policy and IPO linker selection |
+| [BuildResources.cmake](project/BuildResources.cmake) | Effective host CPU and available memory probes, including Linux affinity and cgroup v2 limits |
+| [BuildScheduling.cmake](project/BuildScheduling.cmake) | CUDA and host Ninja pool budgets, numeric overrides and defaults for precompiled headers and links |
 | [Application.cmake](project/Application.cmake) | Unidirectional layered static targets (`arch_core`, `arch_numerics`, `arch_physics`, `arch_io`, `arch_driver_runtime`, `arch_solver_dispatch`, `arch_api`), `include/`-scoped `arch_cases` objects, numerical build contract, run identity and Windows helpers |
 | [BuildIdentity.cmake](project/BuildIdentity.cmake) | Source ownership and configured C/C++/CUDA/resource-compiler identity |
 | [Newtonian.cmake](project/Newtonian.cmake) | Newtonian initialization, gravity, diffusion and the binding objects archived in `arch_solver_dispatch`. `arch_hydro_common` builds the independent material and numerical layers. |
 | [CustomNetworks.cmake](CustomNetworks.cmake) | Generated-package checks and shared network registry |
 | [HostTests.cmake](tests/HostTests.cmake) | CPU and tooling tests; deferred I/O regression registration |
-| [CudaBackend.cmake](cuda/CudaBackend.cmake) | CUDA/cuDSS discovery, source owners, compile pools and dependency ordering |
+| [CudaBackend.cmake](cuda/CudaBackend.cmake) | CUDA/cuDSS discovery, source owners, per-target pool selection and dependency ordering |
 | [CudaNewtonian.cmake](cuda/CudaNewtonian.cmake) | Selected Newtonian gravity, flux families and diffusion owners. The backend orders the selected archive members. |
 | [CudaTests.cmake](tests/CudaTests.cmake) | Device tests when CUDA and testing are enabled |
 | [Studio.cmake](studio/Studio.cmake) | Optional Linux/Windows Electron assets, runtime, launcher and portable package |
@@ -29,6 +31,8 @@ The `<linux|windows>-<core|desktop>[-with-cuda]` profiles write to `build/<profi
 The dependency module reduces repeated SuiteSparse status messages unless an explicit log level or verbose build is requested. It restores the log level before ARCH's summary. See [build output](../docs/guides/Build.md#build-output) for full logs.
 
 ## Compiler contract
+
+Configure [CUDA job pools](../docs/guides/Build.md#parallel-compilation-and-memory) before declaring any targets. Charge the depths of all independent pools to a single host budget. New CUDA objects, generated routes, tests, precompiled headers and links share the heavy pool. Move an owner to the regular pool only after measuring its compiler process tree alongside a large network. Keep the backend and driver completion stamps even on single-slot hosts. Pool selection must leave source registration, archive order, numeric options and runtime choices unchanged.
 
 Release optimization and the host instruction set come from the CMake toolchain or the caller's per-language flags. Supported LTO/IPO is enabled for optimized configurations. The shared `arch_build_contract` applies `-fno-fast-math -fno-math-errno -ffp-contract=off` to GNU/Clang, `/fp:strict` to MSVC, and the corresponding host settings and strict device flags to NVCC. Keep the contract on both compilation and final linking. Build concurrency controls memory demand.
 
