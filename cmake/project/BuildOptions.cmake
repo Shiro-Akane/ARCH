@@ -89,11 +89,6 @@ option(ARCH_REQUIRE_CUDSS "Require cuDSS and GPU sparse validation for qualifica
 if(ARCH_REQUIRE_CUDSS AND (NOT ARCH_ENABLE_CUDA OR NOT ARCH_ENABLE_CUDSS))
     message(FATAL_ERROR "ARCH_REQUIRE_CUDSS requires ARCH_ENABLE_CUDA=ON and ARCH_ENABLE_CUDSS=ON")
 endif()
-set(ARCH_CUDA_HEAVY_COMPILE_JOBS "1" CACHE STRING
-    "Concurrent heavy CUDA/dispatch compiles in Ninja; increase only after memory-guarded measurements")
-if(NOT ARCH_CUDA_HEAVY_COMPILE_JOBS MATCHES "^[1-9][0-9]*$")
-    message(FATAL_ERROR "ARCH_CUDA_HEAVY_COMPILE_JOBS must be a positive integer")
-endif()
 set(CUDSS_ROOT "" CACHE PATH "Optional cuDSS installation prefix")
 
 set(ARCH_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin" CACHE PATH "Directory for ARCH executables from this build tree")

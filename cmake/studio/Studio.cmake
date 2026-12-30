@@ -42,17 +42,23 @@ set(studio_prepare_command
     "${CMAKE_COMMAND}" "-DSTUDIO_ROOT=${studio_source}" "-DSTUDIO_BUILD_DIR=${studio_build_dir}"
     "-DSTUDIO_NODE=${ARCH_STUDIO_NODE}"
     "-DSTUDIO_NPM=${ARCH_STUDIO_NPM}" "-DSTUDIO_NPM_CLI=${ARCH_STUDIO_NPM_CLI}")
+if(ARCH_CUDA_HEAVY_JOB_POOL)
+    set(studio_job_pool JOB_POOL ${ARCH_CUDA_HEAVY_JOB_POOL})
+endif()
 add_custom_target(arch-studio-dependencies
+    ${studio_job_pool}
     COMMAND "${CMAKE_COMMAND}" -E env "PATH=${studio_path}"
         ${studio_prepare_command} -P "${CMAKE_CURRENT_LIST_DIR}/EnsureDependencies.cmake"
     COMMENT "Check locked Studio dependencies"
     VERBATIM)
 add_custom_target(arch-studio-assets
+    ${studio_job_pool}
     COMMAND "${CMAKE_COMMAND}" -E env "PATH=${studio_path}"
         ${studio_prepare_command} -P "${CMAKE_CURRENT_LIST_DIR}/EnsureAssets.cmake"
     COMMENT "Check and build Studio assets"
     VERBATIM)
 add_custom_target(arch-studio-runtime
+    ${studio_job_pool}
     COMMAND "${CMAKE_COMMAND}" "-DSTUDIO_NODE=${ARCH_STUDIO_NODE}"
         "-DSTUDIO_ROOT=${studio_source}" "-DSTUDIO_BUILD_DIR=${studio_build_dir}"
         -P "${CMAKE_CURRENT_LIST_DIR}/EnsureElectron.cmake"
@@ -66,6 +72,7 @@ if(WIN32)
     add_dependencies(arch-studio arch_windows_process arch_windows_build_publish)
 endif()
 add_custom_target(arch-studio-package
+    ${studio_job_pool}
     COMMAND "${CMAKE_COMMAND}" -E env "PATH=${studio_path}"
         "ARCH_STUDIO_ASSETS_DIR=${studio_assets_dir}"
         "ARCH_STUDIO_PACKAGE_OUT_ROOT=${studio_build_dir}"

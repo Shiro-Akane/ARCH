@@ -45,3 +45,18 @@ target_compile_definitions(arch_cuda_backend_hydro_tabular4_hll PRIVATE
     ARCH_CUDA_HYDRO_FLUX_FAMILY2)
 arch_configure_cuda_backend_object(arch_cuda_backend_diffusion
     src/cuda/runtime/diffusion/CudaBackendDiffusion.cu)
+
+if(ARCH_CUDA_REGULAR_JOB_POOL)
+    set_property(TARGET
+        arch_cuda_gravity_execution
+        arch_cuda_backend_hydro_ideal
+        arch_cuda_backend_hydro_ideal_hll
+        arch_cuda_backend_hydro_helm
+        arch_cuda_backend_hydro_helm_hll
+        arch_cuda_backend_hydro_tabular3
+        arch_cuda_backend_hydro_tabular3_hll
+        arch_cuda_backend_hydro_tabular4
+        arch_cuda_backend_hydro_tabular4_hll
+        arch_cuda_backend_diffusion
+        PROPERTY JOB_POOL_COMPILE ${ARCH_CUDA_REGULAR_JOB_POOL})
+endif()
