@@ -113,6 +113,10 @@ Windows PowerShell：
 
 打开本地构建目录，查看底部的 **Configured** 与 **Executable**。前者读取构建目录，后者来自当前程序。首次加入 SRHD 时，在 **Models for Configure** 选择 **Newtonian + SRHD**，依次点 **Configure** 和 **Build**。若只需 SRHD，可直接选 **SRHD**。CUDA 构建还有只给牛顿模型启用设备的双模型选项。保留现有设置可选 **Keep model settings**。站点管理的构建遵守该站点的配置权限。
 
+![配置已选双模型，旧程序仍只含牛顿模型](images/studio-model-configured.png)
+
+图中 **Configured** 已含双模型，**Executable** 仍只含牛顿模型。请点 **Build**，待程序更新后再选择 SRHD。
+
 确认 **Executable** 显示所需模型后再预检。配置或构建失败时先看 **Terminal**，旧程序仍可能在磁盘上。编入 CUDA 也需要运行时有可用设备。单 SRHD 程序未指定算例时可从 **SrWave** 和 `simulation/SrWave/SrWave.par` 开始。
 
 要同时保留燃烧和导热，使用 **BurnGradient** 与 [ModelSwitch.par](../../simulation/BurnGradient/ModelSwitch.par)，按[构建指南](Build.zh-CN.md)准备相同的物理表。双模型运行时只改 `hydro_model`，保存后分别从初态启动，使用隔离工作目录或先移出旧输出。已在运行的程序不随编辑变化。跨模型不能续读检查点。其他算例要逐项核对几何、材料、引力和输运通道的兼容性。
@@ -156,6 +160,10 @@ Windows PowerShell：
 2. 对带原生网格的三维 Cartesian 文件，点 **Read metadata**，选 **Scalar** 和 **Bins per axis**，再点 **Read 3D volume**。**Window** 给定各轴相对全域的范围。**Slice** 和 **Ray casting** 显示叶格与每个显示格相交体积加权的均值。检查小尺度结构时可缩小范围并重新读取。没有 WebGL2 时也可选 **Render on CPU** 或使用切片。
 3. 全域、项目、算例、程序、输入字节、标量、单位和物理范围匹配时，勾选 **Compare with Init**。两侧共享视角和色标，各自标明时刻和采样方法。跨帧比较时启用 **Fixed range**。即使时间相同，点样本与叶格均值也可能不同。
 4. 点选射线，再点 **Inspect raw point and column**。点值来自原生 FP64 单元，列积分沿选中裁剪段逐格累加存储值乘以弦长，单位为字段单位乘 cm。透明度是显示设置。读数不能直接解释为观测亮度或数值守恒证明。
+
+![同一视角下的 Sedov 压力场，左图为初态点采样，右图为根据绘图文件计算的体积加权均值](images/studio-sedov-comparison.png)
+
+两幅图的时间都是零。可先核对高压区的位置和范围，再跟踪后续帧。左上角的标签分别标出点采样和体积均值。
 
 ### 跟踪本次运行
 

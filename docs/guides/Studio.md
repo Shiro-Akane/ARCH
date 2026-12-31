@@ -112,6 +112,10 @@ For GPU execution, select `compute_backend = cuda` in Runtime and save, using a 
 
 For a local build, compare **Configured** with **Executable** in the bottom bar. The first describes the build directory. The second comes from the selected executable. To add SRHD, choose **Newtonian + SRHD** under **Models for Configure**, then select **Configure** and **Build** in order. Choose **SRHD** to omit the Newtonian solver. A CUDA tree also offers both models with SRHD on CPU. Use **Keep model settings** to leave the existing selection intact. Site-managed builds retain the site's configuration permissions.
 
+![After Configure the requested set contains both models, while the previous executable still offers Newtonian only](images/studio-model-configured.png)
+
+Here **Configured** includes both models. **Executable** still shows Newtonian alone. Select **Build** and check the resulting program before trying SRHD.
+
 Before preparing a run, check that **Executable** shows the model you need. If Configure or Build fails, check **Terminal**. The previous binary can still be on disk. A CUDA build also needs an available device at run time. An SRHD-only project can start with **SrWave** and `simulation/SrWave/SrWave.par` when no case was selected.
 
 For burning and heat conduction together, select **BurnGradient** with [ModelSwitch.par](../../simulation/BurnGradient/ModelSwitch.par) and prepare the same material data as in the [build guide](Build.md). In a dual-model build, change only `hydro_model`, save and start each run from its initial state. Use isolated project roots or archive the old output first. Editing the file leaves a running calculation unchanged. Restarts require the original model. For other inputs, check geometry, material, gravity and transport compatibility.
@@ -155,6 +159,10 @@ Image overviews support Cartesian 1D/2D and cylindrical r-z 2D. Other supported 
 2. For a Cartesian 3D file with native geometry, click **Read metadata**, choose **Scalar** and **Bins per axis**, then **Read 3D volume**. **Window** uses fractions of each domain axis. **Slice** and **Ray casting** show means weighted by the volume of intersection of each leaf cell with each display bin. Narrow the window and read again for finer detail. Without WebGL2, choose **Render on CPU** or use slices.
 3. Enable **Compare with Init** for full-domain data matching the project, case, executable, input bytes, scalar, units and physical bounds. Views share a camera and scale and label each time and sampling method separately. Turn on **Fixed range** to compare across frames. Point samples and leaf averages may differ even at the same time.
 4. Select a ray and click **Inspect raw point and column**. The point comes from the stored FP64 cell. The line integral sums the stored scalar times the chord length through each cell along the clipped ray, in field units times cm. Opacity controls the display. These views do not measure observed brightness or establish conservation.
+
+![Sedov pressure shown in a common view. Init point samples at left and Plotfile volume means at right](images/studio-sedov-comparison.png)
+
+Both panels show Sedov pressure at zero time. Check the position and extent of the heated region before following later frames. The labels identify point samples on the left and volume means on the right.
 
 ### Track the selected Run
 

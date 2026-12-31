@@ -61,3 +61,11 @@ WSL Ubuntu 的六个构建按 NEWTONIAN、SRHD、BOTH 顺序，CPU 各通过 6�
 通过真实的 Studio 运行进程启动七个独立项目，再从第二个 Host 重读历史。SrWave 在 CPU 和 CUDA 各从初态推进并各续算一次。BurnGradient 在每个后端各跑牛顿和 SRHD 两组，输入只差 `hydro_model` 一行。Sedov 另跑一组三维 CPU。共 9 个独立任务和 23 个绘图文件。逐份用 h5py 重新核对文件字节数、散列、序号、两个运行标识、输入和实际后端，检查输出字段均为有限值。两次 SrWave 的续算终点与各自连续解逐位一致。四组 BurnGradient 都推进至 10⁻¹⁰ s。CPU 与 CUDA 按各自模型的固定标准比较，牛顿能量收支相对残差分别为 7.58 × 10⁻¹³、6.47 × 10⁻¹³。SRHD 的 ENUC 和 QHEAT 的归一化差分别为 2.81 × 10⁻¹²、1.32 × 10⁻¹⁴，组分最大绝对差为 1.02 × 10⁻²⁰。
 
 [复验命令](../../studio/tests/README.md)需要已准备好的 Studio 依赖和对应 Core。[运行检查](../../validation/srhd/studio_run.mjs)使用新建的项目目录。燃烧、热流和能量收支的误差预算沿用[模型切换验收](SrhdSwitchAcceptance.zh-CN.md)和[设备验收](SrhdCudaAcceptance.zh-CN.md)。屏幕测试独立记录，不能替代物理结果。
+
+## Linux 桌面操作
+
+Linux 桌面实测用 Electron 执行真实控件，等待 Host 的配置状态与可执行程序证据分别到达。一次冷启动中 Executable 在 343 ms 出现，Configured 在 4,951 ms 出现。自动检查若只等待前者会误报缺失配置。复核同时要求两项与模型集合相符，并检查关闭时 Host 已退出。
+
+- 在 Linux Desktop 从只含牛顿模型的配置增编 BOTH。一次停在 Configure 成功后，核对旧程序仍只含牛顿模型。再执行 Build，预览三维 Sedov、进行受管运行并跟踪到末帧。另禁用 WebGL 重复操作。两次的绘图文件与检查点各有 100 个数值数据集，与固定单核的独立运行逐位相同。
+- 在 CPU 上使用 Linux Desktop 的 BOTH，在 CUDA 上用 Studio 打开 Linux Core 的 BOTH。以 BurnGradient 的同一输入在编辑器中只改 `hydro_model`，保存、检查、确认、运行、按任务号读回一维输出，再将文件逐字节恢复。两端各有 156 个数值数据集与同后端的独立运行逐位相同。跨端精度另按物理判据比较。
+- 这组窗口不对用户显示。Run 的交接直接启动受管 Worker，文件、Run ID、后端和输出序号由另一个进程核对。这组检查不覆盖交互式终端窗口。

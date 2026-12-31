@@ -38,6 +38,23 @@ WSL Ubuntu、GCC 12、Release、Ninja。CUDA 12.3、SM 86。按[设备验收的�
 
 以三个 CPU 程序的实际注册集为准，将 17 个内置名称和一个未知名称分别与牛顿、SRHD、未知模型配对，共检查 162 种策略结果。工具测试共 689 项通过。构建图检查按 Ninja 单条规则核对 NVCC 任务所属的池，在 Linux 与 Windows 两种路径分隔符下覆盖错误的池名、同前缀的池名以及相邻规则的误匹配。Windows 生成图另在 UCRT64 的 NEWTONIAN 及 MSVC 与 CUDA 的 BOTH 配置上核对过，原生运行单列验收。
 
+## Linux Core 与 Desktop
+
+[验收源码](https://github.com/Shiro-Akane/ARCH/commit/3f8c7f57a592f754f70be2664448f67321afddd9)使用 WSL Ubuntu、GCC 12、CUDA 12.3 和 SM 86。关闭编译缓存，保留已准备好的依赖。运行前后逐文件核对 1,551 项输入，包括 4 个 LFS 实体文件。表中 N、S、B 依次为 NEWTONIAN、SRHD、BOTH。对象数来自目标程序的编译图，排除测试与前端资源。实跑列只计构建后启动并检查过的程序。
+
+| 预设 | 生产对象 | 其中 NVCC | 实跑 | B 复用的 N、S 设备对象 |
+|---|---:|---:|---|---:|
+| `linux-core` | 176 / 145 / 187 | 0 | N、S、B | 无设备对象 |
+| `linux-desktop` | 176 / 145 / 187 | 0 | N、S、B | 无设备对象 |
+| `linux-core-with-cuda` | 228 / 153 / 244 | 36 / 2 / 38 | N、S、B | 36 / 36，2 / 2 |
+| `linux-desktop-with-cuda` | 228 / 153 / 244 | 36 / 2 / 38 | S | 未做切换 |
+
+四个预设共检查 12 份配置，实跑 10 组。两个 CUDA 预设的 38 条 NVCC 命令在统一构建目录名后逐项相同。据此在进入 NVCC 前停止了 Desktop 重复的牛顿冷编译，保留其 N、B 编译图。S 使用 Desktop 预设实际编译、打包并运行。
+
+在同一个 Core CUDA 目录按 N → S → B 顺序构建，三次构建分别用时 1501.21、97.867、47.786 s。后两次是改选模型后的增量时间。B 使用的全部 38 个设备对象与各自单模型构建的命令、修改时间和内容散列一致。只需一种模型时，配置该模型即可。增编另一种模型可以保留先前目录。
+
+每个实跑项都检查[目标与浮点选项](../../validation/srhd/build_graph.py)、[注册表与预检](../../tests/api/configuration/test_case_selection.py)。N、S、B 各有 16、3、17 个内置算例，B 等于两边并集。四次 Desktop 启动检查原生 Electron、Host、配置与实际程序。两个桌面包均核对 Node、Host、前端资源、许可证和读图依赖，随后用包内运行时与相应 Core 执行 SrWave 及一次续算，分别发布 3、1 帧。CPU 双模型包另用 Sedov 读取三维输出 3 帧。详见[界面与文件验收](SrhdStudioAcceptance.zh-CN.md)。
+
 ## 复验
 
 用 [Core 构建流程](../guides/Build.zh-CN.md)准备所选目录。以下以含 SRHD 设备入口的双模型为例。保持硬件、数据表、运行库和资源护栏满足该配置。先给 `prefix` 指定一个新的安装目录。
