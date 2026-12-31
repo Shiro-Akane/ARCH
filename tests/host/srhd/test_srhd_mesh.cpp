@@ -187,6 +187,56 @@ void identical_partition()
     }
 }
 
+void device_mesh_identity()
+{
+    if (!test::device_requested()) return;
+    Line f(12,1);
+    auto profile=[](int hot) {
+        return [=](Ideal gas,int block,int k) {
+            return gas.primitive(1+(block==hot && k>=5 && k<10 ? 1. : 0.),
+                                 0.,0.,0.,0.25*c2);
+        };
+    };
+    f.fill(profile(2));
+    Line other(12,1);
+    other.fill(profile(-1));
+    require(f.mesh.tree->GetActiveBlocks()==other.mesh.tree->GetActiveBlocks(),
+            "fixture must reuse the same numerical IDs");
+    auto& resident=other.step.executor();
+    const double uniform_dt=resident.courant(other.mesh,0.1);
+    int rejected=0;
+    try { (void)resident.courant(f.mesh,0.1); }
+    catch (const std::logic_error&) { ++rejected; }
+    try { (void)resident.initial_pass(f.mesh); }
+    catch (const std::logic_error&) { ++rejected; }
+    try { resident.advance(f.mesh,uniform_dt,false); }
+    catch (const std::logic_error&) { ++rejected; }
+    try { resident.export_state(f.mesh); }
+    catch (const std::logic_error&) { ++rejected; }
+
+    require(f.step.initial_pass(f.mesh),"missing first refinement");
+    const auto old=f.mesh.tree->GetActiveBlocks();
+    // Import a displaced spike with a fresh executor. Coarsening the old
+    // pair and splitting the new peak must leave the leaf count unchanged.
+    f.fill(profile(9));
+    test::Probe moved(f.cfg,f.material,f.model);
+    const auto dt=moved.courant(f.mesh,0.1);
+    int blocked=0;
+    moved.advance(f.mesh,dt,true,[&](Checkpoint point) {
+        if (point!=Checkpoint::Activated && point!=Checkpoint::Migration) return;
+        const auto& next=f.mesh.tree->GetActiveBlocks();
+        require(old.size()==next.size() && old!=next,"expected an equal-size migration");
+        try { moved.executor().export_state(f.mesh); }
+        catch (const std::logic_error&) { ++blocked; }
+    });
+    std::cout << "foreign mesh rejected=" << rejected << " precommit exports blocked=" << blocked << '\n';
+    require(rejected==4,"device accepted a different mesh with the same leaf IDs");
+    require(blocked==2,"export accepted the proposed mesh before publication");
+    require(moved.statistics().refined==1 && moved.statistics().coarsened==1,
+            "migration lost an operation");
+    moved.advance(f.mesh,moved.courant(f.mesh,0.1),false);
+}
+
 void transfers()
 {
     Line f(6,1);
@@ -320,6 +370,7 @@ void slopes()
 int main()
 {
     if (!arch::srhd::test::available()) return 77;
+    device_mesh_identity();
     identical_partition();
     transfers();
     heat_transfers();

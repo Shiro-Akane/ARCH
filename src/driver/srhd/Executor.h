@@ -46,7 +46,7 @@ protected:
     // change to accepted state requires a fresh import.
     const amr::AMRControl* gathered_{};
     virtual double estimate(amr::AMRControl&, double cfl) = 0;
-    virtual void begin() = 0;
+    virtual void begin(amr::AMRControl&) = 0;
     virtual void burn(amr::AMRControl&, double dt, bool first, const Inspection&) = 0;
     virtual void stage(amr::AMRControl&, Stage, double dt, const Inspection&) = 0;
     virtual bool regrid(amr::AMRControl&, Role, const Observer&, const Inspection&) = 0;

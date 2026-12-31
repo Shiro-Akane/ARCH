@@ -31,21 +31,21 @@ void DeviceStep::prepare(Topology& topology)
 
 void DeviceStep::restore_heat(int id, int k, double Q)
 {
-    if (ready_ || !material_.conducting() || k<0 || k>=n || !std::isfinite(Q))
+    if (owner_ || !material_.conducting() || k<0 || k>=n || !std::isfinite(Q))
         throw std::invalid_argument("Invalid SRHD CUDA heat restore.");
     snapshot_heat_[id][k]=Q;
 }
 
 double DeviceStep::accepted_heat(int id, int k) const
 {
-    if (!ready_ || !snapshot_valid_ || !material_.conducting() || k<0 || k>=n)
+    if (!owner_ || !snapshot_valid_ || !material_.conducting() || k<0 || k>=n)
         throw std::logic_error("Export a complete SRHD CUDA state before reading heat.");
     return snapshot_heat_.at(id)[k];
 }
 
 void DeviceStep::import_state(amr::AMRControl& mesh)
 {
-    if (ready_) throw std::logic_error("SRHD CUDA state is already bound.");
+    if (owner_) throw std::logic_error("SRHD CUDA state is already bound.");
     active_.layout.gather(mesh,cfg_);
     const auto size=shape(active_);
     staging_.resize(size.size());
@@ -90,13 +90,23 @@ void DeviceStep::import_state(amr::AMRControl& mesh)
     snapshot_heat_.clear();
     std::vector<double>().swap(staging_);
     ++t.imports;
-    ready_=true;
+    owner_=&mesh;
 }
 
 void DeviceStep::export_state(amr::AMRControl& mesh)
 {
-    if (!ready_ || mesh.tree->GetActiveBlocks().size()!=active_.layout.blocks.size())
+    require_owner(mesh);
+    const auto& ids=mesh.tree->GetActiveBlocks();
+    const auto& layout=active_.layout;
+    if (ids.size()!=layout.blocks.size())
         throw std::logic_error("No matching SRHD CUDA state for export.");
+    // Refinement and coarsening can preserve the leaf count. Match every
+    // active slot to the accepted block before any download or host write.
+    for (std::size_t slot=0; slot<ids.size(); ++slot) {
+        const auto row=(layout.offset[slot]-1)/n;
+        if (&mesh.pool->GetBlock(ids[slot])!=layout.blocks[row])
+            throw std::logic_error("Export requires the accepted SRHD CUDA mesh and block order.");
+    }
     const auto size=shape(active_);
     staging_.resize(size.size());
     session_.receive(staging_.data(),current_,size.size());

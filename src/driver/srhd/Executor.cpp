@@ -65,7 +65,7 @@ bool Executor::initial_pass(amr::AMRControl& mesh, const Observer& observer, con
 {
     gathered_ = nullptr;
     trial_=accepted_;
-    begin();
+    begin(mesh);
     const bool changed=regrid(mesh,Role::Accepted,observer,inspect);
     accepted_=trial_;
     return changed;
@@ -78,7 +78,7 @@ void Executor::advance(amr::AMRControl& mesh, double dt, bool adapt, const Inspe
         throw std::invalid_argument("An SRHD step requires a positive finite time interval.");
     trial_=accepted_;
     trial_.dt_burn=1.e99;
-    begin();
+    begin(mesh);
     const bool reacting=material_.helm!=nullptr;
     if (reacting) burn(mesh,dt,true,inspect);
     stage(mesh, {reacting ? Role::Trial : Role::Accepted, Role::Next, 1.0, gathered}, dt, inspect);

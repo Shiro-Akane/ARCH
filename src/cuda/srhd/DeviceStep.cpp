@@ -112,9 +112,16 @@ void DeviceStep::check()
     throw std::domain_error(error.str());
 }
 
-double DeviceStep::estimate(amr::AMRControl&, double cfl)
+void DeviceStep::require_owner(const amr::AMRControl& mesh) const
 {
-    if (!ready_) throw std::logic_error("SRHD CUDA state has not been imported.");
+    if (!owner_) throw std::logic_error("SRHD CUDA state has not been imported.");
+    if (owner_!=&mesh)
+        throw std::logic_error("Use the mesh that owns this SRHD CUDA state.");
+}
+
+double DeviceStep::estimate(amr::AMRControl& mesh, double cfl)
+{
+    require_owner(mesh);
     reset({});
     auto ctx=context(active_);
     session_.traffic.kernels+=device::gather(ctx,input(Role::Accepted),!material_.helm,session_.stream());
@@ -123,9 +130,9 @@ double DeviceStep::estimate(amr::AMRControl&, double cfl)
     return latest_.dt;
 }
 
-void DeviceStep::begin()
+void DeviceStep::begin(amr::AMRControl& mesh)
 {
-    if (!ready_) throw std::logic_error("SRHD CUDA state has not been imported.");
+    require_owner(mesh);
     const auto size=shape(active_).size();
     session_.traffic.reserve(trial_fields_,size);
     session_.traffic.reserve(next_,size);

@@ -41,7 +41,8 @@ class DeviceStep final : public Executor {
     std::vector<int> flags_;
     std::vector<double> staging_;
     std::map<int,std::array<double,n>> snapshot_heat_;
-    bool ready_{}, checked_{}, snapshot_valid_{};
+    const amr::AMRControl* owner_{};
+    bool checked_{}, snapshot_valid_{};
 
     Shape shape(const Topology&) const;
     Context context(const Topology&) const;
@@ -52,7 +53,8 @@ class DeviceStep final : public Executor {
     void check();
     void reset(const Statistics&);
     double estimate(amr::AMRControl&, double cfl) override;
-    void begin() override;
+    void require_owner(const amr::AMRControl&) const;
+    void begin(amr::AMRControl&) override;
     void burn(amr::AMRControl&, double dt, bool first, const Inspection&) override;
     void stage(amr::AMRControl&, Stage, double dt, const Inspection&) override;
     bool regrid(amr::AMRControl&, Role, const Observer&, const Inspection&) override;

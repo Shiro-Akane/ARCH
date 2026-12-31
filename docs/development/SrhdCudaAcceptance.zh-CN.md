@@ -138,6 +138,14 @@ SM 86 上更新内核为 244 个寄存器和 1344 B 线程局部内存，反应�
 
 取每个模型集合实际编译 BurnGradient 的选项，预处理三个公开头。六份结果一致。再把私有注册宏传给探针，公开声明和同一后端的存储声明保持一致。GCC 12 下，FluidState 为 280 字节，Block 为 1232 字节，CUDA 的 DeviceStateView 为 240 字节。大小、对齐、标准布局属性、可用偏移与设备槽位均与[第 3 步](SrhdStateAcceptance.zh-CN.md)的记录相符。该检查限定于这一工具链和具体类型。
 
+### 驻留状态与网格归属
+
+对照第 8 步首版，补测相同块数的两种变更。[网格测试](../../tests/host/srhd/test_srhd_mesh.cpp)准备两个活动块 ID 完全相同的独立网格，再在一次迁移中同时细化、合并各一块。总叶块数不变。
+
+- 修改前，另一网格可以通过 CFL、初始加密、推进与导出。拓扑已激活和迁移已算完、尚未提交时的两次检查也能导出。正式时间循环只在接受后导出。反例通过执行器和事务检查钩子触发。
+- [设备执行器](../../src/cuda/srhd/DeviceStep.cpp)在导入完成后绑定网格。每次操作先校验所有者。[导出](../../src/cuda/srhd/Transfer.cpp)在下载或宿主写入前，按已接受的活动槽位逐项核对块与顺序。逐格公式、设备算子和牛顿路径不变。
+- 修改后，四次外部网格调用和两次提交前导出均被拒绝。新拓扑提交后还能继续推进。双模型 CUDA 的 SRHD 回归 10/10，仅 SRHD 的 CUDA 和 CPU 回归分别为 10/10、7/7。网格测试通过 memcheck 全泄漏检查、synccheck 和 racecheck。另按下文的 switch_devices.py 复验联合模型与跨端续算。三次增编均无 NVCC 动作。
+
 ## 复验
 
 从仓库根目录执行，`cpu` 和 `gpu` 分别指向 CPU 和 CUDA 的仅 SRHD 可执行文件。`build` 是开启 BUILD_TESTING 的仅 SRHD CUDA 构建目录。`dual` 指向同样开启测试、同时启用两种 CUDA 流体的 BOTH 构建目录。`cpu_switch` 指向[一行切换脚本](SrhdSwitchAcceptance.zh-CN.md#复现)生成的 `switch` 目录。先准备与 CPU 验收相同的真实表与科学 Python 环境。指定新的空结果目录，保持现有主机和 GPU 资源护栏。

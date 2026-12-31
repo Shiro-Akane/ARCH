@@ -37,7 +37,7 @@ class Step final : public Executor {
     double heat_stage(const Line&, int i, double start, double dt, double weight);
     Line view();
     double estimate(amr::AMRControl&, double cfl) override;
-    void begin() override {}
+    void begin(amr::AMRControl&) override {}
     void burn(amr::AMRControl&,double dt,bool first,const Inspection&) override;
 
     void gather(amr::AMRControl&, Slot);

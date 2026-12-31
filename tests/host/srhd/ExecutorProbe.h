@@ -55,6 +55,8 @@ public:
         step_->export_state(mesh);
         initialized_=true;
     }
+    Executor& executor() { return *step_; }
+
     bool initial_pass(amr::AMRControl& mesh)
     {
         bind(mesh);
