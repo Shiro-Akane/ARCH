@@ -75,7 +75,7 @@ Freeze source/configuration before measuring; record build/run wall time, compil
 
 ## GitHub continuous integration
 
-[CI](../.github/workflows/README.md) runs Tooling once, applicable complete CPU/KLU and Studio lanes, and one required aggregate. Recognized documentation changes can omit expensive native/Node work with explicit `NOT_APPLICABLE`. Unknown scope selects full execution. Inventory/JUnit and TAP checks reject empty, missing, failed or skipped controls. Local success is not hosted execution or scientific release qualification.
+[CI](../.github/workflows/README.md) runs Tooling once, applicable complete CPU/KLU and Studio lanes, and one required aggregate. The native job preserves the complete default CPU suite, switches to the SRHD-only inventory and then checks the dual-model application in the same directory. Recognized documentation changes can omit expensive native/Node work with explicit `NOT_APPLICABLE`. Unknown scope selects full execution. Inventory/JUnit and TAP checks reject empty, missing, failed or skipped controls. Local success is not hosted execution or scientific release qualification.
 
 ## Find and extend tests
 

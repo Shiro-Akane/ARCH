@@ -55,6 +55,14 @@ WSL Ubuntu、GCC 12、Release、Ninja。CUDA 12.3、SM 86。按[设备验收的�
 
 每个实跑项都检查[目标与浮点选项](../../validation/srhd/build_graph.py)、[注册表与预检](../../tests/api/configuration/test_case_selection.py)。N、S、B 各有 16、3、17 个内置算例，B 等于两边并集。四次 Desktop 启动检查原生 Electron、Host、配置与实际程序。两个桌面包均核对 Node、Host、前端资源、许可证和读图依赖，随后用包内运行时与相应 Core 执行 SrWave 及一次续算，分别发布 3、1 帧。CPU 双模型包另用 Sedov 读取三维输出 3 帧。详见[界面与文件验收](SrhdStudioAcceptance.zh-CN.md)。
 
+## CPU 持续集成
+
+[原生 CPU 任务](../../.github/workflows/ci.yml)先按原配置运行牛顿全套测试和低密度回归，再在同一目录改选 S、B。S 运行本模型的全部非工具测试。B 只构建真实调用所需的两个目标，核对注册、CLI、同一程序的牛顿 → SRHD → 牛顿切换和含横速的精确解。三次均检查编译图。默认用户构建仍只选牛顿。
+
+[结果检查](../../tools/check_ci_results.py)分别核对模型所需的测试名、CTest 实际清单和 JUnit。即使报告完整，进程失败也会令任务失败。本地注入单项失败、缺少 `srhd_heat`、跳过和退出码 23，四种情况均被拦截。工作流静态检查和 690 项工具测试通过。
+
+本地在 KLU 开启、`-march=native` 不变的目录重配，N、S、B 的非工具清单为 76、9、84 项，B 为两者并集。另用现有 CPU 程序复核三套编译图、牛顿的 5 个相关测试、S 的全部 9 项（此程序未启用 KLU）及 B 的上述检查。此处记录测试选择与判定逻辑。完整冷构建和托管平台运行须分别取证。
+
 ## 复验
 
 用 [Core 构建流程](../guides/Build.zh-CN.md)准备所选目录。以下以含 SRHD 设备入口的双模型为例。保持硬件、数据表、运行库和资源护栏满足该配置。先给 `prefix` 指定一个新的安装目录。

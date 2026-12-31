@@ -16,6 +16,7 @@
 | 9a　可执行能力与安装 | [算例、诊断、增量构建和运行包](SrhdIntegrationAcceptance.zh-CN.md) |
 | 9b　Studio 与发布跟踪 | [模型显示、三维体绘制与受管文件](SrhdStudioAcceptance.zh-CN.md) |
 | 9c　Linux 预设与桌面包 | [四个预设、10 组实跑与 2 组编译图](SrhdIntegrationAcceptance.zh-CN.md)、[界面操作](SrhdStudioAcceptance.zh-CN.md) |
+| 9d　CPU 持续集成 | [同目录按需增编、测试清单与切换](SrhdIntegrationAcceptance.zh-CN.md#cpu-持续集成) |
 
 ## 当前实现的分工
 
@@ -71,6 +72,6 @@
 
 ## 下一步的边界
 
-第 9 步还需复核 Windows 原生构建与启动，把按需编译和模型切换纳入 CPU 持续集成。完成后按第 8 节复评整条分支。
+第 9 步还需复核 Windows 原生构建与启动。按第 8 节复评整条分支时，用复评后的源码完整重放 CPU 持续集成流程。
 
 多维 SRHD、曲线坐标、组分扩散、黏性、引力、GRHD 与物理辐射输运需要各自的物理定义与验收。

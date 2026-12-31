@@ -144,7 +144,7 @@ jobs:
         if: steps.native-scope.outputs.required == 'true'
         run: |
           cmake --preset cpu-release -B build-ci/cpu \
-            -DCMAKE_CXX_FLAGS=-march=native \
+            -DCMAKE_CXX_FLAGS=-march=native -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DBUILD_TESTING=ON -DARCH_ENABLE_KLU=ON -DARCH_FETCH_SUITESPARSE=ON \
             -DARCH_RUNTIME_OUTPUT_DIRECTORY="$PWD/build-ci/cpu/bin" \
             2>&1 | tee build-ci/reports/configure.log
@@ -183,6 +183,48 @@ jobs:
             --output-root "$PWD/build-ci/low-density" \
             2>&1 | tee build-ci/reports/low-density.log
           test -f build-ci/low-density/PASS
+
+      - name: Verify incremental CPU model selection and transverse waves
+        if: steps.native-scope.outputs.required == 'true'
+        run: |
+          set -euo pipefail
+          build='build-ci/cpu'
+          reports='build-ci/reports'
+          cp "$build/Testing/Temporary/LastTest.log" "$reports/newtonian-last.log"
+          python3 validation/srhd/build_graph.py "$build" NEWTONIAN > "$reports/newtonian-graph.json"
+
+          # Keep the preset, dependencies and KLU. Only the model set changes.
+          rebuild() {
+            local model=$1
+            shift
+            cmake -S . -B "$build" -DARCH_HYDRO_MODELS="$model" 2>&1 | tee "$reports/$model-configure.log"
+            python3 tools/run_memory_guarded.py \
+              --min-available-mib 1536 --max-swap-growth-mib 512 --pressure-guard \
+              --log "$reports/$model-build.log" -- cmake --build "$build" --parallel 2 "$@"
+            python3 validation/srhd/build_graph.py "$build" "$model" > "$reports/$model-graph.json"
+          }
+          rebuild SRHD
+          ctest --test-dir "$build" -LE '^tooling$' --show-only=json-v1 > "$reports/srhd-inventory.json"
+          test_status=0
+          ctest --test-dir "$build" -LE '^tooling$' --parallel 1 --timeout 600 \
+            --no-tests=error --output-on-failure --output-junit "$PWD/$reports/srhd-ctest.xml" \
+            2>&1 | tee "$reports/srhd-ctest.log" || test_status=$?
+          python3 tools/check_ci_results.py --profile srhd-cpu \
+            --inventory "$reports/srhd-inventory.json" --junit "$reports/srhd-ctest.xml"
+          if test "$test_status" -ne 0; then
+            echo "::error::SRHD CTest command exited with status $test_status despite a complete report."
+            exit "$test_status"
+          fi
+
+          rebuild BOTH --target ARCH arch_cuda_single_level_validation
+          python3 tests/api/configuration/test_case_selection.py "$build/bin/ARCH" BOTH simulation
+          python3 tests/api/srhd/test_execution.py "$build/bin/ARCH" simulation/SrWave/SrWave.par BOTH 0
+          python3 validation/srhd/switch.py --combined build-ci/model-switch \
+            "$build/bin/ARCH" "$build/arch_cuda_single_level_validation" \
+            2>&1 | tee "$reports/model-switch.log"
+          python3 validation/srhd/transverse.py build-ci/transverse "$build/bin/ARCH" \
+            2>&1 | tee "$reports/transverse.log"
+          cp build-ci/transverse/transverse.json "$reports/"
 
       - name: Report cache use
         if: always()

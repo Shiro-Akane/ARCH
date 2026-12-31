@@ -17,11 +17,27 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from check_ci_results import (CPU_COVERAGE_ANCHORS, DRIVER_CUDA_COVERAGE_ANCHORS,
-                              check_inventory, check_junit, check_node_tap,
+                              SRHD_CPU_COVERAGE_ANCHORS, check_inventory, check_junit, check_node_tap,
                               check_scope, check_tooling_result, main, scope_path_requires)
 
 
 class CiResultTests(unittest.TestCase):
+    def test_model_specific_cpu_profiles_require_their_own_coverage(self):
+        sr = {"hydro_case_selection", "srhd_execution", "srhd_ideal", "srhd_convergence",
+              "srhd_exact_reference", "srhd_mesh", "srhd_stellar", "srhd_heat", "srhd_plot_publication"}
+        self.assertLessEqual(sr, SRHD_CPU_COVERAGE_ANCHORS)
+        for names, profile in ((CPU_COVERAGE_ANCHORS, "srhd-cpu"), (SRHD_CPU_COVERAGE_ANCHORS, "cpu")):
+            with self.assertRaises(ValueError):
+                check_inventory(self.inventory(names), profile)
+        for missing in sr:
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                check_inventory(self.inventory(SRHD_CPU_COVERAGE_ANCHORS - {missing}), "srhd-cpu")
+        extra = SRHD_CPU_COVERAGE_ANCHORS | {"new_srhd_test"}
+        names = check_inventory(self.inventory(extra), "srhd-cpu")
+        with self.assertRaises(ValueError):
+            check_junit(self.report(SRHD_CPU_COVERAGE_ANCHORS), names)
+        self.assertEqual(check_junit(self.report(extra), names), len(extra))
+
     def test_tooling_completion_rejects_empty_failed_and_skipped_suites(self):
         result = unittest.TestResult()
         with self.assertRaises(ValueError):

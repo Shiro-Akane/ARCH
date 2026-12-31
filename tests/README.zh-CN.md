@@ -73,7 +73,7 @@ ARCH 与比较器须来自同一构建。[短测](smoke/README.md)、[重启](..
 
 ## GitHub 持续集成
 
-[CI](../.github/workflows/README.md)执行一次 Tooling、适用的完整 CPU/KLU 与 Studio 任务，并由一个必需状态汇总。明确的文档差异可省略昂贵原生／Node 工作并记录 `NOT_APPLICABLE`；未知范围完整执行。inventory/JUnit 与 TAP 均拒绝空项、缺项、失败或跳过。本地通过不等于托管执行或科学发布资格。
+[CI](../.github/workflows/README.md)执行一次 Tooling、适用的完整 CPU/KLU 与 Studio 任务，并由一个必需状态汇总。原生 CPU 任务先完成默认牛顿测试，再在同一目录依次切换到仅 SRHD 和双模型，核对前者的完整测试和后者的实际程序。明确的文档差异可省略昂贵原生／Node 工作并记录 `NOT_APPLICABLE`；未知范围完整执行。inventory/JUnit 与 TAP 均拒绝空项、缺项、失败或跳过。本地通过不等于托管执行或科学发布资格。
 
 ## 查找与扩展测试
 

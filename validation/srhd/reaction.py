@@ -11,8 +11,6 @@ import subprocess
 import sys
 
 import numpy as np
-from scipy.integrate import solve_ivp
-from scipy.optimize import root
 
 TABLE = Path(__file__).resolve().parents[2] / "EOS_toolkit/tables/helmholtz/helm_table.dat"
 C = 2.99792458e10
@@ -58,6 +56,10 @@ def library(exe):
 
 
 def reference(ask, beta, interval):
+    # Other validation lanes share the mass data without solving this ODE.
+    from scipy.integrate import solve_ivp
+    from scipy.optimize import root
+
     # Solve the full forward energy and momentum in rapidity, independently
     # of the production pressure root and its analytic thermodynamic jet.
     def lab(eta, t, x):

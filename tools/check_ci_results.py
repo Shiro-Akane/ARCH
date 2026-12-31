@@ -22,6 +22,7 @@ import xml.etree.ElementTree as ET
 CONFIGURATION_COVERAGE_ANCHORS = frozenset({
     "config_input_records", "input_resolution", "case_configuration", "configuration_input",
     "configuration_api_contract", "configuration_entry_contract", "configuration_v3_contract",
+    "hydro_case_selection", "resolved_execution_plan", "plot_publication",
 })
 PREVIEW_COVERAGE_ANCHORS = frozenset({
     "preview_initial_conversion", "preview_api_contract", "preview_full_model_contract",
@@ -41,6 +42,7 @@ RELEASE_CONTRACT_COVERAGE_ANCHORS = frozenset({
 # All other tests discovered by CTest must also appear in the completed report.
 CPU_COVERAGE_ANCHORS = frozenset({
     "physical_constants", "curvilinear_metrics", "amr_operation_plans", "low_density_math",
+    "state_access", "state_residency",
     "topology_transaction", "burn_mainline_reference",
     "ppm_limiter_math", "conservative_flux_limiter",
     "reduction_contract", "same_level_exchange_plan",
@@ -61,17 +63,25 @@ DRIVER_CUDA_COVERAGE_ANCHORS = frozenset({
     "cuda_refinement_indicators", "cuda_ppm_limiter_math", "cuda_flux_limiter",
     "cuda_conservative_acceptance", "eos_host_device_parity",
 })
-PROFILES = {"cpu": CPU_COVERAGE_ANCHORS, "driver-cuda": DRIVER_CUDA_COVERAGE_ANCHORS}
+SRHD_CPU_COVERAGE_ANCHORS = frozenset({
+    "hydro_case_selection", "srhd_execution", "srhd_ideal", "srhd_convergence",
+    "srhd_exact_reference", "srhd_mesh", "srhd_stellar", "srhd_heat", "srhd_plot_publication",
+})
+PROFILES = {
+    "cpu": CPU_COVERAGE_ANCHORS,
+    "srhd-cpu": SRHD_CPU_COVERAGE_ANCHORS,
+    "driver-cuda": DRIVER_CUDA_COVERAGE_ANCHORS,
+}
 
 
 def check_inventory(inventory, profile="cpu"):
     """Require profile anchors and later account for every supplied inventory entry.
 
-    CPU CI supplies its complete numerical/API inventory; the separate Tooling
-    job owns tests labeled tooling. Local unfiltered inventories are accepted.
+    CPU CI supplies separate complete Newtonian and SRHD-only inventories.
+    The Tooling job owns tests labeled tooling. Local unfiltered inventories are accepted.
     Driver-CUDA covers selected orchestration and shared numerical-leaf contracts,
     not the complete GPU scientific campaign.
-    Neither profile permits missing, skipped or unexpected result entries.
+    No profile permits missing, skipped or unexpected result entries.
     """
     if profile not in PROFILES:
         raise ValueError("unknown coverage profile: " + profile)
@@ -251,7 +261,7 @@ def check_scope(lane, base, head, repo_root=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", choices=PROFILES, default="cpu",
-                        help="cpu uses the complete inventory; driver-cuda is a scoped GPU gate")
+                        help="cpu and srhd-cpu check complete inventories. driver-cuda checks a GPU subset.")
     reports = parser.add_mutually_exclusive_group(required=True)
     reports.add_argument("--inventory", type=Path,
                         help="ctest --show-only=json-v1 output from the CI build")

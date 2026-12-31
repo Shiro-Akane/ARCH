@@ -3,6 +3,8 @@
 Run with the science Python environment. Arguments are an empty output path,
 SRHD, BOTH, NEWTONIAN and observed NEWTONIAN executables, in that order.
 Build the checkpoint validator in the regular NEWTONIAN build directory.
+For a single dual-model binary use --combined OUTPUT BOTH VALIDATOR. This
+runs both equations and restores Newtonian without the separate observer.
 """
 import re
 import shutil
@@ -58,12 +60,9 @@ def fields(out):
         return {k:v[...] for k,v in f["Data"].items()}
 
 
-def burning(newton, sr, observed, validator):
+def burning(newton, sr, validator):
     steps = newton_budget(validator,newton)
     activity(newton,steps)
-    obs = observer(observed)
-    assert obs["accepted"]>0 and obs["rkl"]>=2*steps and min(obs.values())>0
-    print("observed Newtonian",obs,flush=True)
     history = check_integrals(sr,5)
     stats = summary(sr,working_directory=sr.parents[1])
     assert history[0][1] == 5 and history[-1][1] == 8 and history[-1][2]>0
@@ -80,6 +79,7 @@ def burning(newton, sr, observed, validator):
         if label == "SRHD":
             assert np.min(data["KAPPA"])>0 and np.max(np.abs(data["QHEAT"]))>0
         print(label,"peak change in C12",delta,"peak ENUC",np.max(data["ENUC"]),flush=True)
+    return steps
 
 
 def controls(root, exe, cfg, sr, validator, observed):
@@ -164,27 +164,36 @@ def plot_negatives(root, active, inactive):
                 data[field].attrs.modify(key,value)
 
 
-def main(root,single_sr,both,single_n,observed):
+def combined(root, both, validator):
+    """Test the one-line change and the return run on one executable."""
     import hashlib
     assert hashlib.sha256((ROOT/TABLE).read_bytes()).hexdigest()==DIGEST
     assert TEXT.replace("hydro_model = newtonian","hydro_model = srhd")==SR
     assert set_params(SR,hydro_model="newtonian")==TEXT
-    validator = single_n.parents[1] / "arch_cuda_single_level_validation"
     root.mkdir(parents=True,exist_ok=False)
     n = launch(both,root/"newtonian",TEXT,trace=True)
     s = launch(both,root/"srhd",SR)
     again = launch(both,root/"newtonian-again",set_params(SR,hydro_model="newtonian"))
     compare_plans(both,n,s)
     assert plan(again)==plan(n) and identity(n)==identity(again)
+    same_newton(validator, n, again)
+    return n, s, burning(n, s, validator)
+
+
+def main(root,single_sr,both,single_n,observed):
+    validator = single_n.parents[1] / "arch_cuda_single_level_validation"
+    n, s, steps = combined(root, both, validator)
     n_only = launch(single_n,root/"newtonian-only",TEXT)
     s_only = launch(single_sr,root/"srhd-only",SR)
     probe = launch(observed,root/"newtonian-observer",TEXT)
-    for out in (again,n_only,probe):
+    for out in (n_only,probe):
         assert identity(out)==identity(n)
         same_newton(validator,n,out)
     same(s,s_only)
     assert identity(s)==identity(s_only)
-    burning(n,s,probe,validator)
+    obs = observer(probe)
+    assert obs["accepted"]>0 and obs["rkl"]>=2*steps and min(obs.values())>0
+    print("observed Newtonian",obs,flush=True)
     for label, sources, exes, text in (
         ("srhd",[s,s_only],[both,single_sr],SR),
         ("newtonian",[n,n_only],[both,single_n],TEXT)):
@@ -205,5 +214,11 @@ def main(root,single_sr,both,single_n,observed):
     print("one-line CPU switch passed",flush=True)
 
 
-if __name__=="__main__":
-    main(*(Path(x).resolve() for x in sys.argv[1:]))
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--combined"]:
+        if len(sys.argv) != 5:
+            raise SystemExit("Usage: switch.py --combined OUTPUT BOTH VALIDATOR")
+        combined(*(Path(x).resolve() for x in sys.argv[2:]))
+        print("combined CPU switch passed", flush=True)
+    else:
+        main(*(Path(x).resolve() for x in sys.argv[1:]))

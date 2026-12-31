@@ -164,7 +164,8 @@ def main(build, requested, device):
     require(("SrWave" in cases) == srhd and ("Sod" in cases) == newtonian and
             {"BurnGradient", "BurnOneZone"} <= set(cases), "Incorrect model-specific case selection.")
     # Compare the build's knowledge of omitted cases with the executable's
-    # independent static registrations. Unlisted user cases may add entries.
+    # independent static registrations. A Newtonian solver also admits
+    # unlisted user cases. SRHD-only builds require a qualified Init.
     catalog = (build / "generated/BuiltinHydroCases.inc").read_text(encoding="utf-8")
     builtin = {}
     for line in catalog.splitlines():
