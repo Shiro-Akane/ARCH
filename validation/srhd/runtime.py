@@ -20,9 +20,16 @@ BASE = (ROOT / "simulation/SrWave/SrWave.par").read_text()
 ENV = dict(os.environ, OMP_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1")
 
 
-def run(exe, directory, text, case="SrWave", expect_error=None):
+# The analytic, corruption and restart lanes can exercise either executor.
+# Model-switch scripts pass explicit, unmodified user inputs separately.
+BACKEND = os.environ.get("ARCH_SRHD_VALIDATION_BACKEND", "cpu")
+if BACKEND not in ("cpu", "cuda"):
+    raise ValueError("Select cpu or cuda in ARCH_SRHD_VALIDATION_BACKEND.")
+
+
+def run(exe, directory, text, case="SrWave", expect_error=None, *, backend=BACKEND):
     directory.mkdir(parents=True, exist_ok=False)
-    text = set_params(text, out_dir="results")
+    text = set_params(text, out_dir="results", compute_backend=backend)
     (directory / "arch.par").write_text(text)
     proc = subprocess.run([str(exe), case, "arch.par"], cwd=directory, env=ENV,
                           text=True, capture_output=True, timeout=300)
@@ -32,17 +39,34 @@ def run(exe, directory, text, case="SrWave", expect_error=None):
     if expect_error is None:
         assert proc.returncode == 0, (directory, proc.stderr, proc.stdout[-1200:])
         assert output.is_dir()
+        plan = dict(line.split("=", 1) for line in
+                    (output / f"{case}_backend_plan.txt").read_text().splitlines())
+        assert plan["requested"] == plan["resolved"] == backend, (directory, plan)
+        if plan["hydro_model"] == "srhd":
+            assert ("[SRHD CUDA] imports=1 " in proc.stdout) == (backend == "cuda")
     else:
         assert proc.returncode and expect_error in proc.stderr and not output.exists(), (
             directory, proc.returncode, proc.stderr)
     return output
 
 
-def metadata(exe, directory, text, flag="--check-run", *args, case="SrWave"):
+def metadata(exe, directory, text, flag="--check-run", *args, case="SrWave", backend=BACKEND):
+    if backend is not None:
+        text = set_params(text, compute_backend=backend)
     result = subprocess.run([str(exe), flag, case, "--config-stdin", *args], input=text,
                             text=True, env=ENV, cwd=directory, capture_output=True, timeout=60)
     assert result.returncode == 0, (result.stderr, result.stdout[-1500:])
     return json.loads(result.stdout)["data"]
+
+
+def device_control(exe, directory, text, case="SrWave"):
+    """Keep the missing-solver check in CPU builds, require explicit execution otherwise."""
+    auto = metadata(exe, directory, text, case=case, backend="auto")
+    reason = auto["fallbackReason"]
+    failure = None if auto["resolvedBackend"] == "cuda" else "CUDA"
+    if failure and "no SRHD CUDA solver" in reason:
+        failure = "-DARCH_ENABLE_SRHD_CUDA=ON"
+    run(exe, directory / "explicit-device", text, case, failure, backend="cuda")
 
 
 def latest(directory, kind="chk"):

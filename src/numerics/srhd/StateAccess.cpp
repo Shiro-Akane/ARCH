@@ -1,6 +1,7 @@
-/** Bind the existing Host pool. Numerical views have no ownership of slots. */
+/** Bind a host block or a compact line. Numerical views have no ownership of slots. */
 #include "numerics/srhd/StateAccess.h"
 
+#include <limits>
 #include <stdexcept>
 #include "data/FluidState.h"
 
@@ -32,5 +33,19 @@ Write SrState::write(FluidState& a, int cells) const
     return {a.rho.data(), a.mom_u.data(), a.mom_v.data(), a.mom_w.data(), a.eng.data(),
             a.enuc_rate.data(), a.mass_fractions.data(), cells, species_};
 }
+
+template<class T>
+SrView<T> SrState::packed(T* base, std::size_t values, int cells) const
+{
+    const auto fields=std::size_t{6}+species_;
+    if (!base || cells<=0 || fields>std::numeric_limits<int>::max()/std::size_t(cells)
+        || values!=fields*cells)
+        throw std::invalid_argument("SRHD packed state needs one complete plane per field.");
+    return {base,base+cells,base+2*cells,base+3*cells,base+4*cells,base+5*cells,
+            species_ ? base+6*cells : nullptr,cells,species_};
+}
+
+template Read SrState::packed(const double*,std::size_t,int) const;
+template Write SrState::packed(double*,std::size_t,int) const;
 
 } // namespace arch::srhd

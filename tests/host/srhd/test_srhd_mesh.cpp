@@ -1,5 +1,5 @@
 /** Transactional SRHD AMR and slot-lifetime probes with real Host pool blocks. */
-#include "driver/srhd/Step.h"
+#include "ExecutorProbe.h"
 
 #include <array>
 #include <cmath>
@@ -50,7 +50,7 @@ struct Line {
     Material material;
     SrState model = SrState::bind(HydroModelId::Srhd, HydroModelId::Srhd, 0);
     amr::AMRControl mesh;
-    Step step;
+    test::Probe step;
 
     Line(int blocks, int levels, bool heat=false)
         : cfg(make_config(blocks,levels,heat)), material(cfg,species), mesh(64,1),
@@ -78,6 +78,7 @@ struct Line {
                 out.set_enuc(idx,0);
             }
         }
+        step.bind(mesh);
     }
 
     std::vector<SrConserved> values() const
@@ -173,7 +174,7 @@ void identical_partition()
         a.fill(initialize);
         b.fill(initialize);
         a.cfg.numerics.limiter = b.cfg.numerics.limiter = limiter;
-        Step left(a.cfg,a.material,a.model), right(b.cfg,b.material,b.model);
+        test::Probe left(a.cfg,a.material,a.model), right(b.cfg,b.material,b.model);
         for (int j = 0; j < 30; ++j) {
             const double dt = left.courant(a.mesh,0.35);
             require(dt==right.courant(b.mesh,0.35),"block-dependent CFL");
@@ -208,7 +209,7 @@ void transfers()
     auto smooth = f.cfg;
     smooth.amr.refine_threshold = 0.999;
     smooth.amr.derefine_threshold = 0.99;
-    Step merge(smooth,f.material,f.model);
+    test::Probe merge(smooth,f.material,f.model);
     auto before = f.integral();
     require(merge.initial_pass(f.mesh) && merge.statistics().coarsened==1,"coarsening missing");
     const double restrict_error = roundtrip(before,f.integral());
@@ -251,6 +252,39 @@ void heat_transfers()
     require(roundtrip(initial,f.integral())<1e-11,"heat coarsening imbalance");
 }
 
+// Reuse all scratch after a failed topology change, once before and once
+// after device migration. A clean twin detects stray candidate data, not
+// just changes immediately visible in the published slot.
+void retry_after_growth(bool prepare)
+{
+    for (const bool heat : {false,true}) {
+        for (auto hook : {Checkpoint::Migration,Checkpoint::Activated}) {
+            Line a(6,1,heat), b(6,1,heat);
+            const auto pulse=[](Ideal gas,int block,int k) {
+                const bool peak=block==0 && k>=5 && k<10;
+                return gas.primitive(peak ? 2.0 : 1.0,.2*c,0,0,.25*c2);
+            };
+            a.fill(pulse);
+            b.fill(pulse);
+            a.inject(hook);
+            for (bool adapt : {false,true,false}) {
+                // On a direct retry, a must gather from accepted state
+                // again. The clean twin may reuse its Courant gather.
+                const double dt=b.step.courant(b.mesh,.1);
+                if (prepare) require(dt==a.step.courant(a.mesh,.1),"retry changed CFL");
+                a.step.advance(a.mesh,dt,adapt);
+                b.step.advance(b.mesh,dt,adapt);
+                const auto x=a.values(), y=b.values();
+                require(x.size()==y.size() && !std::memcmp(x.data(),y.data(),x.size()*sizeof(SrConserved))
+                        && a.heat()==b.heat(),"failed regrid affected subsequent evolution");
+                require(a.step.statistics().faces==b.step.statistics().faces &&
+                        a.step.statistics().regrids==b.step.statistics().regrids,"retry changed counts");
+            }
+            require(a.step.statistics().interfaces>0,"missing 2:1 periodic join");
+        }
+    }
+}
+
 void slopes()
 {
     using arch::dispatch::LimiterId;
@@ -285,8 +319,11 @@ void slopes()
 
 int main()
 {
+    if (!arch::srhd::test::available()) return 77;
     identical_partition();
     transfers();
     heat_transfers();
+    retry_after_growth(true);
+    retry_after_growth(false);
     slopes();
 }

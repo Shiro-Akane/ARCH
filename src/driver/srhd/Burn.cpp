@@ -33,14 +33,12 @@ void Step::burn(amr::AMRControl& mesh,double dt,bool first,const Inspection& ins
                         << "). Review dt_max, smallt, EOS bounds and ODE tolerances.";
                 throw std::domain_error(message.str());
             }
-            if (cfg_.physics.burn.burn_macro_rollback && result.dt_limit < 0.5*dt)
-                throw std::domain_error("SRHD reaction exceeded enucDtFactor. Reduce dt_max.");
-            if (!result.composition.valid() || !std::isfinite(result.release))
+            const double diagnostic=diagnostic_rate(first,first ? 0 : input.enuc(i),result.release,dt);
+            if (!accept_reaction(result,cfg_.physics.burn.burn_macro_rollback,dt,diagnostic)) {
+                if (cfg_.physics.burn.burn_macro_rollback && result.dt_limit<0.5*dt)
+                    throw std::domain_error("SRHD reaction exceeded enucDtFactor. Reduce dt_max.");
                 throw std::domain_error("SRHD reaction returned invalid composition or energy.");
-            // ENUC is a diagnostic per fixed baryon mass per coordinate second.
-            // Store the first integrated half temporarily, never a source to tau.
-            const double diagnostic = first ? result.release : (input.enuc(i)+result.release)/dt;
-            if (!std::isfinite(diagnostic)) throw std::domain_error("Nonfinite SRHD ENUC.");
+            }
             (void)material_.recover(u,result.composition,result.Q);
             if (heat_) heat_->blocks.at(id).at(&amr::Block::state_scratch,k-g.Is())=result.Q;
             output.store(i,u);

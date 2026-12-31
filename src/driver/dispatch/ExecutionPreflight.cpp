@@ -151,8 +151,9 @@ ExecutionPreflight ResolveExecutionPreflight(
     startup_order.record(StartupEvent::RequirementsBuilt);
 
     const RuntimeProbeResult probe = probe_runtime_native({
-        parsed_plan.value.hydro_model == HydroModelId::Srhd ? ComputeBackend::Cpu : requested_backend.value,
-        static_cast<bool>(ARCH_CUDA_BUILD_ENABLED),
+        requested_backend.value,
+        static_cast<bool>(ARCH_CUDA_BUILD_ENABLED)
+            && (parsed_plan.value.hydro_model != HydroModelId::Srhd || srhd_cuda_available()),
         effective.execution.cuda_device,
         cuda_candidate.value.linear_solver == LinearSolverId::CuDss
             && policy_cuda_supported<LinearSolverPolicies>(LinearSolverId::CuDss)});

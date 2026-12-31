@@ -96,20 +96,20 @@ def identity(out):
                 source["species_names"][...].tolist(),effective(record))
 
 
-def selection(exe, out, text, model):
+def selection(exe, out, text, model, backend):
     root = out.parents[1]
-    prepared = metadata(exe, root, text, case=BURN)
-    auto = metadata(exe, root, set_params(text,compute_backend="auto"), case=BURN)
+    prepared = metadata(exe, root, text, case=BURN, backend=backend)
+    auto = metadata(exe, root, text, case=BURN, backend="auto")
     final = plan(out)
     assert prepared["hydroModel"] == final["hydro_model"] == model
-    assert prepared["resolvedBackend"] == final["resolved"] == "cpu"
+    assert prepared["resolvedBackend"] == final["resolved"] == backend
     assert prepared["linearSolver"] == final["linear"] == "denselu"
     assert final["network"] == "aprox13" and final["eos"] == "helmholtz" and final["ode"] == "be_nr"
     assert prepared["diffusionIntegrator"] == final["diffusion"]
     assert auto["hydroModel"] == model and auto["requestedBackend"] == "auto"
     if model == "srhd":
         assert final["diffusion"] == "sr_heat_rk2" and prepared["heatRelaxationSeconds"] == 2.5e-12
-        assert auto["resolvedBackend"] == "cpu" and "SRHD" in auto["fallbackReason"]
+        assert auto["resolvedBackend"] == "cuda" or auto["fallbackReason"]
     else:
         assert final["diffusion"] == "rkl2" and "heatRelaxationSeconds" not in prepared
         assert auto["resolvedBackend"] == "cuda" or auto["fallbackReason"]
@@ -118,9 +118,9 @@ def selection(exe, out, text, model):
     return prepared
 
 
-def compare_plans(exe, newton, sr):
-    before = selection(exe,newton,TEXT,"newtonian")
-    after = selection(exe,sr,SR,"srhd")
+def compare_plans(exe, newton, sr, backend="cpu"):
+    before = selection(exe,newton,TEXT,"newtonian",backend)
+    after = selection(exe,sr,SR,"srhd",backend)
 
     def diff(a,b):
         return {k for k in a.keys() | b.keys() if a.get(k) != b.get(k)}

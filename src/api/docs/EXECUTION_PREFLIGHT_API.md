@@ -45,6 +45,7 @@ stdin 上限为 1 MiB；单个 JSON 响应上限为 8 MiB。正常完成返回 0
 | 错误代码 | `parameterKey` | `remediation.option` 或排查方向 |
 | --- | --- | --- |
 | `CUDA_NOT_BUILT` | `compute_backend` | `ARCH_ENABLE_CUDA` |
+| `SRHD_CUDA_NOT_BUILT` | `compute_backend` | `ARCH_ENABLE_SRHD_CUDA`，同时要求 `ARCH_ENABLE_CUDA=ON` 和 `ARCH_HYDRO_MODELS=SRHD` 或 `BOTH`。完整命令见英文消息 |
 | `KLU_NOT_BUILT` | `linear_solver` | `ARCH_ENABLE_KLU` |
 | `CUDSS_NOT_BUILT` | `linear_solver` | `ARCH_ENABLE_CUDSS`，另需安装匹配的 cuDSS 并配置 `CUDSS_ROOT` |
 | `CUDA_RUNTIME_UNAVAILABLE` | `cuda_device` | 驱动、可见设备与设备序号 |

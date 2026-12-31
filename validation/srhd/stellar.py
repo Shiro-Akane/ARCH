@@ -9,7 +9,7 @@ import numpy as np
 
 from amr import CONSERVE, layout, primitives
 from reaction import A, B, MEV, N_A, TABLE
-from runtime import C, ROOT, latest, metadata, run, same, set_params
+from runtime import C, ROOT, device_control, latest, metadata, run, same, set_params
 
 BURN = (ROOT / "simulation/BurnGradient/SrBurn.par").read_text()
 SOURCE = set_params(BURN, eos_table_path=TABLE)
@@ -19,7 +19,7 @@ SPECIES = ("he4", "c12", "o16", "ne20", "mg24", "si28", "s32", "ar36",
 
 def summary(target, *, working_directory=None):
     text = ((working_directory or target.parent) / "stdout.log").read_text()
-    stats = dict(re.findall(r"(\w+)=([+-]?[\d.]+(?:e[+-]?\d+)?)", text.split("[SRHD] faces=")[-1]))
+    stats = dict(re.findall(r"(\w+)=([+-]?[\d.]+(?:e[+-]?\d+)?)", text.partition("[SRHD] ")[2]))
     assert "repairs=0" in text
     return {k: float(v) for k, v in stats.items()}
 
@@ -135,10 +135,10 @@ def main(root, exes):
     assert summary(frozen)["accepted_substeps"]==0
     assert all(h[1:]==(5,0) for h in check_integrals(frozen,5))
     corrupt(active,root,exe)
+    device_control(exe, root, SOURCE, "BurnGradient")
     for i,(params, reason) in enumerate([
         (dict(use_nse="true", nseDensThreshold=1e6, nseTempThreshold=5e9),"use_nse"),
         (dict(ode_solver="BD"),"BE_NR"),
-        (dict(compute_backend="cuda"),"CPU"),
         (dict(use_shock_burn_limiter="true"),"shock"),
     ]):
         run_burn(exe,root / f"negative-{i}",set_params(SOURCE, **params),expect_error=reason)

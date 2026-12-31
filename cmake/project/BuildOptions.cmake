@@ -69,6 +69,16 @@ set(ARCH_CUSTOM_NETWORK_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/src/physics/network/cu
 # This seam is deliberately opt-in: a normal CPU configure must neither enable
 # CUDA nor discover a toolkit or nvcc.
 option(ARCH_ENABLE_CUDA "Build the CUDA execution backend and focused validation targets" OFF)
+option(ARCH_ENABLE_SRHD_CUDA "Include the SRHD device solver when CUDA and SRHD are selected" ON)
+set(ARCH_BUILD_SRHD_CUDA 0)
+if(ARCH_ENABLE_CUDA AND ARCH_HAS_SRHD)
+    if(ARCH_ENABLE_SRHD_CUDA)
+        set(ARCH_BUILD_SRHD_CUDA 1)
+    elseif(NOT ARCH_HAS_NEWTONIAN)
+        message(FATAL_ERROR "No CUDA model selected. Set -DARCH_ENABLE_SRHD_CUDA=ON for SRHD "
+            "or set -DARCH_ENABLE_CUDA=OFF for a CPU build.")
+    endif()
+endif()
 if(MSVC AND ARCH_ENABLE_CUDA)
     # The common backend explicitly links CUDA::cudart. Match that shared
     # runtime on every native target instead of also adding cudart_static via
@@ -88,6 +98,10 @@ option(ARCH_ENABLE_CUDSS "Discover cuDSS for the CUDA sparse solver" ON)
 option(ARCH_REQUIRE_CUDSS "Require cuDSS and GPU sparse validation for qualification builds" OFF)
 if(ARCH_REQUIRE_CUDSS AND (NOT ARCH_ENABLE_CUDA OR NOT ARCH_ENABLE_CUDSS))
     message(FATAL_ERROR "ARCH_REQUIRE_CUDSS requires ARCH_ENABLE_CUDA=ON and ARCH_ENABLE_CUDSS=ON")
+endif()
+if(ARCH_REQUIRE_CUDSS AND NOT ARCH_HAS_NEWTONIAN)
+    message(FATAL_ERROR "cuDSS requires a Newtonian CUDA model. Set -DARCH_HYDRO_MODELS=BOTH "
+        "or disable ARCH_REQUIRE_CUDSS for SRHD with DenseLU.")
 endif()
 set(CUDSS_ROOT "" CACHE PATH "Optional cuDSS installation prefix")
 

@@ -136,6 +136,15 @@ def snia(root, exe):
 def plot_negatives(root, active, inactive):
     """Keep corrupted Studio inputs separate from the scientific output."""
     root.mkdir()
+    # The resolved backend must both be recognized and agree with the
+    # immutable plan, even for otherwise complete SRHD publications.
+    for name, backend in (("unknown-backend", "other"), ("wrong-backend", "cuda")):
+        path = root / (name + ".h5")
+        shutil.copyfile(latest(active, "plt"), path)
+        with h5py.File(path, "r+") as plot:
+            identity = plot["SourceIdentity"]
+            assert identity.attrs["resolved_backend"] == "cpu"
+            identity.attrs["resolved_backend"] = backend
     for name,field,key,value in (
         ("unit","QHEAT","unit","erg/g/s"),
         ("basis","KAPPA","basis","cartesian"),

@@ -4,8 +4,7 @@
 #include <algorithm>
 #include <sstream>
 #include "physics/eos/HelmEos.h"
-#include "numerics/srhd/Reaction.h"
-#include "numerics/srhd/HeatMixture.h"
+#include "numerics/srhd/ReactionStep.h"
 #include <stdexcept>
 #include "amr/AMRControl.h"
 #include "core/config/ConfigValidation.h"
@@ -14,10 +13,9 @@
 namespace arch::srhd {
 
 Material::Material(const SimConfig& config, const SpeciesManager& species, const HelmEosHostView* table)
-    : transport(DiffFlux::make_diffusion_config_view(config)),
-      relaxation(config.physics.diffusion.sr_heat_relaxation_time),
-      helm(table), minimum_density(config.numerics.sml_rho), minimum_energy(config.numerics.min_eint),
-      maximum_energy(config.numerics.max_eint)
+    : Parameters{{},DiffFlux::make_diffusion_config_view(config),
+                 config.physics.diffusion.sr_heat_relaxation_time,config.numerics.sml_rho,
+                 config.numerics.min_eint,config.numerics.max_eint}, helm(table)
 {
     if (conducting() && (!(relaxation>0) || !std::isfinite(relaxation)
         || !transport.use_thermal_diffusion || transport.use_species_diffusion || transport.use_viscous_diffusion))
@@ -79,46 +77,36 @@ SrPrimitive Material::initial(const PrimitiveData& data, double x, const Fractio
     return result.point;
 }
 
+static Medium<HelmEosHostView> closure(const Material& m)
+{
+    return {m,m.helm};
+}
+
 Recovery Material::face(const SrPrimitive& v, const Fractions& x) const
 {
-    if (helm) return Stellar<HelmEosHostView>{*helm}.from_pressure(v,x);
-    return gas.primitive(v.rho,v.vx,v.vy,v.vz,v.pressure);
+    return closure(*this).face(v,x);
 }
 
 ReactionResult Material::reaction(SrConserved u,const Fractions& x,double dt,
                                    const BurnConfigView& cfg,BurnWorkspace& workspace,double Q) const
 {
     if (!helm) throw std::logic_error("SRHD reaction requires a Helmholtz table binding.");
-    const Stellar<HelmEosHostView> eos{*helm};
-    if (conducting()) return react(ReactingHeat<HelmEosHostView>{eos,transport,relaxation},
-                                   u,x,dt,cfg,workspace,Q);
-    return react(eos,u,x,dt,cfg,workspace);
+    return half_reaction(closure(*this),u,x,dt,cfg,workspace,Q);
 }
 
 HeatMaterial Material::coefficients(const SrPrimitive& v, const Fractions& x) const
 {
-    return helm ? stellar_heat(Stellar<HelmEosHostView>{*helm},v,x,transport)
-                : ideal_heat(v,gas.cv,transport);
+    return closure(*this).coefficients(v,x);
 }
 
 Recovery Material::try_recover(SrConserved u, const Fractions& x, double Q) const
 {
-    if (!conducting() && Q!=0) return {{},Failure::transport};
-    auto result = helm ? Stellar<HelmEosHostView>{*helm}.recover(u,x,Q)
-                       : conducting() ? recover_ideal_heat(gas,u,Q) : gas.recover(u);
-    if (result && conducting()) {
-        HeatPoint heat;
-        if (!heat.prepare(result.point,Q,coefficients(result.point,x),relaxation))
-            result.failure = Failure::transport;
-    }
-    if (result && !within_limits(result.point))
-        result.failure = Failure::limits;
-    return result;
+    return closure(*this).try_recover(u,x,Q);
 }
 
-SrPrimitive Material::recover(SrConserved u, const Fractions& x,double Q) const
+SrPrimitive Material::recover(SrConserved u, const Fractions& x, double Q, HeatSample* sample) const
 {
-    const auto result = try_recover(u,x,Q);
+    const auto result = closure(*this).try_recover(u,x,Q,sample);
     if (result.failure == Failure::transport)
         throw std::domain_error("SRHD heat transport requires zero transverse velocity, positive conductivity "
             "and separated subluminal modes. Check sr_heat_relaxation_time (s), the material and Q.");

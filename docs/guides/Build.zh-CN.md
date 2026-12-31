@@ -322,7 +322,7 @@ Windows 换成对应 profile 和构建目录。`ARCH_REQUIRE_CUDSS=ON` 会让缺
 
 ### 流体模型与分段编译
 
-默认值 `-DARCH_HYDRO_MODELS=NEWTONIAN` 保留原有 CPU 或 CUDA 编译方式。只编译 SRHD 的 CPU 程序用 `-DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_CUDA=OFF`。需要运行时用 `hydro_model` 切换时选 `-DARCH_HYDRO_MODELS=BOTH`。CMake 的模型名区分大小写。牛顿流体可继续独立选择 KLU 和自定义反应网络。
+默认值 `-DARCH_HYDRO_MODELS=NEWTONIAN` 保留原有 CPU 或 CUDA 编译方式。只编译 SRHD 的 CPU 程序用 `-DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_CUDA=OFF`。需要运行时用 `hydro_model` 切换时选 `-DARCH_HYDRO_MODELS=BOTH`。CMake 的模型名区分大小写。牛顿流体可继续独立选择 KLU 和自定义反应网络。当前 SRHD 燃烧用 DenseLU。只需要它时可在配置命令中加 `-DARCH_ENABLE_KLU=OFF`，省去 KLU 编译。将来需要 SparseKLU 时，在同一目录配置 `-DARCH_HYDRO_MODELS=BOTH -DARCH_ENABLE_KLU=ON` 并重新构建。预设会显式开启 KLU，使用预设重新配置时请保留你需要的覆盖项。
 
 后续需要增加一个求解器时，换用相应选项重新配置同一目录，重新构建 ARCH 即可。下面以已完成准备的 Linux Core 目录为例，演示分段编译。
 
@@ -345,7 +345,19 @@ sed 's/^hydro_model = newtonian$/hydro_model = srhd/' "$input" |
   build/linux-core/bin/ARCH --check-run BurnGradient --config-stdin
 ```
 
-两次预检分别返回 `rkl2` 和 `sr_heat_rk2`，均不创建运行目录。物理适用条件和初态要求见[切换流体模型](../Reference.zh-CN.md#切换流体模型)。BOTH 程序即使含 CUDA，SRHD 仍使用 CPU。
+两次预检分别返回 `rkl2` 和 `sr_heat_rk2`，均不创建运行目录。物理适用条件和初态要求见[切换流体模型](../Reference.zh-CN.md#切换流体模型)。使用 GPU 时先在独立工具链目录准备对应 CUDA 预设。启用 CUDA 后，缺省的 `ARCH_ENABLE_SRHD_CUDA=ON` 只在选择 SRHD 或 BOTH 时加入 SRHD 设备求解器。牛顿要用 CUDA 而 SRHD 暂时只要 CPU 时，选择 `BOTH` 并设 `-DARCH_ENABLE_SRHD_CUDA=OFF`。只需 CPU 版 SRHD 时使用 `-DARCH_ENABLE_CUDA=OFF`。
+
+例如已准备好 `linux-core-with-cuda` 后，可以先编译 SRHD 设备对象，稍后再完成程序。
+
+```bash
+cmake --preset linux-core-with-cuda -DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_SRHD_CUDA=ON
+cmake --build build/linux-core-with-cuda --target arch_cuda_srhd
+cmake --build build/linux-core-with-cuda --target ARCH
+```
+
+中间一步可选，包含两个 CUDA 单元、三个宿主适配单元及必需的 EOS 支持对象。最后用 `--list-cases` 和 `--check-run` 核对实际链接的程序。在已有的牛顿 CUDA 目录增编 SRHD 时，把第一条命令中的集合改为 `BOTH` 并沿用原目录。切换编译器、SDK 或后端时单独准备目录。Windows 换成对应预设和 `ARCH.exe`。
+
+若要复核编译清单，配置时增加 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`，完成 Ninja 构建后执行 `python validation/srhd/build_graph.py build/linux-core-with-cuda SRHD --srhd-cuda`。模型集合填实际选择。预期不含 SRHD 设备求解器时去掉 `--srhd-cuda`。
 
 ### 手工配置
 

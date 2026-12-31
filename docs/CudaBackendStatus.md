@@ -15,6 +15,13 @@ features and Studio workflow, with newer support that may still have instability
 or bugs. Follow the adjacent platform instructions in [Build](guides/Build.md#cuda-build),
 and see [platform support](releases/PlatformSupport.md) for tested toolchains.
 
+On the `physics/srhd` branch, the optional [SRHD device solver](development/SrhdCudaAcceptance.zh-CN.md)
+supports the [qualified 1D Cartesian inputs](Reference.md#switching-fluid-models).
+It has separate storage and shares numerical operations with CPU SRHD.
+The tables and performance recommendations below describe Newtonian runs.
+See [staged compilation](guides/Build.md#hydrodynamics-and-staged-compilation)
+to include either model, both models or SRHD on CPU alongside Newtonian CUDA.
+
 ## Shared functional scope
 
 | Facility | Implementation scope |

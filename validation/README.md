@@ -22,7 +22,7 @@ The periodic entropy wave has exact translated finite-volume cell averages at $t
 
 ## Special relativistic hydrodynamics
 
-The [CPU qualification](../docs/development/SrhdCpuAcceptance.zh-CN.md) covers ideal gas dynamics, conservative mesh transfers and stellar reactions. For one-dimensional heat transport, see the [independent references and error budgets](../docs/development/SrhdHeatConduction.zh-CN.md). Run the [model switch checks](../docs/development/SrhdSwitchAcceptance.zh-CN.md) to exercise BurnGradient, same-model restarts and Studio with real files. In a BOTH build, only the Newtonian solver can run on CUDA.
+The [CPU qualification](../docs/development/SrhdCpuAcceptance.zh-CN.md) covers ideal gas dynamics, conservative mesh transfers and stellar reactions. For one-dimensional heat transport, see the [independent references and error budgets](../docs/development/SrhdHeatConduction.zh-CN.md). Run the [model switch checks](../docs/development/SrhdSwitchAcceptance.zh-CN.md) to exercise BurnGradient, same-model restarts and Studio with real files. [CUDA qualification](../docs/development/SrhdCudaAcceptance.zh-CN.md) covers SRHD device execution, recovery, mesh transfers and CPU comparisons. With `CMAKE_EXPORT_COMPILE_COMMANDS=ON`, run `python validation/srhd/build_graph.py BUILD_DIR MODEL` after building ARCH. Replace MODEL with NEWTONIAN, SRHD or BOTH. Append `--srhd-cuda` when the executable must include the SRHD device solver.
 
 ## Diffusion
 

@@ -17,7 +17,7 @@ import {BuildError} from './buildRunner.ts';
 import {pathPreflight} from './pathPreflight.ts';
 import {validateRegistry} from '../src/host/workflowValidation.ts';
 import {validateConfigurationSchema,validateConfigurationInspection} from '../src/host/configurationValidation.ts';
-import {validateExecutionPreflight} from '../src/host/RunAdapter.ts';
+import {backendInputIssue,validateExecutionPreflight} from '../src/host/RunAdapter.ts';
 import type {ConfigReadResponse,FileFingerprint} from '../src/host/contracts.ts';
 import type {ConfigurationSchema} from '../src/host/configurationContracts.ts';
 import type {PrepareRunRequest,ConfirmRunRequest,RunPreparation,ExecutionPreflight} from '../src/host/runContracts.ts';
@@ -121,8 +121,8 @@ export class RunPreparationRunner {
    const checkpointPath=request.mode==='restart'?pathChecks.find(p=>p.key==='restart_file')?.resolvedPath??null:null;
    if(request.mode==='restart'&&!checkpointPath)issues.push('Restart checkpoint path is unavailable.');
    const backend=issues.length?null:await this.checkExecution(request.caseId,saved);
-   if(backend?.data&&backend.data.hydroModel!==inspection.parameters.find(p=>p.key==='hydro_model')?.resolvedValue)
-    throw new BuildError('The hydrodynamic model changed during preparation. Check the selected binary and prepare again.',409);
+   const mismatch=backendInputIssue(inspection,backend?.data??null);
+   if(mismatch)throw new BuildError(mismatch+' Check the selected binary and prepare again.',409);
    if(backend?.status==='error')for(const diagnostic of backend.diagnostics)
     if(diagnostic.severity==='error'){
      // RunControls presents these as text. A build option never authorizes a build.

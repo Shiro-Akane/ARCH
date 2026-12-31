@@ -22,11 +22,13 @@ test('build hints must match the missing capability and cannot enable an unimple
  const {backend}=await fixture();
  const check=(code:string,option:string,value='ON')=>validateExecutionPreflight({...backend,status:'error',data:null,
   diagnostics:[{severity:'error',code,message:'Missing capability',remediation:{option,value}}]},backend.identity);
- for(const feature of ['CUDA','KLU','CUDSS']){
+ for(const feature of ['CUDA','SRHD_CUDA','KLU','CUDSS']){
   const option='ARCH_ENABLE_'+feature;
   assert.equal(check(feature+'_NOT_BUILT',option).diagnostics[0].remediation?.option,option);
  }
  assert.throws(()=>check('CUDA_NOT_BUILT','ARCH_ENABLE_KLU'));
+ assert.throws(()=>check('SRHD_CUDA_NOT_BUILT','ARCH_ENABLE_CUDA'));
+ assert.throws(()=>check('CUDA_RUNTIME_UNAVAILABLE','ARCH_ENABLE_SRHD_CUDA'));
  assert.throws(()=>check('CUDSS_NOT_BUILT','ARCH_ENABLE_CUDSS','OFF'));
  assert.throws(()=>check('HYDRO_MODEL_NOT_IMPLEMENTED','ARCH_ENABLE_SRHD'));
  assert.throws(()=>check('CUDA_RUNTIME_UNAVAILABLE','ARCH_ENABLE_CUDA'));
@@ -79,9 +81,18 @@ test('model-aware preflight must agree with inspection, including missing identi
   Object.assign(heat.backend.data,{diffusionIntegrator,heatRelaxationSeconds:undefined});
   assert.throws(()=>validateRunPreparation(heat,expected),/selection/);
  }
- const bad=reply('srhd');
- Object.assign(bad.backend.data,{requestedBackend:'cuda',resolvedBackend:'cuda'});
- assert.throws(()=>validateRunPreparation(bad,expected),/selection/);
+ const device=reply('srhd');
+ const selected=good.inspection.parameters.find((p:{key:string})=>p.key==='compute_backend');
+ Object.assign(device.backend.data,{requestedBackend:'cuda',resolvedBackend:'cuda'});
+ assert.throws(()=>validateRunPreparation(device,expected),/selection/);
+ for(const requestedBackend of ['cuda','auto']){
+  selected.resolvedValue=requestedBackend;
+  Object.assign(device.backend.data,{requestedBackend,diffusionIntegrator:'sr_heat_rk2',heatRelaxationSeconds:1e-11});
+  assert.equal(validateRunPreparation(device,expected).backend?.data?.resolvedBackend,'cuda');
+ }
+ Object.assign(device.backend.data,{linearSolver:'cudss'});
+ assert.throws(()=>validateRunPreparation(device,expected),/selection/);
+ selected.resolvedValue='cpu';
  assert.throws(()=>validateRunPreparation(reply('grhd'),expected),/selection/);
  assert.throws(()=>validateRunPreparation(reply('newtonian'),expected),/hydrodynamic model/);
 });

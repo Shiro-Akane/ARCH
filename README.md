@@ -16,6 +16,8 @@ Linux, including WSL2, is the recommended platform for scientific work. Native W
 
 For a first calculation, build the CPU program. The Sod example runs on an ordinary computer with no GPU or external physics tables. Follow the instructions for your operating system. The three CMake commands prepare the libraries, configure the build, then compile ARCH. The first build may take a while to download and compile dependencies.
 
+New builds default to Newtonian hydrodynamics. On the `physics/srhd` branch, use `--branch physics/srhd` in the clone step below and add `-DARCH_HYDRO_MODELS=BOTH` to the configure step to include the [1D Cartesian SRHD examples](docs/Reference.md#switching-fluid-models). For SRHD alone, see [staged compilation](docs/guides/Build.md#hydrodynamics-and-staged-compilation). Sod needs the Newtonian solver.
+
 ### Linux or WSL2
 
 On Ubuntu 24.04, open a Linux terminal and install the build tools:

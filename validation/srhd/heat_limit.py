@@ -10,7 +10,7 @@ from scipy.linalg import expm
 from amr import primitives
 from heat import AMP, GAMMA, wave
 from heat_math import pencil
-from runtime import C, latest, metadata, run, set_params
+from runtime import BACKEND, C, latest, metadata, run, set_params
 from stellar import summary
 
 
@@ -38,7 +38,7 @@ def numerical(root, exe, eps, text, sr):
     name = "srhd" if sr else "newtonian"
     out = run(exe, root/f"{name}-{eps}", text)
     plan = metadata(exe,root,text)
-    assert plan["hydroModel"] == name and plan["resolvedBackend"] == "cpu"
+    assert plan["hydroModel"] == name and plan["resolvedBackend"] == BACKEND
     assert plan["diffusionIntegrator"] == ("sr_heat_rk2" if sr else "rkl2")
     if sr:
         stats = summary(out)

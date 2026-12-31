@@ -10,7 +10,7 @@ add_test(NAME srhd_convergence COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/validation/srhd/ideal.py" $<TARGET_FILE:arch_srhd_line>)
 add_test(NAME srhd_execution COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/srhd/test_execution.py"
-    $<TARGET_FILE:ARCH> "${CMAKE_CURRENT_SOURCE_DIR}/simulation/SrWave/SrWave.par" "${ARCH_HYDRO_MODELS}")
+    $<TARGET_FILE:ARCH> "${CMAKE_CURRENT_SOURCE_DIR}/simulation/SrWave/SrWave.par" "${ARCH_HYDRO_MODELS}" "${ARCH_BUILD_SRHD_CUDA}")
 set_tests_properties(srhd_execution PROPERTIES TIMEOUT 180)
 add_test(NAME srhd_exact_reference COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/validation/srhd/exact_riemann.py")

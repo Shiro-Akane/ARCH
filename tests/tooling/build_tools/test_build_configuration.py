@@ -85,6 +85,48 @@ class HydroBuildTests(unittest.TestCase):
         os.name == "posix" and all(shutil.which(tool) for tool in ("cmake", "ninja", "c++")),
         "POSIX C++, CMake and Ninja are required",
     )
+    def test_reconfigure_selected_equations_in_one_directory(self):
+        # Follow the ARCH link target, not dormant rules from a previous model.
+        # build_graph.py also checks the full compile database and CLI.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for folder in ("cmake", "src", "include", "simulation"):
+                (root / folder).symlink_to(ROOT / folder, target_is_directory=True)
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.22)\n"
+                "include(cmake/project/HydroModels.cmake)\n"
+                "project(Equations LANGUAGES CXX)\n"
+                "set(ARCH_CUSTOM_NETWORK_ROOT \"${CMAKE_CURRENT_SOURCE_DIR}/src/physics/network/custom\")\n"
+                "set(ARCH_BUILD_SRHD_CUDA 0)\n"
+                "include(cmake/project/Application.cmake)\n")
+            build = root / "build"
+            for mode in ("NEWTONIAN", "BOTH", "SRHD", "BOTH", "NEWTONIAN"):
+                with self.subTest(mode=mode):
+                    config = subprocess.run(
+                        ["cmake", "-S", str(root), "-B", str(build), "-G", "Ninja",
+                         "-DARCH_HYDRO_MODELS=" + mode], text=True, capture_output=True, timeout=60)
+                    self.assertEqual(config.returncode, 0, config.stdout + config.stderr)
+                    graph = subprocess.check_output(
+                        ["ninja", "-C", str(build), "-t", "commands", "ARCH"], text=True, timeout=30)
+                    newtonian, srhd = mode != "SRHD", mode != "NEWTONIAN"
+                    for path in ("src/driver/dispatch/bindings/DispatchHydro.cpp",
+                                 "src/numerics/elliptic/CartesianPoisson.cpp", "simulation/Sod/Sod.cpp"):
+                        self.assertEqual(path in graph, newtonian, path)
+                    for path in ("src/driver/srhd/Evolution.cpp", "src/io/srhd/Checkpoint.cpp",
+                                 "simulation/SrWave/SrWave.cpp"):
+                        self.assertEqual(path in graph, srhd, path)
+                    self.assertIn("simulation/BurnGradient/BurnGradient.cpp", graph)
+                    for flag, value, count in (("NEWTONIAN", newtonian, 4), ("SRHD", srhd, 4),
+                                               ("SRHD_CUDA", False, 2 if srhd else 0)):
+                        prefix = "-DARCH_REGISTER_" + flag + "="
+                        self.assertEqual(graph.count(prefix), count, flag)
+                        self.assertEqual(graph.count(prefix + str(int(value))), count, flag)
+                    self.assertNotIn("/cuda/srhd/", graph)
+
+    @unittest.skipUnless(
+        os.name == "posix" and all(shutil.which(tool) for tool in ("cmake", "ninja", "c++")),
+        "POSIX C++, CMake and Ninja are required",
+    )
     def test_case_uses_selected_network_ids_without_private_headers(self):
         # Compile one probe with the real case target's include and definition
         # contract. Selection changes in-place, including an empty registry.

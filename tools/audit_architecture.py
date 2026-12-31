@@ -9,6 +9,8 @@ import sys
 
 
 _CUDA_DEVICE_OBJECT_SOURCES = {
+    "arch_cuda_srhd_transport": "src/cuda/srhd/transport.cu",
+    "arch_cuda_srhd_reaction": "src/cuda/srhd/reaction.cu",
     "arch_cuda_gravity_execution": "src/cuda/runtime/gravity/cudagravityexecution.cu",
     "arch_cuda_backend_burn_ideal":
         "src/cuda/runtime/burn/routes/cudabackendburnideal.cu",
@@ -80,6 +82,9 @@ _CUDA_HYDRO_FLUX_FAMILY_PAIRS = {
 }
 
 _CUDA_HOST_OBJECT_SPECS = {
+    "arch_cuda_srhd_step": ("src/cuda/srhd/devicestep.cpp", "-g1"),
+    "arch_cuda_srhd_transfer": ("src/cuda/srhd/transfer.cpp", "-g1"),
+    "arch_cuda_srhd_regrid": ("src/cuda/srhd/regrid.cpp", "-g1"),
     "arch_cuda_gravity_control": ("src/cuda/runtime/gravity/cudabackendgravity.cpp", "-g1"),
     "arch_cuda_backend_eos_utils": (
         "src/cuda/microphysics/eos/device_eos_owner_utils.cpp", "-g0"),

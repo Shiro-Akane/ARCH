@@ -213,7 +213,7 @@ function sourceEvidence(file:InstanceType<typeof h5.File>){
    throw Error('Invalid SRHD heat relaxation time or transport selection.');
   if(model==='srhd'){
    if(!file.attrs.hydro_model||scalar(file,'dim')!==1||scalar(file,'geometry')!=='cartesian'||
-      scalar(file,'energy_reference')!=='total-minus-D-c2'||read('resolved_backend')!=='cpu')
+      scalar(file,'energy_reference')!=='total-minus-D-c2')
     throw Error('Invalid hydrodynamic model or missing SRHD layout identity.');
    const data=group(file,'Data');
    if(heat){

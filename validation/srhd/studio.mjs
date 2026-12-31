@@ -1,4 +1,6 @@
-/** Run after switch.py with Node 24 and Studio dependencies installed. */
+/** Run with Node 24 and Studio dependencies after switch.py. Supply the
+ * completed switch_devices.py output as the second root to audit CUDA.
+ */
 import assert from 'node:assert/strict';
 import {readdir} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
@@ -7,8 +9,8 @@ import {validatePlotfileAudit} from '../../studio/src/host/plotfileAudit.ts';
 import {PROTOCOL_VERSION} from '../../studio/src/host/contracts.ts';
 
 const root = resolve(process.argv[2]);
-for (const lane of ['newtonian','srhd','newtonian-again']) {
-    const dir = join(root,lane,'output','model_switch');
+async function auditLane(base, lane, backend, sr) {
+    const dir = join(base,lane,'output','model_switch');
     const files = (await readdir(dir)).filter(name=>name.endsWith('.h5') && name.includes('_plt_')).sort();
     assert.equal(files.length,3);
     for (const [i,relativePath] of files.entries()) {
@@ -20,7 +22,7 @@ for (const lane of ['newtonian','srhd','newtonian-again']) {
         assert.equal(audit.scientificIdentity.case,'BurnGradient');
         assert.equal(audit.time,i*5e-11);
         assert.equal(audit.renderEligible,true);
-        const sr = lane==='srhd';
+        assert.equal(audit.candidateSourceIdentity.resolvedBackend,backend);
         const fields = new Map(metadata.fields.map(f=>[f.name,f]));
         for (const [name,unit] of [['QHEAT','erg/cm^2/s'],['KAPPA','erg/cm/s/K']]) {
             assert.equal(fields.has(name),sr);
@@ -43,7 +45,16 @@ for (const lane of ['newtonian','srhd','newtonian-again']) {
     }
 }
 
+for (const lane of ['newtonian','srhd','newtonian-again'])
+    await auditLane(root,lane,'cpu',lane==='srhd');
+if (process.argv[3]) {
+    const device = resolve(process.argv[3]);
+    for (const lane of ['cuda','sr-device','sr-device-only','newtonian-again'])
+        await auditLane(device,lane,'cuda',lane.startsWith('sr-'));
+}
 for (const [name,reason] of [
+    ['unknown-backend',/Invalid formal source evidence/],
+    ['wrong-backend',/Contradictory formal runtime identity/],
     ['unit',/declaration for QHEAT/],
     ['basis',/declaration for KAPPA/],
     ['averaging',/declaration for QHEAT/],

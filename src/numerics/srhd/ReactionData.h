@@ -25,4 +25,17 @@ struct ReactionResult {
     }
 };
 
+// The first half stores an integrated specific energy. The second half
+// publishes energy per baryon mass per coordinate second.
+ARCH_INLINE double diagnostic_rate(bool first, double opening, double release, double dt)
+{
+    return first ? release : (opening+release)/dt;
+}
+
+ARCH_INLINE bool accept_reaction(const ReactionResult& result, bool rollback, double dt, double rate)
+{
+    return (!rollback || result.dt_limit>=0.5*dt) && result.composition.valid()
+        && math::isfinite(result.release) && math::isfinite(rate);
+}
+
 } // namespace arch::srhd

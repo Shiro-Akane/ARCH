@@ -47,7 +47,7 @@ def layout(file, roots):
 def statistics(target):
     log = (target.parent / "stdout.log").read_text()
     assert "repairs=0" in log
-    return {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", log.split("[SRHD] faces=")[-1].splitlines()[0])}
+    return {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", log.partition("[SRHD] ")[2].splitlines()[0])}
 
 
 def drift(target, roots, fields=CONSERVE):

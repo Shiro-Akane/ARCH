@@ -4,7 +4,7 @@ Start with the [implementation ownership map](ImplementationOwnership.md). CPU a
 
 ## Find the implementation
 
-The [SRHD implementation and acceptance plan](SrhdImplementationPlan.zh-CN.md) covers model selection, build isolation, resource-aware CUDA builds in phase 2.5, Newtonian regression checks and Studio volume rendering. For qualification results, start with [Newtonian state access](SrhdStateAcceptance.zh-CN.md), [CPU SRHD and stellar matter](SrhdCpuAcceptance.zh-CN.md) [heat conduction](SrhdHeatConduction.zh-CN.md), [switching models](SrhdSwitchAcceptance.zh-CN.md) and [build and runtime checks](SrhdBuildAcceptance.zh-CN.md).
+The [SRHD implementation and acceptance plan](SrhdImplementationPlan.zh-CN.md) covers model selection, build isolation, resource-aware CUDA builds in phase 2.5, Newtonian regression checks and Studio volume rendering. For qualification results, start with [Newtonian state access](SrhdStateAcceptance.zh-CN.md), [CPU SRHD and stellar matter](SrhdCpuAcceptance.zh-CN.md), [heat conduction](SrhdHeatConduction.zh-CN.md), [switching models](SrhdSwitchAcceptance.zh-CN.md), [build and runtime checks](SrhdBuildAcceptance.zh-CN.md) and [SRHD CUDA qualification](SrhdCudaAcceptance.zh-CN.md).
 
 | Area | Entry point | Relevant checks |
 | --- | --- | --- |
@@ -26,7 +26,7 @@ The changes based on [36babe080](https://github.com/Shiro-Akane/ARCH/commit/36ba
 
 ### Model selection and state on `physics/srhd`
 
-[ace6b48a8](https://github.com/Shiro-Akane/ARCH/commit/ace6b48a8) merged those main changes into this branch. The model registry, State contracts, CPU SRHD implementation and Studio volume rendering remain on this branch. Keep the scheduling and preflight changes when integrating. The [solver entry](../../src/driver/SolverDispatch.cpp) opens output for a fresh Newtonian run after preflight and checks a restart before opening output. An SRHD run validates its initial state or restart before opening output.
+[ace6b48a8](https://github.com/Shiro-Akane/ARCH/commit/ace6b48a8) merged those main changes into this branch. The model registry, State contracts, CPU and CUDA SRHD implementations and Studio volume rendering remain on this branch. Keep the scheduling and preflight changes when integrating. The [solver entry](../../src/driver/SolverDispatch.cpp) opens output for a fresh Newtonian run after preflight and checks a restart before opening output. An SRHD run validates its initial state or restart before opening output.
 
 ## Verify a change
 

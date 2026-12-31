@@ -320,7 +320,7 @@ REGISTER_PROBLEM("RuntimeName", setup_function, init_function);
 
 | 键 | 类型 | 缺项策略 | 契约 |
 | --- | --- | --- | --- |
-| `hydro_model` | string | 缺省 `newtonian` | 选择流体方程。CPU 算例 SrWave 需要含 `srhd` 的构建。用 `--check-run` 核对组合。重启文件只能沿用原模型。 |
+| `hydro_model` | string | 缺省 `newtonian` | 选择流体方程。算例 SrWave 需要含 `srhd` 的构建。用 `--check-run` 核对组合。重启文件只能沿用原模型。 |
 | `solver` | string | 必填 | `SW`、`VL`、`Roe`、`HLL`、`HLLC` |
 | `hll_wave_speed` | string | 条件必填：HLL/HLLC | HLL/HLLC 的 Roe–Glaister 或 `davis` 端点波速；其他通量拒绝非默认选择 |
 | `reconstruct` | string | 必填 | `pcm`、`donor_cell`、`muscl`、`plm`、`ppm` |
@@ -455,7 +455,7 @@ BE_NR 将非线性收敛与时间精度分开：Newton 修正量先满足 ODE �
 
 [ModelSwitch.par](../simulation/BurnGradient/ModelSwitch.par) 是为 [BOTH 构建](guides/Build.zh-CN.md#流体模型与分段编译)准备的完整双用输入。在源码根目录运行 `build/linux-core/bin/ARCH BurnGradient simulation/BurnGradient/ModelSwitch.par`。保存好第一轮输出目录，再只把 `hydro_model = newtonian` 改成 `hydro_model = srhd`，从初态重新运行。Helmholtz、aprox13、BE_NR、DenseLU、热传导和 ENUC 加密均保留。示例中的弛豫时间用于测试。实际模拟需要按材料物理确定本征弛豫时间。
 
-本阶段 SRHD 限单进程 CPU、一维 Cartesian、HLL 配 Davis 波速、RK2。理想气体使用 `SrWave`，恒星物质使用 `BurnOneZone` 或 `BurnGradient`。热传导要求纯纵向运动，信号速度与稳定性还要用真实局部状态检查。自引力、外引力、NSE、激波抑制、黏性和组分扩散尚未开放给 SRHD。牛顿输入可继续使用原有组合。`auto` 会报告后端选择及原因。显式请求 SRHD CUDA 时，程序会在写输出前报告错误。
+本阶段 SRHD 限单进程 CPU 或 CUDA、一维 Cartesian、HLL 配 Davis 波速、RK2。理想气体使用 `SrWave`，恒星物质使用 `BurnOneZone` 或 `BurnGradient`。热传导要求纯纵向运动，信号速度与稳定性还要用真实局部状态检查。自引力、外引力、NSE、激波抑制、黏性和组分扩散尚未开放给 SRHD。牛顿输入可继续使用原有组合。`compute_backend = auto` 优先选择可用的 CUDA 路径，选择 CPU 时记录原因。小网格可以指定 `compute_backend = cpu`。指定 `cuda` 后，缺少相应编译单元、物理组合不支持或没有可用设备时，均在写输出前报告错误。相同模型可在另一受支持后端另起进程续算。
 
 ### 扩散
 

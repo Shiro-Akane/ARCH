@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <cstddef>
 #include <type_traits>
 
 #include "core/policy/HydroModel.h"
@@ -64,6 +65,10 @@ public:
     Read read(const FluidState& slot, int cells) const;
     Read read(const FluidState&&, int) const = delete;
     Write write(FluidState& slot, int cells) const;
+
+    // One packed slab of active cell interiors. The owner passes the exact
+    // count for D,S,tau,ENUC,X, excluding any separately versioned heat plane.
+    template<class T> SrView<T> packed(T* base, std::size_t values, int cells) const;
 };
 
 } // namespace arch::srhd

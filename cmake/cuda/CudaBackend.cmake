@@ -20,7 +20,7 @@ set_property(SOURCE src/driver/dispatch/capability/RuntimeProbe.cpp APPEND PROPE
     COMPILE_DEFINITIONS "ARCH_CUDA_CODE_IMAGES=\"${arch_cuda_code_images}\""
                         "ARCH_CUDA_PTX_VERSION=${arch_cuda_ptx_version}")
 message(STATUS "[CUDA] Compiled code images: ${CMAKE_CUDA_ARCHITECTURES}")
-if(ARCH_ENABLE_CUDSS)
+if(ARCH_HAS_NEWTONIAN AND ARCH_ENABLE_CUDSS)
     list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/dependencies")
     find_package(CuDSS QUIET)
     set(arch_explicit_cudss_root FALSE)
@@ -191,59 +191,6 @@ function(arch_configure_cuda_backend_object target source)
     endif()
 endfunction()
 
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_ideal
-    src/cuda/runtime/burn/routes/CudaBackendBurnIdeal.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_helm
-    src/cuda/runtime/burn/routes/CudaBackendBurnHelm.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular3d
-    src/cuda/runtime/burn/routes/tabular3/CudaBackendBurnTabular3D.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular3d_aprox13
-    src/cuda/runtime/burn/routes/tabular3/CudaBackendBurnTabular3DAprox13.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular3d_aprox19
-    src/cuda/runtime/burn/routes/tabular3/CudaBackendBurnTabular3DAprox19.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular3d_aprox21
-    src/cuda/runtime/burn/routes/tabular3/CudaBackendBurnTabular3DAprox21.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular3d_iso7
-    src/cuda/runtime/burn/routes/tabular3/CudaBackendBurnTabular3DIso7.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular4d
-    src/cuda/runtime/burn/routes/tabular4/CudaBackendBurnTabular4D.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular4d_aprox13
-    src/cuda/runtime/burn/routes/tabular4/CudaBackendBurnTabular4DAprox13.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular4d_aprox19
-    src/cuda/runtime/burn/routes/tabular4/CudaBackendBurnTabular4DAprox19.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular4d_aprox21
-    src/cuda/runtime/burn/routes/tabular4/CudaBackendBurnTabular4DAprox21.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_burn_tabular4d_iso7
-    src/cuda/runtime/burn/routes/tabular4/CudaBackendBurnTabular4DIso7.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_exchange
-    src/cuda/runtime/amr/CudaBackendExchange.cu)
-target_sources(arch_cuda_backend_exchange PRIVATE
-    src/cuda/runtime/boundary/CudaBackendBoundary.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_amr_flux
-    src/cuda/runtime/amr/CudaBackendAmrFlux.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_amr_indicators
-    src/cuda/amr/RefinementIndicators.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_amr_migration
-    src/cuda/amr/RegridMigration.cu)
-arch_configure_cuda_backend_object(arch_cuda_backend_grid_metrics
-    src/cuda/common/GridMetricsCache.cu)
-
-if(ARCH_CUDA_REGULAR_JOB_POOL)
-    set_property(TARGET
-        arch_cuda_backend_burn_ideal
-        arch_cuda_backend_burn_helm
-        arch_cuda_backend_burn_tabular3d
-        arch_cuda_backend_burn_tabular3d_iso7
-        arch_cuda_backend_burn_tabular4d
-        arch_cuda_backend_burn_tabular4d_iso7
-        arch_cuda_backend_exchange
-        arch_cuda_backend_amr_flux
-        arch_cuda_backend_amr_indicators
-        arch_cuda_backend_amr_migration
-        arch_cuda_backend_grid_metrics
-        PROPERTY JOB_POOL_COMPILE ${ARCH_CUDA_REGULAR_JOB_POOL})
-endif()
-
 # Runtime/store control and immutable EOS uploads contain no kernels.
 # Keep each immutable owner in the translation unit matching its resource
 # lifetime; this avoids one table-heavy umbrella unit while retaining a
@@ -277,93 +224,26 @@ arch_configure_cuda_host_object(arch_cuda_backend_eos_species
     src/cuda/microphysics/network/device_species_owner.cpp -g0)
 arch_configure_cuda_host_object(arch_cuda_backend_eos_helm
     src/cuda/microphysics/eos/owners/helm_eos_device_owner.cpp -g0)
-arch_configure_cuda_host_object(arch_cuda_backend_eos_tabular3
-    src/cuda/microphysics/eos/owners/tabular3_eos_device_owner.cpp -g0)
-arch_configure_cuda_host_object(arch_cuda_backend_eos_tabular4
-    src/cuda/microphysics/eos/owners/tabular4_eos_device_owner.cpp -g0)
-arch_configure_cuda_host_object(arch_cuda_backend_resources
-    src/cuda/runtime/control/CudaBackendResources.cpp -g1)
-arch_configure_cuda_host_object(arch_cuda_backend_core
-    src/cuda/runtime/control/CudaBackendCore.cpp -g1)
-arch_configure_cuda_host_object(arch_cuda_backend_factory
-    src/cuda/runtime/CudaBackendFactory.cpp -g1)
-arch_configure_cuda_host_object(arch_cuda_backend_microphysics_control
-    src/cuda/runtime/control/CudaBackendMicrophysicsControl.cpp -g1)
-arch_configure_cuda_host_object(arch_cuda_backend_store
-    src/cuda/runtime/control/CudaBackendStore.cpp -g1)
-arch_configure_cuda_host_object(arch_cuda_backend_indicators
-    src/cuda/runtime/amr/CudaBackendIndicators.cpp -g1)
-arch_configure_cuda_host_object(arch_cuda_backend_migration
-    src/cuda/runtime/amr/CudaBackendMigration.cpp -g1)
-arch_configure_cuda_host_object(arch_cuda_backend_coordinate_seam
-    src/cuda/runtime/amr/CudaBackendCoordinateSeam.cpp -g1)
 
-# Gravity and AMR support have independent scheduling.
-# Keep the literal archive members visible to the source ownership audit.
+# The immutable table upload is shared. Each selected model adds only its own
+# execution objects to the single device archive and completion barrier.
 add_library(arch_cuda_backend STATIC)
-if("NEWTONIAN" IN_LIST ARCH_ENABLED_HYDRO_MODELS)
-    include("${CMAKE_CURRENT_LIST_DIR}/CudaNewtonian.cmake")
+if(ARCH_HAS_NEWTONIAN)
+    include(cmake/cuda/CudaNewtonianObjects.cmake)
+else()
     target_sources(arch_cuda_backend PRIVATE
-        $<TARGET_OBJECTS:arch_cuda_gravity_execution>
-        $<TARGET_OBJECTS:arch_cuda_gravity_control>)
+        $<TARGET_OBJECTS:arch_cuda_backend_eos_utils>
+        $<TARGET_OBJECTS:arch_cuda_backend_eos_species>
+        $<TARGET_OBJECTS:arch_cuda_backend_eos_helm>)
 endif()
-target_sources(arch_cuda_backend PRIVATE
-    $<TARGET_OBJECTS:arch_cuda_backend_grid_metrics>
-    $<TARGET_OBJECTS:arch_cuda_backend_migration>
-    $<TARGET_OBJECTS:arch_cuda_backend_coordinate_seam>
-    $<TARGET_OBJECTS:arch_cuda_backend_amr_migration>
-    $<TARGET_OBJECTS:arch_cuda_backend_amr_indicators>
-    $<TARGET_OBJECTS:arch_cuda_backend_indicators>)
-get_target_property(arch_cuda_support_objects arch_cuda_backend SOURCES)
-
-# Archive the selected heavy owners in compilation order. Keep one chain from
-# the EOS uploads through store control into the first selected device owner.
-target_sources(arch_cuda_backend PRIVATE
-    $<TARGET_OBJECTS:arch_cuda_backend_eos_utils>
-    $<TARGET_OBJECTS:arch_cuda_backend_eos_species>
-    $<TARGET_OBJECTS:arch_cuda_backend_eos_helm>
-    $<TARGET_OBJECTS:arch_cuda_backend_eos_tabular3>
-    $<TARGET_OBJECTS:arch_cuda_backend_eos_tabular4>
-    $<TARGET_OBJECTS:arch_cuda_backend_resources>
-    $<TARGET_OBJECTS:arch_cuda_backend_core>
-    $<TARGET_OBJECTS:arch_cuda_backend_factory>)
-if(TARGET arch_cuda_backend_hydro_control)
-    target_sources(arch_cuda_backend PRIVATE
-        $<TARGET_OBJECTS:arch_cuda_backend_hydro_control>)
-endif()
-target_sources(arch_cuda_backend PRIVATE
-    $<TARGET_OBJECTS:arch_cuda_backend_microphysics_control>
-    $<TARGET_OBJECTS:arch_cuda_backend_store>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_ideal>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_helm>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular3d>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular3d_aprox13>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular3d_aprox19>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular3d_aprox21>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular3d_iso7>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular4d>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular4d_aprox13>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular4d_aprox19>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular4d_aprox21>
-    $<TARGET_OBJECTS:arch_cuda_backend_burn_tabular4d_iso7>)
-if("NEWTONIAN" IN_LIST ARCH_ENABLED_HYDRO_MODELS)
-    target_sources(arch_cuda_backend PRIVATE
-        $<TARGET_OBJECTS:arch_cuda_backend_hydro_ideal>
-        $<TARGET_OBJECTS:arch_cuda_backend_hydro_ideal_hll>
-        $<TARGET_OBJECTS:arch_cuda_backend_hydro_helm>
-        $<TARGET_OBJECTS:arch_cuda_backend_hydro_helm_hll>
-        $<TARGET_OBJECTS:arch_cuda_backend_hydro_tabular3>
-        $<TARGET_OBJECTS:arch_cuda_backend_hydro_tabular3_hll>
-        $<TARGET_OBJECTS:arch_cuda_backend_hydro_tabular4>
-        $<TARGET_OBJECTS:arch_cuda_backend_hydro_tabular4_hll>
-        $<TARGET_OBJECTS:arch_cuda_backend_diffusion>)
-endif()
-target_sources(arch_cuda_backend PRIVATE
-    $<TARGET_OBJECTS:arch_cuda_backend_exchange>
-    $<TARGET_OBJECTS:arch_cuda_backend_amr_flux>)
 get_target_property(arch_cuda_ordered_objects arch_cuda_backend SOURCES)
-list(REMOVE_ITEM arch_cuda_ordered_objects ${arch_cuda_support_objects})
+if(arch_cuda_support_objects)
+    list(REMOVE_ITEM arch_cuda_ordered_objects ${arch_cuda_support_objects})
+endif()
 arch_order_cuda_targets(${arch_cuda_ordered_objects})
+if(ARCH_BUILD_SRHD_CUDA)
+    include(cmake/cuda/CudaSrhd.cmake)
+endif()
 
 target_compile_features(arch_cuda_backend PRIVATE cxx_std_20)
 target_include_directories(arch_cuda_backend PRIVATE
@@ -379,28 +259,30 @@ set_target_properties(arch_cuda_backend PROPERTIES
     CUDA_STANDARD_REQUIRED ON
     INTERPROCEDURAL_OPTIMIZATION OFF)
 target_link_libraries(arch_solver_dispatch PRIVATE arch_cuda_backend)
-foreach(custom_id IN LISTS ARCH_CUSTOM_CUDA_IDS)
-    set(custom_type "${ARCH_CUSTOM_TYPE_${custom_id}}")
-    set(custom_header "${ARCH_CUSTOM_HEADER_${custom_id}}")
-    foreach(custom_eos_tag tabular3d tabular4d)
-        if(custom_eos_tag STREQUAL "tabular3d")
-            set(custom_eos Tabular3DEOSView)
-            set(custom_eos_header "physics/eos/tabular/Tabular3DEOS.h")
-        else()
-            set(custom_eos Tabular4DEOSView)
-            set(custom_eos_header "physics/eos/tabular/Tabular4DEOS.h")
-        endif()
-        set(custom_route "${ARCH_CUSTOM_REGISTRY_DIR}/burn_${custom_eos_tag}_${custom_id}.cu")
-        configure_file(cmake/templates/CudaCustomDenseRoute.cu.in "${custom_route}" @ONLY)
-        set(custom_target "arch_cuda_burn_${custom_eos_tag}_${custom_id}")
-        arch_configure_cuda_backend_object(${custom_target} "${custom_route}")
-        target_sources(arch_cuda_backend PRIVATE $<TARGET_OBJECTS:${custom_target}>)
+if(ARCH_HAS_NEWTONIAN)
+    foreach(custom_id IN LISTS ARCH_CUSTOM_CUDA_IDS)
+        set(custom_type "${ARCH_CUSTOM_TYPE_${custom_id}}")
+        set(custom_header "${ARCH_CUSTOM_HEADER_${custom_id}}")
+        foreach(custom_eos_tag tabular3d tabular4d)
+            if(custom_eos_tag STREQUAL "tabular3d")
+                set(custom_eos Tabular3DEOSView)
+                set(custom_eos_header "physics/eos/tabular/Tabular3DEOS.h")
+            else()
+                set(custom_eos Tabular4DEOSView)
+                set(custom_eos_header "physics/eos/tabular/Tabular4DEOS.h")
+            endif()
+            set(custom_route "${ARCH_CUSTOM_REGISTRY_DIR}/burn_${custom_eos_tag}_${custom_id}.cu")
+            configure_file(cmake/templates/CudaCustomDenseRoute.cu.in "${custom_route}" @ONLY)
+            set(custom_target "arch_cuda_burn_${custom_eos_tag}_${custom_id}")
+            arch_configure_cuda_backend_object(${custom_target} "${custom_route}")
+            target_sources(arch_cuda_backend PRIVATE $<TARGET_OBJECTS:${custom_target}>)
+        endforeach()
     endforeach()
-endforeach()
-include(cmake/cuda/CudaBurnDenseRoutes.cmake)
-arch_register_cuda_dense_burn_routes()
-include(cmake/cuda/CudaBurnSparseRoutes.cmake)
-arch_register_cuda_sparse_burn_routes()
+    include(cmake/cuda/CudaBurnDenseRoutes.cmake)
+    arch_register_cuda_dense_burn_routes()
+    include(cmake/cuda/CudaBurnSparseRoutes.cmake)
+    arch_register_cuda_sparse_burn_routes()
+endif()
 # A full CUDA build has three explicit phases: backend archive, driver
 # archives, and then the application.  The file-backed barriers are stronger
 # than target-level object ordering under Ninja and prevent unplanned
@@ -422,7 +304,7 @@ arch_add_completion_barrier(
     arch_solver_dispatch_complete arch_solver_dispatch)
 add_dependencies(arch_api arch_driver_runtime_complete arch_solver_dispatch_complete)
 add_dependencies(ARCH arch_driver_runtime_complete arch_solver_dispatch_complete)
-if(BUILD_TESTING)
+if(TARGET arch_runtime_probe_capabilities)
     set_property(TARGET arch_runtime_probe_capabilities APPEND PROPERTY
         BUILD_RPATH "${CMAKE_CUDA_IMPLICIT_LINK_DIRECTORIES}")
 endif()

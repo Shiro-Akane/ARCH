@@ -12,6 +12,11 @@ CUDA 在 GPU 上执行流体和自适应网格的数值计算。CPU 与 CUDA 共
 [构建指南](guides/Build.zh-CN.md#cuda-build)，受测工具链见
 [平台支持](releases/PlatformSupport.zh-CN.md)。
 
+在 `physics/srhd` 分支，可选的 [SRHD 设备求解器](development/SrhdCudaAcceptance.zh-CN.md)
+支持[已验收的一维 Cartesian 输入](Reference.zh-CN.md#切换流体模型)。它独立管理显存，与
+CPU SRHD 共用数值运算。下文表格和性能建议面向牛顿流体。选择单模型、双模型或只给
+牛顿流体编译设备路径时，见[分段构建](guides/Build.zh-CN.md#流体模型与分段编译)。
+
 ## 共用功能范围
 
 | 模块 | 已有实现范围 |

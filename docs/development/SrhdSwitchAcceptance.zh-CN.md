@@ -81,7 +81,7 @@ python -B "$s/switch.py" "$r/switch" "$sr" "$both" "$r/NEWTONIAN/bin/ARCH" "$r/O
 node "$s/studio.mjs" "$r/switch"
 ```
 
-另用支持 CUDA 的主机和单独的 BOTH 目录，将该目录写入 `gpu`。完成对应的工具链准备与配置后运行下列两条命令。设备对照沿用上面的 SRHD 程序作为 CPU 参考。
+复验第 7 步的回退行为时，在支持 CUDA 的主机另建 BOTH 目录 `gpu`，配置 `-DARCH_ENABLE_CUDA=ON -DARCH_ENABLE_SRHD_CUDA=OFF -DBUILD_TESTING=ON`。这样保留牛顿 CUDA，SRHD 只在 CPU 上运行。双模型都启用设备求解器时按[第 8 步](SrhdCudaAcceptance.zh-CN.md#复验)传入第四个参数。
 
 ```bash
 cmake --build "$gpu" --target ARCH arch_cuda_single_level_validation

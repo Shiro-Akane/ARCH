@@ -99,4 +99,13 @@ struct HeatPoint {
     }
 };
 
+// Reuse the heat state validated during recovery for the same stage.
+// Lower and upper traces are filled later by reconstruction.
+struct HeatSample {
+    HeatPoint point;
+    HeatMaterial coefficients;
+    double Q{}, lower{}, upper{};
+    Waves left{}, right{};
+};
+
 } // namespace arch::srhd

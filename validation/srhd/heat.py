@@ -10,7 +10,7 @@ from scipy.linalg import expm
 
 from amr import BLOCK, CONSERVE, layout, primitives, uniform
 from heat_math import GAMMA, pencil
-from runtime import C, latest, metadata, run, same, set_params
+from runtime import C, device_control, latest, metadata, run, same, set_params
 from stellar import summary
 
 AMP = 2e-5
@@ -127,6 +127,8 @@ def controls(root, exe):
             np.testing.assert_array_equal(values, opening[name])
     plan = metadata(exe, root, cfg)
     assert plan["diffusionIntegrator"] == "sr_heat_rk2" and plan["heatRelaxationSeconds"] == TR
+    device_control(exe, root, cfg)
+
     def reject(name, text, expected):
         run(exe, root / ("reject-"+name), text, expect_error=expected)
     absent = "\n".join(line for line in cfg.splitlines() if not line.startswith("sr_heat_relaxation_time"))+"\n"
@@ -138,7 +140,6 @@ def controls(root, exe):
         (dict(use_viscous_diff="true", nu_visc=1.), "viscous"),
         (dict(v_right=.1*C), "transverse"), (dict(alpha_therm=0), "alpha_therm"),
         (dict(diff_integrator="sr_heat_rk2"), "diff_integrator"),
-        (dict(compute_backend="cuda"), "CPU")
     ]):
         reject(str(i), set_params(cfg, **change), message)
 

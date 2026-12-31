@@ -2,7 +2,7 @@
  * The line protocol also lets the independent reference integrate the same
  * rate library using forward EOS calls only. Test code, no production input.
  */
-#include "driver/srhd/Step.h"
+#include "ExecutorProbe.h"
 #include "numerics/srhd/HeatMixture.h"
 #include "numerics/srhd/Reaction.h"
 #include "physics/eos/HelmEos.h"
@@ -306,7 +306,8 @@ void uniform_zone(const HelmEosHostView& table,const SpeciesManager& species,boo
         slot.set_enuc(g.GetIndex(i),0);
         x.store(slot,g.GetIndex(i));
     }
-    Step step(cfg,mat,model,mesh.pool->GetMaxBlocks());
+    test::Probe step(cfg,mat,model,mesh.pool->GetMaxBlocks());
+    step.bind(mesh);
     if (steps) {
         check(steps>0 && heat && mesh.tree->GetActiveBlocks().size()==1,"uniform zone setup");
         const double dt=4*d.sr_heat_relaxation_time/steps;
@@ -362,7 +363,37 @@ void uniform_zone(const HelmEosHostView& table,const SpeciesManager& species,boo
     } catch (const Inject&) {}
     check(barriers==2 && step.statistics().substeps==0,"missing rollback barrier");
     before();
-    if (heat) return;
+    if (heat) {
+        // An aborted final source step must leave both the accepted planes
+        // and the next use of scratch indistinguishable from a fresh solve.
+        amr::AMRControl fresh(4,1);
+        fresh.tree->InitRootGrid(cfg,n);
+        auto& clean=fresh.pool->GetBlock(fresh.tree->GetActiveBlocks().front());
+        const auto& grid=clean.grid;
+        auto start=model.write(clean.fluid_state,grid.GetTotalSize());
+        for (int i=grid.Is();i<grid.Ie();++i) {
+            start.store(grid.GetIndex(i),u);
+            start.set_enuc(grid.GetIndex(i),0);
+            x.store(start,grid.GetIndex(i));
+        }
+        test::Probe reference(cfg,mat,model,fresh.pool->GetMaxBlocks());
+        step.advance(mesh,1.e-11,false);
+        reference.advance(fresh,1.e-11,false);
+        auto a=model.read(b.fluid_state,g.GetTotalSize());
+        auto z=model.read(clean.fluid_state,grid.GetTotalSize());
+        for (int k=0;k<amr::BLOCK_NX;++k) {
+            const int j=g.GetIndex(g.Is()+k), l=grid.GetIndex(grid.Is()+k);
+            check(roundtrip(a.load(j),z.load(l))==0 && a.enuc(j)==z.enuc(l) &&
+                  step.accepted_heat(b.id,k)==reference.accepted_heat(clean.id,k),
+                  "heat retry differs from a clean solve");
+            for (int s=0;s<n;++s)
+                check(a.fraction(s,j)==z.fraction(s,l),"composition changed on retry");
+        }
+        check(step.statistics().substeps==reference.statistics().substeps &&
+              step.statistics().reaction_calls==reference.statistics().reaction_calls,
+              "failed reactions were counted");
+        return;
+    }
     cfg.physics.burn.nuclearTempMin=4.e9;
     step.advance(mesh,1.e-11,false);
     before();
@@ -439,6 +470,7 @@ void query(Gas gas,const SpeciesManager& species)
 int main(int argc,char** argv)
 {
     if (argc<2) return 1;
+    if (!arch::srhd::test::available()) return 77;
     if (!std::filesystem::exists(argv[1]) || std::filesystem::file_size(argv[1])<1024) return 77;
     SpeciesManager species;
     NetAprox13::RegisterSpecies(species);

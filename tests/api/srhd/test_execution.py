@@ -18,7 +18,7 @@ def set_params(text, **changes):
     return text
 
 
-def main(exe, template, models):
+def main(exe, template, models, gpu="0"):
     exe = str(Path(exe).resolve())
     base = Path(template).read_text()
     env = dict(os.environ, OMP_NUM_THREADS="1")
@@ -45,9 +45,40 @@ def main(exe, template, models):
         ready = query(base)["data"]
         assert ready["hydroModel"] == "srhd" and ready["resolvedBackend"] == "cpu"
         auto = query(set_params(base, compute_backend="auto"))["data"]
-        assert auto["resolvedBackend"] == "cpu" and "SRHD" in auto["fallbackReason"]
+        if gpu=="0":
+            assert auto["resolvedBackend"]=="cpu" and "SRHD" in auto["fallbackReason"]
+            assert "-DARCH_ENABLE_SRHD_CUDA=ON" in auto["fallbackReason"]
+            rejected=set_params(base,compute_backend="cuda",out_dir="unopened")
+            diagnostics=query(rejected,ok=False)["diagnostics"]
+            issue=next(d for d in diagnostics if d["code"]=="SRHD_CUDA_NOT_BUILT")
+            assert issue["severity"]=="error" and issue["parameterKey"]=="compute_backend"
+            assert issue["remediation"]=={"option":"ARCH_ENABLE_SRHD_CUDA","value":"ON"}
+            assert all(option in issue["message"] for option in (
+                "SRHD CUDA","-DARCH_HYDRO_MODELS=BOTH","-DARCH_ENABLE_CUDA=ON",
+                "-DARCH_ENABLE_SRHD_CUDA=ON","cmake --build build --target ARCH"))
+            assert "SRHD CUDA" in run(rejected,False) and not (root/"unopened").exists()
+        elif auto["resolvedBackend"]=="cuda":
+            assert query(set_params(base,compute_backend="cuda"))["data"]["resolvedBackend"]=="cuda"
+        else:
+            assert auto["fallbackReason"] and "no SRHD CUDA solver" not in auto["fallbackReason"]
+            failed=query(set_params(base,compute_backend="cuda"),ok=False)
+            assert all("remediation" not in d for d in failed["diagnostics"])
+        if gpu != "0":
+            # New processes see no device. A compiled solver must suggest a
+            # runtime fix here even when the regular test machine has a GPU.
+            visible_env = env
+            try:
+                env = dict(visible_env, CUDA_VISIBLE_DEVICES="-1")
+                hidden = query(set_params(base, compute_backend="auto"))["data"]
+                assert hidden["resolvedBackend"] == "cpu" and hidden["fallbackReason"]
+                requested = set_params(base, compute_backend="cuda", out_dir="hidden-device")
+                errors = query(requested, ok=False)["diagnostics"]
+                issue = next(d for d in errors if d["code"] == "CUDA_RUNTIME_UNAVAILABLE")
+                assert issue["parameterKey"] == "cuda_device" and "remediation" not in issue
+                assert "CUDA" in run(requested, False) and not (root/"hidden-device").exists()
+            finally:
+                env = visible_env
         for params, message in [
-            (dict(compute_backend="cuda"), "CPU"),
             (dict(hll_wave_speed="roe"), "davis"),
             (dict(gamma=2.1), "gamma"),
             (dict(x1l_boundary_type="periodic"), "periodic"),

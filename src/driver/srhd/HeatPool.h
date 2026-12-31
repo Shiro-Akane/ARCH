@@ -7,7 +7,7 @@
 #include <cstddef>
 #include <vector>
 #include "amr/storage/Block.h"
-#include "numerics/srhd/HeatFlux.h"
+#include "numerics/srhd/Line.h"
 
 namespace arch::srhd {
 
@@ -23,14 +23,8 @@ struct HeatPool {
         }
         void rotate() noexcept { accepted = 1-accepted; }
     };
-    struct Sample {
-        HeatPoint point;
-        HeatMaterial coefficients;
-        double Q{}, lower{}, upper{};
-        Waves left{}, right{};
-    };
     std::vector<Planes> blocks;
-    std::vector<Sample> cells;
+    std::vector<HeatSample> cells;
     std::vector<HeatFace> faces;
     std::vector<PartialFace> mass;
 

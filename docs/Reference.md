@@ -435,13 +435,13 @@ and any other spelling are rejected with the parameter name in the error.
 
 [ModelSwitch.par](../simulation/BurnGradient/ModelSwitch.par) is a complete, dual-use input for a [BOTH build](guides/Build.md#hydrodynamics-and-staged-compilation). From the source root, run `build/linux-core/bin/ARCH BurnGradient simulation/BurnGradient/ModelSwitch.par`. Save the first output directory separately before the second run. Edit only `hydro_model = newtonian` to `hydro_model = srhd` and start again from the initial state. The input keeps Helmholtz, aprox13, BE_NR, DenseLU, thermal conduction and ENUC refinement enabled. The relaxation time in the example is a test value. Choose a physical proper relaxation time for the material in a scientific run.
 
-SRHD here covers one process on CPU, 1D Cartesian geometry, HLL with Davis speeds and RK2. Use `SrWave` for an ideal gas or `BurnOneZone` and `BurnGradient` for the stellar mixture. Thermal transport requires longitudinal motion. Its signal speeds and stability are checked using the actual local state. Avoid self-gravity, external gravity, NSE, shock suppression, viscosity and species diffusion for these SRHD cases. Existing Newtonian inputs keep their solver choices. `auto` reports its resolution and an explicit SRHD CUDA request fails before output.
+SRHD here covers one process on CPU or CUDA, 1D Cartesian geometry, HLL with Davis speeds and RK2. Use `SrWave` for an ideal gas or `BurnOneZone` and `BurnGradient` for the stellar mixture. Thermal transport requires longitudinal motion. Its signal speeds and stability are checked using the actual local state. Avoid self-gravity, external gravity, NSE, shock suppression, viscosity and species diffusion for these SRHD cases. Existing Newtonian inputs keep their solver choices. `compute_backend = auto` prefers a compatible CUDA path and reports the reason when selecting CPU. Set `compute_backend = cpu` for a small run or `cuda` to require a usable device. A missing solver, incompatible combination or unavailable device stops an explicit CUDA request before output. A fresh process may resume this model on the other supported backend.
 
 ### Hydro numerics and execution
 
 | Key | Type | Missing-input policy | Contract |
 | --- | --- | --- | --- |
-| `hydro_model` | string | Defaults to `newtonian` | Selects the fluid equations. Use a build containing `srhd` for the CPU SrWave example. Run `--check-run` to check the combination. Restart files are model-specific. |
+| `hydro_model` | string | Defaults to `newtonian` | Selects the fluid equations. Use a build containing `srhd` for the SrWave example. Run `--check-run` to check the combination. Restart files are model-specific. |
 | `solver` | string | Required | `SW`, `VL`, `Roe`, `HLL`, `HLLC` |
 | `hll_wave_speed` | string | Required: HLL/HLLC | HLL/HLLC Roe–Glaister or `davis` endpoint signal speeds; other fluxes reject a nondefault choice |
 | `reconstruct` | string | Required | `pcm`, `donor_cell`, `muscl`, `plm`, `ppm` |

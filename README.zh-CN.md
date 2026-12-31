@@ -16,6 +16,8 @@ ARCH 用于模拟可压缩流体运动、热传输和核反应。程序采用有
 
 第一次试用可以先编译 CPU 程序。下面的 Sod 算例用普通电脑就能运行，无需显卡或额外的物理数据表。选自己的操作系统，依次执行三条 CMake 命令：准备依赖库、生成构建文件、编译 ARCH。首次构建需要下载和编译部分依赖，时间会稍长。
 
+新构建默认使用牛顿流体。试用 [一维 Cartesian SRHD](docs/Reference.zh-CN.md#切换流体模型) 时，在下面的克隆命令中选用 `--branch physics/srhd`，并在配置命令末尾加 `-DARCH_HYDRO_MODELS=BOTH`。只需 SRHD 时可参考[分段编译](docs/guides/Build.zh-CN.md#流体模型与分段编译)。本页的 Sod 算例需要牛顿求解器。
+
 ### Linux 或 WSL2
 
 以 Ubuntu 24.04 为例，打开 Linux 终端，安装编译工具：

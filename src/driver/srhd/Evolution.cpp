@@ -1,11 +1,13 @@
 /**
  * @file Evolution.cpp
- * @brief Allocate the Host mesh after preflight, run accepted SRHD steps,
+ * @brief Bind one SRHD executor after preflight, run accepted SRHD steps,
  * and publish only a recovered current state. No model selection in stages.
  */
 #include "driver/srhd/Evolution.h"
 
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -15,6 +17,9 @@
 #include "driver/dispatch/ExecutionPreflight.h"
 #include "driver/schedule/DriverControl.h"
 #include "driver/srhd/Step.h"
+#if ARCH_REGISTER_SRHD_CUDA
+#include "driver/srhd/Device.h"
+#endif
 #include "interface/ProblemGenerator.h"
 #include "io/chk/CheckpointCompatibility.h"
 #include "io/srhd/Publication.h"
@@ -23,7 +28,7 @@
 namespace arch::srhd {
 namespace {
 
-io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, SrState model, const Step& step)
+io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, SrState model, const Executor& step)
 {
     io::sr::Frame out;
     for (int id : mesh.tree->GetActiveBlocks()) {
@@ -56,7 +61,7 @@ io::sr::Frame snapshot(const amr::AMRControl& mesh, const Material& material, Sr
     return out;
 }
 
-void restore(amr::AMRControl& mesh, const SimConfig& cfg, SrState model, const io::sr::Frame& frame, Step& step)
+void restore(amr::AMRControl& mesh, const SimConfig& cfg, SrState model, const io::sr::Frame& frame, Executor& step)
 {
     const std::vector<std::uint32_t> inactive(frame.level.size());
     mesh.tree->LoadLeafGrid(cfg,frame.composition.empty() ? 0 : Fractions::count,
@@ -90,8 +95,6 @@ static void run_bound(const Material& material, std::string_view fingerprint,
     const auto& species = runtime.species();
     const auto& plan = preflight.plan;
     const auto model = SrState::bind(cfg.physics.hydro_model, plan.hydro_model, species.count());
-    if (preflight.backend.resolved_backend != dispatch::ComputeBackend::Cpu)
-        throw std::logic_error("SRHD execution requires the CPU binding.");
     const bool burn = cfg.physics.burn.use_burn;
     const auto provenance = io::make_checkpoint_provenance(cfg,species,plan.eos,burn,
         burn ? cfg.physics.burn.network_name : "none",false,fingerprint);
@@ -114,15 +117,25 @@ static void run_bound(const Material& material, std::string_view fingerprint,
     }
     const int capacity = cfg.grid.amr_max_blocks > 0 ? cfg.grid.amr_max_blocks : 10000;
     amr::AMRControl mesh(capacity, cfg.grid.dim);
-    Step step(cfg, material, model, capacity);
+    std::unique_ptr<Executor> executor;
+    if (preflight.backend.resolved_backend==dispatch::ComputeBackend::Cpu)
+        executor=std::make_unique<Step>(cfg,material,model,capacity);
+#if ARCH_REGISTER_SRHD_CUDA
+    else if (preflight.backend.resolved_backend==dispatch::ComputeBackend::Cuda)
+        executor=make_device_executor(cfg,material,model,preflight.backend.device.ordinal);
+#endif
+    else throw std::logic_error("SRHD resolved backend has no linked executor.");
+    auto& step=*executor;
     if (saved) {
         restore(mesh, cfg, model, saved->frame,step);
         mesh.tree->ConfigureRefinementSpecies(cfg.amr,species);
         saved.reset();
+        step.import_state(mesh);
     } else {
         mesh.tree->InitRootGrid(cfg, species.count());
         mesh.tree->ConfigureRefinementSpecies(cfg.amr,species);
         problem.InitializeData(mesh,cfg,species,{plan.eos,plan.hydro_model,material.helm});
+        step.import_state(mesh);
         for (int pass = 0; pass < cfg.amr.lrefinemax; ++pass)
             if (!step.initial_pass(mesh)) break;
         run.dt_burn = 1.e99;
@@ -131,8 +144,16 @@ static void run_bound(const Material& material, std::string_view fingerprint,
     SimulationController ctrl(cfg, run);
     open_output();
     order.record(StartupEvent::Running);
+    // Wall time at the existing completion points. Never introduce a device
+    // fence for profiling. Count the grid on which the accepted step began.
+    using Clock = std::chrono::steady_clock;
+    using Seconds = std::chrono::duration<double>;
+    Seconds output{}, timestep{}, advance{};
+    std::uint64_t updates = 0;
     const auto publish = [&](bool plot, bool checkpoint) {
         if (!plot && !checkpoint) return;
+        const auto started = Clock::now();
+        step.export_state(mesh);
         const auto frame = snapshot(mesh, material, model,step);
         run.time = ctrl.t_current;
         run.step = ctrl.step_count;
@@ -147,6 +168,7 @@ static void run_bound(const Material& material, std::string_view fingerprint,
             io::sr::checkpoint(cfg, frame, run, identity);
             ++ctrl.chk_file_index;
         }
+        output += Clock::now() - started;
     };
     if (ctrl.should_write_initial_output()) publish(true, true);
     ctrl.print_header(burn,false);
@@ -155,7 +177,11 @@ static void run_bound(const Material& material, std::string_view fingerprint,
         bool plt, chk;
         ctrl.check_io(plt, chk);
         publish(plt, chk);
+        const auto cells = mesh.tree->GetActiveBlocks().size() * amr::BLOCK_NX;
+        const auto started = Clock::now();
         const double hydro = step.courant(mesh, cfg.numerics.cfl);
+        const auto ready = Clock::now();
+        timestep += ready - started;
         double dt = ctrl.sync_dt(ctrl.calculate_next_dt(hydro,run.dt_burn));
         for (int trial = 0; ; ++trial) {
             try {
@@ -175,11 +201,16 @@ static void run_bound(const Material& material, std::string_view fingerprint,
                 ++retries;
             }
         }
+        advance += Clock::now() - ready;
+        updates += cells;
         ctrl.advance(dt);
         run.dt_burn = step.statistics().dt_burn;
         ctrl.print_step(dt,hydro,run.dt_burn,0,burn,false);
     }
     if (ctrl.step_count > run.step) publish(true, true);
+    step.report();
+    std::cout << "[SRHD timing] cell_updates=" << updates << " courant_s=" << timestep.count()
+              << " advance_s=" << advance.count() << " output_s=" << output.count() << "\n";
     const auto& stats = step.statistics();
     std::cout << "[SRHD] faces=" << stats.faces << " interfaces=" << stats.interfaces
               << " regrids=" << stats.regrids << " refined=" << stats.refined

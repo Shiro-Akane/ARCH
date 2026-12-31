@@ -18,6 +18,10 @@ else if(process.argv[2]==='--config-schema')process.stdout.write(JSON.stringify(
 else if(process.argv[2]==='--inspect-config'){
 let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',b=>input+=b);process.stdin.on('end',()=>{
 const result=${JSON.stringify(inspection)};result.identity={caseId:process.argv[3],requestId:process.argv[6],configRevision:crypto.createHash('sha256').update(input).digest('hex')};
+if(input.includes('auto-backend')){
+ const p=result.parameters.find(p=>p.key==='compute_backend');
+ p.resolvedValue=p.parsedValue='auto';p.rawValue=p.locations[0].rawValue=' auto';p.locations[0].endColumn++;
+}
 if(input.includes('restart-fixture')){
  result.parameters.find(p=>p.key==='restart').resolvedValue=true;
  const p=result.parameters.find(p=>p.key==='restart_file');p.resolvedValue='restart.h5';p.applicability.state='satisfied';p.requirement.required=true;p.requirement.state='satisfied';p.inputState='present';p.rawValue='restart.h5';p.parsedValue='restart.h5';p.valueSource='input';p.sourceEvidence=null;p.locations=[{source:'stdin',line:1,column:1,endColumn:11,rawValue:'restart.h5'}];
@@ -29,11 +33,12 @@ setTimeout(()=>console.log(JSON.stringify(result)),input.includes('slow-fixture'
 let input='';process.stdin.setEncoding('utf8');process.stdin.on('data',b=>input+=b);process.stdin.on('end',()=>{
 if(process.env.CUDA_VISIBLE_DEVICES==='')process.exit(98);
 const missing=input.includes('missing-cudss'), changed=require('node:fs').existsSync('backend-changed');
-const fallback=input.includes('auto-backend')||changed;
+const auto=input.includes('auto-backend')||input.includes('contradict-backend');
+const fallback=auto&&!changed;
 console.log(JSON.stringify({schemaVersion:'1.0',version:'1',kind:'execution-preflight',status:missing?'error':'ok',
  identity:{caseId:process.argv[3],requestId:process.argv[6],configRevision:crypto.createHash('sha256').update(input).digest('hex')},
  execution:{meshConstruction:'not_executed',timeStepping:'not_executed'},
- data:missing?null:{requestedBackend:fallback?'auto':'cpu',resolvedBackend:'cpu',linearSolver:'denselu',fallbackReason:fallback?'cuDSS unavailable; CPU KLU selected':''},
+ data:missing?null:{requestedBackend:auto?'auto':'cpu',resolvedBackend:changed?'cuda':'cpu',linearSolver:fallback?'sparseklu':changed?'cudss':'denselu',fallbackReason:fallback?'cuDSS unavailable; CPU KLU selected':''},
  diagnostics:missing?[{severity:'error',code:'CUDSS_NOT_BUILT',parameterKey:'linear_solver',
   message:'Install cuDSS and rebuild with CUDSS_ROOT.',remediation:{option:'ARCH_ENABLE_CUDSS',value:'ON'}}]:[]}));
 if(missing||input.includes('contradict-exit'))process.exitCode=3;
@@ -292,10 +297,12 @@ test('Run preparation preserves Core sparse rejection and CPU fallback; confirma
   await writeFile(f.root+'/saved.par','auto-backend\n');
   const fallback=await prepare();assert.equal(fallback.canConfirm,true);assert.equal(fallback.backend?.data?.resolvedBackend,'cpu');
   assert.match(fallback.backend!.data!.fallbackReason,/cuDSS/);
-  await writeFile(f.root+'/saved.par','saved fixture\n');
-  const saved=await prepare();await writeFile(f.root+'/backend-changed','changed');
-  await assert.rejects(f.runner.consume({projectId:'project',planId:saved.planId,confirmation:'run-saved-input-with-compiled-binary'}),/backend availability changed/);
-  await rm(f.root+'/backend-changed');await writeFile(f.root+'/saved.par','contradict-exit\n');
+  assert.equal(fallback.backend!.data!.linearSolver,'sparseklu');
+  await writeFile(f.root+'/backend-changed','changed');
+  await assert.rejects(f.runner.consume({projectId:'project',planId:fallback.planId,confirmation:'run-saved-input-with-compiled-binary'}),/backend availability changed/);
+  await rm(f.root+'/backend-changed');await writeFile(f.root+'/saved.par','contradict-backend\n');
+  await assert.rejects(prepare(),/backend selection differs/);
+  await writeFile(f.root+'/saved.par','contradict-exit\n');
   await assert.rejects(prepare(),/exit status contradicts/);
  }finally{await rm(f.root,{recursive:true,force:true});}
 });

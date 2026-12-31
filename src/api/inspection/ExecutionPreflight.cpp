@@ -61,6 +61,9 @@ Json backend_diagnostic(const dispatch::BackendSelectionError& error)
     case Code::BuildDisabled:
         build_option("CUDA_NOT_BUILT", "compute_backend", "ARCH_ENABLE_CUDA");
         break;
+    case Code::SrhdCudaNotCompiled:
+        build_option("SRHD_CUDA_NOT_BUILT", "compute_backend", "ARCH_ENABLE_SRHD_CUDA");
+        break;
     case Code::SparseKluBuildUnavailable:
         build_option("KLU_NOT_BUILT", "linear_solver", "ARCH_ENABLE_KLU");
         break;

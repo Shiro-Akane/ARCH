@@ -8,7 +8,8 @@ Linux is recommended. Native Windows 11 x64 provides the CPU/CUDA and Studio fun
 
 | Area | Available capability | Check when choosing a case |
 | --- | --- | --- |
-| Fluid dynamics | Compressible finite-volume flow in one to three dimensions; SW, VL, Roe, HLL and HLLC fluxes; PCM, MUSCL/PLM and PPM reconstruction; Euler, SSPRK2 and SSPRK3 steps | Flux/EOS compatibility, coarse/fine face reconstruction and coupled temporal order |
+| Optional SRHD | Single-process 1D Cartesian, CPU or CUDA, HLL with Davis speeds, RK2, PCM or MUSCL and synchronized AMR | [Qualified combinations](Reference.md#switching-fluid-models) include ideal gas and Helmholtz with aprox13. Conducting runs require longitudinal motion. The other solver, geometry, gravity and transport choices below belong to Newtonian runs. |
+| Newtonian fluid dynamics | Compressible finite-volume flow in one to three dimensions; SW, VL, Roe, HLL and HLLC fluxes; PCM, MUSCL/PLM and PPM reconstruction; Euler, SSPRK2 and SSPRK3 steps | Flux/EOS compatibility, coarse/fine face reconstruction and coupled temporal order |
 | Mesh and boundaries | Cartesian/spherical/cylindrical 1D–3D with per-backend qualification; periodic, outflow, reflecting, prescribed inflow and user boundaries | Spherical 2D uses `(r,phi)`; cylindrical 2D uses `(r,z)` on CPU/CUDA with three physical momenta; method/model qualification follows the validation records |
 | Adaptive mesh | Dynamic refinement/coarsening, conservative state migration, block exchange and hydro/diffusion reflux | Applicability of the selected refinement indicator to the physical problem |
 | Equation of state | Ideal gas, Helmholtz, normalized three/four-dimensional free-energy tables, and supported native EOSDriver and baryon tables | Declared table components, valid domain and temperature inversion |

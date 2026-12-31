@@ -10,4 +10,13 @@ bool hydro_model_available(HydroModelId id) noexcept
     default: return false;
     }
 }
+
+bool srhd_cuda_available() noexcept
+{
+#if ARCH_REGISTER_SRHD_CUDA
+    return true;
+#else
+    return false;
+#endif
+}
 } // namespace arch::dispatch

@@ -306,7 +306,7 @@ Use the corresponding Windows profile and directory on Windows. `ARCH_REQUIRE_CU
 
 ### Hydrodynamics and staged compilation
 
-The default `-DARCH_HYDRO_MODELS=NEWTONIAN` builds the existing CPU or CUDA solver. For a smaller SRHD CPU binary select `-DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_CUDA=OFF`. Use `-DARCH_HYDRO_MODELS=BOTH` to switch with `hydro_model` at run time. Model names in CMake are case-sensitive. KLU and custom networks remain independent choices for Newtonian runs.
+The default `-DARCH_HYDRO_MODELS=NEWTONIAN` builds the existing CPU or CUDA solver. For a smaller SRHD CPU binary select `-DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_CUDA=OFF`. Use `-DARCH_HYDRO_MODELS=BOTH` to switch with `hydro_model` at run time. Model names in CMake are case-sensitive. KLU and custom networks remain independent choices for Newtonian runs. SRHD burning currently uses DenseLU. Add `-DARCH_ENABLE_KLU=OFF` when configuring to skip the KLU build if you only need DenseLU. To add Newtonian SparseKLU later, configure the same directory with `-DARCH_HYDRO_MODELS=BOTH -DARCH_ENABLE_KLU=ON` and rebuild. The prepared presets explicitly enable KLU, so repeat any override when configuring with a preset.
 
 Reconfigure the same build directory to add a missing solver. Build the ARCH target again before using the new selection. For instance, in a prepared Linux Core directory you can split compilation between sessions.
 
@@ -329,7 +329,19 @@ sed 's/^hydro_model = newtonian$/hydro_model = srhd/' "$input" |
   build/linux-core/bin/ARCH --check-run BurnGradient --config-stdin
 ```
 
-The two checks report `rkl2` and `sr_heat_rk2`. They create no run output. See the [switching example](../Reference.md#switching-fluid-models) for the physical assumptions and the fresh-start requirement. A CUDA-enabled BOTH binary still runs SRHD on CPU.
+The two checks report `rkl2` and `sr_heat_rk2`. They create no run output. See the [switching example](../Reference.md#switching-fluid-models) for the physical assumptions and the fresh-start requirement. To use a GPU, prepare the corresponding CUDA preset in a separate toolchain directory. With CUDA enabled, the default `ARCH_ENABLE_SRHD_CUDA=ON` adds the SRHD device solver only when the set includes SRHD. For a CUDA build with device support for Newtonian runs and CPU support for SRHD, choose `BOTH` and set `-DARCH_ENABLE_SRHD_CUDA=OFF`. An SRHD-only CPU build uses `-DARCH_ENABLE_CUDA=OFF`.
+
+For example, after preparing `linux-core-with-cuda`, you can compile just the SRHD device objects now and finish the executable later.
+
+```bash
+cmake --preset linux-core-with-cuda -DARCH_HYDRO_MODELS=SRHD -DARCH_ENABLE_SRHD_CUDA=ON
+cmake --build build/linux-core-with-cuda --target arch_cuda_srhd
+cmake --build build/linux-core-with-cuda --target ARCH
+```
+
+The middle step is optional. It compiles the two CUDA units, three host adapters and the required EOS support objects. Confirm the linked executable with `--list-cases` and `--check-run`. Adding SRHD to an existing Newtonian CUDA build uses the same commands with `BOTH` and the original build directory. Switching to a different compiler, SDK or backend requires its own prepared directory. On Windows use the Windows preset and run the matching `ARCH.exe`.
+
+For an audit, add `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` at configure time and run `python validation/srhd/build_graph.py build/linux-core-with-cuda SRHD --srhd-cuda` on the completed Ninja build. Pass the actual model set, and omit `--srhd-cuda` if that device solver should be absent.
 
 ### Manual configuration
 

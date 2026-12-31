@@ -136,10 +136,16 @@ endif()
 if(ARCH_HAS_SRHD)
     list(APPEND ARCH_NUMERICS_SOURCES src/numerics/srhd/StateAccess.cpp)
     list(APPEND ARCH_DRIVER_RUNTIME_SOURCES
-        src/driver/srhd/Host.cpp src/driver/srhd/Step.cpp src/driver/srhd/Regrid.cpp
+        src/driver/srhd/Host.cpp src/driver/srhd/Executor.cpp
+        src/driver/srhd/Step.cpp src/driver/srhd/Regrid.cpp
         src/driver/srhd/Burn.cpp src/driver/srhd/Heat.cpp)
     list(APPEND ARCH_IO_SOURCES src/io/srhd/Publication.cpp src/io/srhd/Checkpoint.cpp)
     list(APPEND ARCH_DISPATCH_SOURCES src/driver/srhd/Evolution.cpp)
+endif()
+if(ARCH_HAS_SRHD)
+    set_property(SOURCE src/core/policy/HydroModel.cpp src/driver/srhd/Evolution.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS
+        ARCH_REGISTER_SRHD_CUDA=${ARCH_BUILD_SRHD_CUDA})
 endif()
 # A build choice must never change the inline definition of a public type.
 set_property(SOURCE src/core/policy/HydroModel.cpp src/driver/SolverDispatch.cpp

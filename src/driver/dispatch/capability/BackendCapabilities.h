@@ -52,7 +52,7 @@ enum class BackendCapabilityCode : std::uint16_t
     UnsupportedStateLayout,
     UnsupportedBoundaryFeature,
     CuDssRuntimeUnavailable,
-    SrhdCpuOnly,
+    SrhdCudaNotCompiled,
     SrhdCombination,
 };
 
@@ -264,8 +264,12 @@ constexpr std::string_view capability_name(BackendCapabilityCode code) noexcept
         return "cuDSS or its cuBLAS runtime libraries are unavailable. "
                "Restore the configured cuDSS/CUDA installation. If it moved, reconfigure with "
                "-DCUDSS_ROOT=<cuDSS-prefix> -DARCH_ENABLE_CUDSS=ON and rebuild ARCH.";
-    case BackendCapabilityCode::SrhdCpuOnly:
-        return "SRHD is qualified on CPU only. Select compute_backend=cpu or auto.";
+    case BackendCapabilityCode::SrhdCudaNotCompiled:
+        return "This binary has no SRHD CUDA solver. Select compute_backend=cpu, or reconfigure from the "
+               "source root with a CUDA toolchain. For example, run cmake -S . -B build "
+               "-DARCH_HYDRO_MODELS=BOTH -DARCH_ENABLE_CUDA=ON -DARCH_ENABLE_SRHD_CUDA=ON "
+               "then cmake --build build --target ARCH. Use your CUDA build directory in place of build. "
+               "For SRHD alone use -DARCH_HYDRO_MODELS=SRHD.";
     case BackendCapabilityCode::SrhdCombination:
         return "SRHD requires 1D Cartesian, solver=HLL, reconstruct=pcm or plm, time_integrator=rk2, "
                "and periodic, outflow or reflecting faces. Select ideal without reactions, or "
@@ -325,7 +329,19 @@ inline CapabilityResult query_support(
             && (cpu_plan.reconstruction == ReconstructionId::Pcm
                 || cpu_plan.reconstruction == ReconstructionId::Muscl)
             && cpu_plan.time_integrator == TimeIntegratorId::Rk2;
-        return {supported, false, supported ? Code::Supported : Code::SrhdCombination, Code::SrhdCpuOnly};
+        if (!supported) return {false,false,Code::SrhdCombination,Code::SrhdCombination};
+        Code code=Code::Supported;
+        if (!srhd_cuda_available() || probe.state==RuntimeProbeState::BuildDisabled)
+            code=Code::SrhdCudaNotCompiled;
+        else if (cuda_plan.linear_solver!=cpu_plan.linear_solver)
+            code=Code::SrhdCombination;
+        else if (probe.state!=RuntimeProbeState::Available)
+            code=Code::RuntimeUnavailable;
+        else if (!detail::selected_minimum_compute_capability(cuda_plan,probe.device))
+            code=Code::ComputeCapabilityTooLow;
+        else if (!probe.device.compiled_image_available)
+            code=Code::CudaImageUnavailable;
+        return {true,code==Code::Supported,Code::Supported,code};
     }
 
     if (cpu_plan.linear_solver == LinearSolverId::CuDss) {

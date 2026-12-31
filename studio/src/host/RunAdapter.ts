@@ -17,6 +17,7 @@ function validBuildHint(code:unknown,hint:unknown){
  if(hint===undefined)return true;
  if(!record(hint)||hint.value!=='ON'||Object.keys(hint).some(key=>key!=='option'&&key!=='value'))return false;
  return (code==='CUDA_NOT_BUILT'&&hint.option==='ARCH_ENABLE_CUDA')||
+  (code==='SRHD_CUDA_NOT_BUILT'&&hint.option==='ARCH_ENABLE_SRHD_CUDA')||
   (code==='KLU_NOT_BUILT'&&hint.option==='ARCH_ENABLE_KLU')||
   (code==='CUDSS_NOT_BUILT'&&hint.option==='ARCH_ENABLE_CUDSS');
 }
@@ -34,7 +35,7 @@ export function validateExecutionPreflight(v:unknown,expected:{caseId:string;con
  }else{
   const d=v.data;
   if(!record(d)||(d.hydroModel!==undefined&&d.hydroModel!=='newtonian'&&d.hydroModel!=='srhd')||
-   (d.hydroModel==='srhd'&&d.resolvedBackend!=='cpu')||
+   (d.hydroModel==='srhd'&&!oneOf(d.linearSolver,['none','denselu']))||
    (d.diffusionIntegrator!==undefined&&!oneOf(d.diffusionIntegrator,d.hydroModel==='srhd'?['none','sr_heat_rk2']:['none','rkl1','rkl2']))||
    (d.diffusionIntegrator==='sr_heat_rk2'
     ? typeof d.heatRelaxationSeconds!=='number'||!Number.isFinite(d.heatRelaxationSeconds)||d.heatRelaxationSeconds<=0
@@ -47,6 +48,17 @@ export function validateExecutionPreflight(v:unknown,expected:{caseId:string;con
    throw new Error('Contradictory execution backend selection.');
  }
  return v as unknown as ExecutionPreflight;
+}
+// Core chooses the executor. Both Host and renderer check its saved request.
+export function backendInputIssue(inspection:RunPreparation['inspection'],data:ExecutionPreflight['data']){
+ if(!data)return;
+ const value=(key:string)=>inspection.parameters.find(p=>p.key===key)?.resolvedValue;
+ // Older binaries omit the model in both replies.
+ if(data.hydroModel!==value('hydro_model'))
+  return 'The hydrodynamic model differs between inspection and execution preflight.';
+ const requested=value('compute_backend');
+ if(requested!==undefined&&(typeof requested!=='string'||requested.trim().toLowerCase()!==data.requestedBackend))
+  return 'The backend selection differs between inspection and execution preflight.';
 }
 export function validateRunPreparation(v:unknown,expected:PrepareRunRequest&{configPath:string;binaryPath:string}):RunPreparation{
  scope(v,expected.projectId);
@@ -62,9 +74,8 @@ export function validateRunPreparation(v:unknown,expected:PrepareRunRequest&{con
  if(v.backend!==null){
   if(!record(v.backend)||!record(v.backend.identity)||!uuid(v.backend.identity.requestId))throw new Error('Execution preflight identity missing.');
   const checked=validateExecutionPreflight(v.backend,{caseId:expected.caseId,configRevision:expected.configRevision,requestId:String(v.backend.identity.requestId)});
-  // Older binaries omit the model from both replies.
-  if(checked.data&&checked.data.hydroModel!==inspection.parameters.find(p=>p.key==='hydro_model')?.resolvedValue)
-   throw new Error('The hydrodynamic model differs between inspection and execution preflight.');
+  const mismatch=backendInputIssue(inspection,checked.data);
+  if(mismatch)throw new Error(mismatch);
  }
  if(v.canConfirm&&(v.issues.length||!record(v.backend)||v.backend.status!=='ok'||inspection.status!=='ok'||inspection.completeness.state!=='complete'||inspection.diagnostics.some(d=>d.severity==='error')))
   throw new Error('Contradictory Run readiness.');

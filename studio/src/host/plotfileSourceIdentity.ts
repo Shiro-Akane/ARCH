@@ -36,7 +36,7 @@ export function sourceEvidenceValid(v:unknown):v is PlotfileSourceEvidence {
    v.eosIdentityVersion!=='arch-eos-identity-1'||v.recordsVerified!==true||
    !['true','false','unknown'].includes(String(v.sourceGitDirty))||v.sourceGitSource!=='optional-build-time-annotation'||
    v.sourceGitHead!==null&&(typeof v.sourceGitHead!=='string'||!/^[a-f0-9]{40}$/.test(v.sourceGitHead))||
-   !['cpu','cuda'].includes(String(v.resolvedBackend))||v.unknownIdentityReasons!==undefined||
+   (v.resolvedBackend!=='cpu'&&v.resolvedBackend!=='cuda')||v.unknownIdentityReasons!==undefined||
    v.caseId===null||v.runId===null||v.binarySha256===null||v.rawConfigSha256===null||v.eosType===null||v.eosUnitSystem!=='cgs')return false;
   const kind=v.eosType==='ideal'?'not-applicable':v.eosType==='helmholtz'?'accepted-table-content':'accepted-table-content-and-component-interpretation';
   if(v.eosTableIdentityKind!==kind||v.eosType!=='ideal'&&v.eosTableState!=='recorded'||

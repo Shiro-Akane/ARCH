@@ -4,6 +4,10 @@
 
 核对计算结果时，先找到对应的物理问题。每节都给出可用的输入、参考解或参考数据，以及用来比较的物理量或误差。文中的实测值对应当时的源码、构建、计算后端和输入。v1.4.1 标签中保留了原始运行记录，包括未通过的检查。[按版本查看验证记录](https://github.com/Shiro-Akane/ARCH/tree/v1.4.1/validation)
 
+## SRHD 分支
+
+参阅 [CPU 的方程与验收](../docs/development/SrhdCpuAcceptance.zh-CN.md)、[热传导参考解](../docs/development/SrhdHeatConduction.zh-CN.md)、[燃烧传热切换](../docs/development/SrhdSwitchAcceptance.zh-CN.md)与 [CUDA 和重启对照](../docs/development/SrhdCudaAcceptance.zh-CN.md)。用 Ninja 和 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` 构建程序后，执行 `python validation/srhd/build_graph.py BUILD_DIR MODEL`。将 BUILD_DIR 替换为构建目录，MODEL 取 NEWTONIAN、SRHD 或 BOTH。需验证 SRHD 设备实现时追加 `--srhd-cuda`。
+
 ## 运行检测
 
 按构建指南启用测试。用 `ctest --test-dir build-cpu -N` 查看实际注册项，用 `ctest --test-dir build-cpu -R '^shared_stage_scheduler$' --output-on-failure` 运行指定检测。按本机构建替换目录。CPU/CUDA 应用对照使用同一次 CUDA 构建的 ARCH 与 checkpoint 比较器，各次运行使用独立的新输出目录。科学验证脚本使用 NumPy 和 h5py。[应用矩阵与运行参数](backend/README.md) · [数值验收标准](../docs/development/CudaReleaseStandard.md)
