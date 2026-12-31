@@ -357,6 +357,8 @@ cmake --build build/linux-core-with-cuda --target ARCH
 
 中间一步可选，包含两个 CUDA 单元、三个宿主适配单元及必需的 EOS 支持对象。最后用 `--list-cases` 和 `--check-run` 核对实际链接的程序。在已有的牛顿 CUDA 目录增编 SRHD 时，把第一条命令中的集合改为 `BOTH` 并沿用原目录。切换编译器、SDK 或后端时单独准备目录。Windows 换成对应预设和 `ARCH.exe`。
 
+预检报 `HYDRO_MODEL_NOT_COMPILED` 或 `CASE_NOT_COMPILED` 时，可按英文提示在原目录补编。若只需现有模型，改用该程序 `--list-cases` 列出的算例。`UNKNOWN_CASE` 要先核对注册名，例如 `Gaussian` 是注册名，`GaussianPulse` 是源码目录。若同时报告 `CASE_HYDRO_MODEL_CONFLICT`，先换用兼容的初态或模型。例如 `Sod` 缺少 SRHD 初态，补编仍不能运行该组合。用 `SrWave` 做牛顿对照则需要 `BOTH`，以同时保留算例与牛顿求解器。
+
 若要复核编译清单，配置时增加 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`，完成 Ninja 构建后执行 `python validation/srhd/build_graph.py build/linux-core-with-cuda SRHD --srhd-cuda`。模型集合填实际选择。预期不含 SRHD 设备求解器时去掉 `--srhd-cuda`。
 
 ### 手工配置
@@ -436,7 +438,7 @@ git lfs checkout EOS_toolkit/tables/helmholtz/helm_table.dat
 <a id="install-a-runtime-package"></a>
 ## 安装运行包
 
-编译所选 profile 并准备上述三份 EOS 表后，安装 Runtime 组件。
+编译所选 profile 并准备上述三份 EOS 表后，安装 Runtime 组件。切换模型集合后使用新的安装目录，以免保留上一次的示例。以下命令适用于 NEWTONIAN 和 BOTH。仅安装 SRHD 时，将最后一行的 `Sod simulation/Sod/Sod_beginner.par` 换成 `SrWave simulation/SrWave/SrWave.par`。
 
 Linux／WSL2：
 

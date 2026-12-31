@@ -341,6 +341,8 @@ cmake --build build/linux-core-with-cuda --target ARCH
 
 The middle step is optional. It compiles the two CUDA units, three host adapters and the required EOS support objects. Confirm the linked executable with `--list-cases` and `--check-run`. Adding SRHD to an existing Newtonian CUDA build uses the same commands with `BOTH` and the original build directory. Switching to a different compiler, SDK or backend requires its own prepared directory. On Windows use the Windows preset and run the matching `ARCH.exe`.
 
+If preflight reports `HYDRO_MODEL_NOT_COMPILED` or `CASE_NOT_COMPILED`, follow the rebuild hint in the same directory, or choose a case for an installed model from `--list-cases`. For `UNKNOWN_CASE`, check the registration key. For example, the directory `GaussianPulse` registers `Gaussian`. Resolve `CASE_HYDRO_MODEL_CONFLICT` first. Rebuilding cannot give `Sod` an SRHD initial state. To run the Newtonian comparison with `SrWave`, choose `BOTH` so that the case and the Newtonian solver are present together.
+
 For an audit, add `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` at configure time and run `python validation/srhd/build_graph.py build/linux-core-with-cuda SRHD --srhd-cuda` on the completed Ninja build. Pass the actual model set, and omit `--srhd-cuda` if that device solver should be absent.
 
 ### Manual configuration
@@ -417,7 +419,7 @@ These commands also work in PowerShell. Download missing objects with the scoped
 
 ## Install a runtime package
 
-After building the selected profile, materialize all three EOS tables listed above, then install the Runtime component.
+After building the selected profile, materialize all three EOS tables listed above, then install the Runtime component. Use a fresh prefix after changing models to avoid retaining old examples. The commands below run a case from NEWTONIAN or BOTH. For SRHD alone, replace `Sod simulation/Sod/Sod_beginner.par` in the last line with `SrWave simulation/SrWave/SrWave.par`.
 
 Linux / WSL2:
 

@@ -44,11 +44,26 @@ labels or dimensional guesses. Schema publishing does not evaluate a config.
 Options retain canonical value and acceptedNames. The optional `hydro_model`
 parameter defaults to `newtonian`. Its options include `available` and, for an
 unavailable equation, an English `unavailableReason`. Preserve explicit input
-when displaying an unavailable option. The Core rejects an unknown model with
+when displaying an unavailable option. In builds with SRHD device support
+metadata, `options.srhdCudaAvailable` is a boolean for the linked SRHD CUDA
+implementation. An absent property means unknown in an older executable.
+A true value still requires runtime device and case checks.
+
+The Core rejects an unknown model with
 `UNKNOWN_HYDRO_MODEL` and a known but omitted solver with
 `HYDRO_MODEL_NOT_COMPILED` before creating the case. Other methods retain
 their existing option schema. Units preserve known/dimensionless/not-applicable/
 coordinate-dependent/mixed-state/not-specified distinction, including null unit.
+
+A case that is absent from this executable needs a separate check. A
+recognized built-in case filtered by the model selection reports
+`CASE_NOT_COMPILED` with a rebuild command. An unrecognized registration key
+reports `UNKNOWN_CASE`. For a built-in Newtonian initializer requested with
+SRHD, `CASE_HYDRO_MODEL_CONFLICT` identifies the combination before Setup.
+This applies even in a Newtonian-only executable. A concurrent missing-solver
+hint applies only after choosing a compatible case. A Newtonian run of
+`SrWave` requires BOTH to provide that fixture and the Newtonian solver. The list returned by `--list-cases` contains actual
+registrations only.
 
 ## Inspection parameter
 

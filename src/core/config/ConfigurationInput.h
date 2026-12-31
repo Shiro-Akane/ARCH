@@ -7,9 +7,11 @@
  */
 #pragma once
 
+#include <algorithm>
 #include <unordered_map>
 
 #include "core/problem/ProblemRegistry.h"
+#include "core/policy/HydroCase.h"
 #include "core/config/RefinementSelection.h"
 
 namespace arch::config {
@@ -46,6 +48,21 @@ struct ConfigurationInput {
                 "Configuration requirements or input consumers remain unresolved.", {}}});
     }
 };
+
+namespace input_detail {
+inline void diagnose_case(ConfigurationInput& result, bool registered)
+{
+    const auto issue = dispatch::check_hydro_case(result.case_id, result.standard.hydro_model, registered);
+    if (!issue.model_message.empty())
+        for (auto& d : result.diagnostics)
+            if (d.code == "HYDRO_MODEL_NOT_COMPILED") d.message = issue.model_message;
+    if (!issue.code.empty())
+        result.diagnostics.push_back({"case", issue.code, issue.message, {}});
+    if (registered && !result.declaration.complete)
+        result.diagnostics.push_back({"case", "INCOMPLETE_CASE_DECLARATION",
+            "The registered case has not declared all configuration consumers.", {}});
+}
+} // namespace input_detail
 
 inline ConfigurationInput AnalyzeConfigurationInput(
     const ConfigParser& parser, const std::string& case_id,
@@ -116,8 +133,7 @@ inline ConfigurationInput AnalyzeConfigurationInput(
             record.source_evidence.reset();
         }
     }
-    if (result.standard.hydro_model == dispatch::HydroModelId::Srhd
-        && dispatch::hydro_model_available(result.standard.hydro_model)) {
+    if (result.standard.hydro_model == dispatch::HydroModelId::Srhd) {
         const auto* gravity = input_detail::get<std::string>(result.standard, "gravity_type");
         if (gravity && (dispatch::ascii_iequals(*gravity, "self") || dispatch::ascii_iequals(*gravity, "external")))
             result.standard.diagnostics.push_back({"gravity_type", "SRHD_GRAVITY_CONFLICT",
@@ -127,12 +143,7 @@ inline ConfigurationInput AnalyzeConfigurationInput(
                 parser.Locations("gravity_type")});
     }
     result.diagnostics = result.standard.diagnostics;
-    if (!registration)
-        result.diagnostics.push_back({"case", "UNKNOWN_CASE",
-            "No case is registered under the supplied case ID: " + case_id, {}});
-    else if (!result.declaration.complete)
-        result.diagnostics.push_back({"case", "INCOMPLETE_CASE_DECLARATION",
-            "The registered case has not declared all configuration consumers.", {}});
+    input_detail::diagnose_case(result, registration != nullptr);
 
     // The main logging owner derives its directory from out_dir when absent.
     InputRecord log;

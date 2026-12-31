@@ -4,7 +4,10 @@ Start with the [implementation ownership map](ImplementationOwnership.md). CPU a
 
 ## Find the implementation
 
-The [SRHD implementation and acceptance plan](SrhdImplementationPlan.zh-CN.md) covers model selection, build isolation, resource-aware CUDA builds in phase 2.5, Newtonian regression checks and Studio volume rendering. For qualification results, start with [Newtonian state access](SrhdStateAcceptance.zh-CN.md), [CPU SRHD and stellar matter](SrhdCpuAcceptance.zh-CN.md), [heat conduction](SrhdHeatConduction.zh-CN.md), [switching models](SrhdSwitchAcceptance.zh-CN.md), [build and runtime checks](SrhdBuildAcceptance.zh-CN.md) and [SRHD CUDA qualification](SrhdCudaAcceptance.zh-CN.md).
+The [SRHD plan](SrhdImplementationPlan.zh-CN.md) links the [design and baseline](SrhdDesignBasis.zh-CN.md) to the original acceptance criteria and current coverage.
+
+- Check [Newtonian state access](SrhdStateAcceptance.zh-CN.md), [CPU SRHD and stellar matter](SrhdCpuAcceptance.zh-CN.md), [heat conduction](SrhdHeatConduction.zh-CN.md) and [switching models](SrhdSwitchAcceptance.zh-CN.md) for the physics.
+- Check [build and runtime costs](SrhdBuildAcceptance.zh-CN.md), [device qualification](SrhdCudaAcceptance.zh-CN.md) and [build selection and installation](SrhdIntegrationAcceptance.zh-CN.md) for deployment.
 
 | Area | Entry point | Relevant checks |
 | --- | --- | --- |

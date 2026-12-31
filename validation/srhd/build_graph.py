@@ -109,6 +109,16 @@ def verify_sources(owners, newtonian, srhd, device):
     require(registrations <= {Path(path).name for path in paths}, "Missing registration consumer.")
 
 
+def heavy_owner(ninja, name):
+    # Ninja uses native separators. outputs() has already normalized the
+    # target name extracted from the command and the compile database.
+    _, separator, edge = ninja.replace("\\", "/").partition("\nbuild " + name + ":")
+    if not separator:
+        return False
+    settings = edge.partition("\n\n")[0].splitlines()
+    return any(line.strip() == "pool = arch_cuda_heavy" for line in settings)
+
+
 def verify_device(build, cache_entries, owners, run, newtonian, device):
     cuda = cache_entries["ARCH_ENABLE_CUDA"].upper() in ("ON", "1", "TRUE", "YES")
     sources = [p for p, _ in owners.values() if p.endswith(".cu")]
@@ -130,8 +140,7 @@ def verify_device(build, cache_entries, owners, run, newtonian, device):
         if not path.startswith("src/cuda/srhd/"):
             continue
         require(device, "Unexpected SRHD device code: " + path)
-        section = ninja.split("\nbuild " + name + ":", 1)
-        require(len(section) == 2 and "pool = arch_cuda_heavy" in section[1].split("\n\n", 1)[0],
+        require(heavy_owner(ninja, name),
                 "SRHD object escaped the heavy job pool: " + name)
     return sources
 
@@ -154,6 +163,29 @@ def main(build, requested, device):
     require(len(cases) == len(set(cases)), "Duplicate executable case registration.")
     require(("SrWave" in cases) == srhd and ("Sod" in cases) == newtonian and
             {"BurnGradient", "BurnOneZone"} <= set(cases), "Incorrect model-specific case selection.")
+    # Compare the build's knowledge of omitted cases with the executable's
+    # independent static registrations. Unlisted user cases may add entries.
+    catalog = (build / "generated/BuiltinHydroCases.inc").read_text(encoding="utf-8")
+    builtin = {}
+    for line in catalog.splitlines():
+        entry = re.fullmatch(r'\s*\{"([^"]+)", HydroCase::(Newtonian|Wave|Burn)\},', line)
+        require(entry is not None, "Malformed built-in case entry: " + line)
+        key, profile = entry.groups()
+        require(key not in builtin, "Duplicate built-in case: " + key)
+        builtin[key] = {"Newtonian": newtonian, "Wave": srhd, "Burn": True}[profile]
+    require(all((key in cases) == selected for key, selected in builtin.items()),
+            "Built-in case metadata and executable registrations disagree.")
+    if not newtonian:
+        require(set(cases) == {key for key in builtin if builtin[key]},
+                "An unqualified case reached an SRHD-only executable.")
+    schema = json.loads(read(binary, "--config-schema", cwd=src))
+    parameters = [item for item in schema["parameters"] if item["key"] == "hydro_model"]
+    require(len(parameters) == 1, "Expected one hydro_model declaration.")
+    options = parameters[0]["options"]
+    for model, expected in (("newtonian", newtonian), ("srhd", srhd)):
+        entries = [item["available"] for item in options["choices"] if item["value"] == model]
+        require(len(entries) == 1 and entries[0] is expected, "Incorrect executable model: " + model)
+    require(options["srhdCudaAvailable"] is device, "Incorrect SRHD device capability.")
     print(json.dumps(dict(model=requested, cases=sorted(cases), objects=len(owners),
                           cuda_sources=sorted(sources), binary_bytes=binary.stat().st_size), indent=2))
 

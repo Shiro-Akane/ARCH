@@ -28,13 +28,8 @@ endif()
 file(GLOB_RECURSE ARCH_CASE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/simulation/*.cpp")
 list(SORT ARCH_CASE_SOURCES)
-# An unannotated case keeps its Newtonian registration. Include only the
-# reviewed case directories (and their boundary helpers) in an SR-only build.
-if(NOT ARCH_HAS_NEWTONIAN)
-    list(FILTER ARCH_CASE_SOURCES INCLUDE REGEX "/simulation/(SrWave|BurnGradient|BurnOneZone)/")
-elseif(NOT ARCH_HAS_SRHD)
-    list(FILTER ARCH_CASE_SOURCES EXCLUDE REGEX "/simulation/SrWave/")
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/HydroCases.cmake")
+arch_select_hydro_cases(ARCH_CASE_SOURCES)
 
 # Bind reviewed unit evidence to the case source actually compiled. Edits
 # invalidate evidence until Core re-audits it; no declarations in user cases.
@@ -378,11 +373,11 @@ install(TARGETS ARCH
 
 set(ARCH_INSTALL_DATADIR "${CMAKE_INSTALL_DATADIR}/arch")
 if(ARCH_HAS_NEWTONIAN)
-install(FILES
-    simulation/Sod/Sod_beginner.par
-    simulation/Sod/Sod.par
-    DESTINATION "${ARCH_INSTALL_DATADIR}/simulation/Sod"
-    COMPONENT Runtime)
+    install(FILES
+        simulation/Sod/Sod_beginner.par
+        simulation/Sod/Sod.par
+        DESTINATION "${ARCH_INSTALL_DATADIR}/simulation/Sod"
+        COMPONENT Runtime)
 endif()
 if(ARCH_HAS_SRHD)
     install(FILES simulation/SrWave/SrWave.par

@@ -5,6 +5,7 @@
 #include "driver/dispatch/ExecutionPreflight.h"
 
 #include "core/config/ConfigValidation.h"
+#include "core/policy/HydroCase.h"
 #include "interface/ProblemGenerator.h"
 #include "physics/boundary/UserBoundary.h"
 #include "physics/eos/eosdispatch.h"
@@ -40,11 +41,11 @@ boundary::ResolvedUserBoundaries ResolveEvolutionBoundaries(
                 throw std::invalid_argument("SRHD ideal-gas conduction requires alpha_therm > 0 in cm^2/s.");
         }
         const auto& burn = config.physics.burn;
-        const auto& name = problem.RegisteredName();
-        if (name != "SrWave" && name != "BurnGradient" && name != "BurnOneZone")
+        const auto profile = hydro_case(problem.RegisteredName());
+        if (!supports_srhd(profile))
             throw std::invalid_argument("Case '" + problem.RegisteredName()
                 + "' has no SRHD initial-state contract. Select SrWave, BurnGradient, BurnOneZone or a compatible Newtonian build.");
-        if ((name == "SrWave") != !burn.use_burn)
+        if ((profile == HydroCase::Burn) != burn.use_burn)
             throw std::invalid_argument("Use SrWave without burning, or BurnOneZone or BurnGradient with burning.");
         if (burn.use_burn && (burn.use_nse || burn.use_shock_burn_limiter))
             throw std::invalid_argument("SRHD aprox13 requires use_nse=false and use_shock_burn_limiter=false. "

@@ -19,6 +19,7 @@
 #include "api/Preview.h"
 
 #include "api/Configuration.h"
+#include "core/policy/HydroCase.h"
 #include "api/PreviewSession.h"
 #include "api/configuration/ParameterMetadata.h"
 #include "api/configuration/ValueDomain.h"
@@ -202,11 +203,8 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         const bool relativistic = config.physics.hydro_model == dispatch::HydroModelId::Srhd;
 #if ARCH_REGISTER_SRHD
         std::optional<srhd::Material> sr_material;
-        if (relativistic) {
-            if (request.case_id != "SrWave" && request.case_id != "BurnGradient"
-                && request.case_id != "BurnOneZone")
-                throw std::invalid_argument("This case has no SRHD initial-state contract.");
-        }
+        if (relativistic && !dispatch::supports_srhd(dispatch::hydro_case(request.case_id)))
+            throw std::invalid_argument("This case has no SRHD initial-state contract.");
 #endif
         const auto selected_eos = EOSDispatcher::configured_eos(config);
         if (!selected_eos) throw std::invalid_argument("Unknown EOS type: " + config.physics.eos_type);
@@ -494,7 +492,7 @@ std::string PreviewCapabilities() {
             row["supportedShockDirections"] = directions;
         }
         const int field_count = dispatch::hydro_model_available(dispatch::HydroModelId::Srhd)
-            && entry.name == "SrWave" ? 8 : preview_field_count(largest_dimension, domain.curved);
+            && dispatch::hydro_case(entry.name) == dispatch::HydroCase::Wave ? 8 : preview_field_count(largest_dimension, domain.curved);
         row["maxFields"] = field_count;
         auto fields = Json::array();
         for (int i = 0; i < field_count; ++i) fields.push(field_keys[i]);

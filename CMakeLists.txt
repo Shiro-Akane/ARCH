@@ -26,6 +26,9 @@ if(BUILD_TESTING)
     if(ARCH_HAS_SRHD)
         include(cmake/tests/SrhdTests.cmake)
     endif()
+    add_test(NAME hydro_case_selection COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/configuration/test_case_selection.py"
+        $<TARGET_FILE:ARCH> "${ARCH_HYDRO_MODELS}" "${CMAKE_CURRENT_SOURCE_DIR}/simulation")
 endif()
 
 if(ARCH_ENABLE_CUDA)

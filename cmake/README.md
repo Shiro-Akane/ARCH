@@ -6,17 +6,22 @@
 
 | Module | Responsibility |
 | --- | --- |
-| [HydroModels.cmake](project/HydroModels.cmake) | Validate the cached model request before compiler and dependency discovery. Only `NEWTONIAN` is implemented. |
+| [HydroModels.cmake](project/HydroModels.cmake) | Validate `NEWTONIAN` (the default), `SRHD` or `BOTH` before compiler and dependency discovery. |
+| [HydroCases.cmake](project/HydroCases.cmake) | Select built-in case directories and generate the private table for diagnostics. Local cases keep their own registrations. |
 | [BuildOptions.cmake](project/BuildOptions.cmake) | C++ standard, options, compiler cache, optimized-build policy and IPO linker selection |
 | [BuildResources.cmake](project/BuildResources.cmake) | Effective host CPU and available memory probes, including Linux affinity and cgroup v2 limits |
 | [BuildScheduling.cmake](project/BuildScheduling.cmake) | CUDA and host Ninja pool budgets, numeric overrides and defaults for precompiled headers and links |
 | [Application.cmake](project/Application.cmake) | Unidirectional layered static targets (`arch_core`, `arch_numerics`, `arch_physics`, `arch_io`, `arch_driver_runtime`, `arch_solver_dispatch`, `arch_api`), `include/`-scoped `arch_cases` objects, numerical build contract, run identity and Windows helpers |
 | [BuildIdentity.cmake](project/BuildIdentity.cmake) | Source ownership and configured C/C++/CUDA/resource-compiler identity |
 | [Newtonian.cmake](project/Newtonian.cmake) | Newtonian initialization, gravity, diffusion and the binding objects archived in `arch_solver_dispatch`. `arch_hydro_common` builds the independent material and numerical layers. |
+| [Srhd.cmake](project/Srhd.cmake) | Bind the initializer when building SRHD alone. The shared application list selects SRHD evolution, checkpoint and plot objects. |
 | [CustomNetworks.cmake](CustomNetworks.cmake) | Generated-package checks and shared network registry |
 | [HostTests.cmake](tests/HostTests.cmake) | CPU and tooling tests; deferred I/O regression registration |
 | [CudaBackend.cmake](cuda/CudaBackend.cmake) | CUDA/cuDSS discovery, source owners, per-target pool selection and dependency ordering |
 | [CudaNewtonian.cmake](cuda/CudaNewtonian.cmake) | Selected Newtonian gravity, flux families and diffusion owners. The backend orders the selected archive members. |
+| [CudaNewtonianObjects.cmake](cuda/CudaNewtonianObjects.cmake) | Collect the selected Newtonian CUDA owners, including the original combinations of EOS, fluxes and burn routes. |
+| [CudaSrhd.cmake](cuda/CudaSrhd.cmake) | Build `arch_cuda_srhd` from material owners, host control, transport and reaction. This target can be built before the final executable. |
+| [SrhdTests.cmake](tests/SrhdTests.cmake) and [SrhdCudaTests.cmake](tests/SrhdCudaTests.cmake) | Host reference tests and device coverage for the chosen SRHD implementation |
 | [CudaTests.cmake](tests/CudaTests.cmake) | Device tests when CUDA and testing are enabled |
 | [Studio.cmake](studio/Studio.cmake) | Optional Linux/Windows Electron assets, runtime, launcher and portable package |
 | [Dependencies.cmake](dependencies/Dependencies.cmake) | OpenMP, HDF5, HighFive and KLU linkage |
@@ -24,7 +29,7 @@
 | [WindowsRuntime.cmake](project/WindowsRuntime.cmake) | Shared Core/Studio DLL directories, compiler environment and CLI `arch-env.cmd` |
 | [LinuxTools.cmake](studio/LinuxTools.cmake) / [WindowsTools.cmake](studio/WindowsTools.cmake) | Emits platform-local tool manifests (`linux-tools.json` / Windows desktop tool paths) for Studio Host and Main |
 
-Host tests are declared before the optional CUDA backend. Dependency discovery then attaches libraries, and `arch_register_io_regression_tests()` registers tests that require HDF5 and KLU. Production presets leave test targets disabled unless requested.
+Tests follow the selected models. Host tests are declared before the optional CUDA backend. With Newtonian support, `arch_register_io_regression_tests()` runs after dependency discovery for tests requiring HDF5 and KLU. Production presets leave test targets disabled unless requested.
 
 The `<linux|windows>-<core|desktop>[-with-cuda]` profiles write to `build/<profile>/`. Their explicit preparation step publishes `prepared-toolchain.cmake` there; normal configuration and compilation remain CMake operations. Core preparation needs no Node or PE inspector. HDF5 preparation reuses a native C/zlib installation only after a link/run probe; HighFive and KLU retain their existing dependency owner.
 

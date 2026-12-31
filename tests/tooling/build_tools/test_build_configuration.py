@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import shlex
 import shutil
 import subprocess
@@ -13,6 +14,19 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 class HydroBuildTests(unittest.TestCase):
+    def test_device_pool_check_follows_the_actual_windows_and_linux_edge(self):
+        api = runpy.run_path(str(ROOT / "validation/srhd/build_graph.py"))
+        for sep, suffix in (("/", ".o"), ("\\", ".obj")):
+            name = "CMakeFiles/stage.dir/src/cuda/srhd/DeviceStep.cpp" + suffix
+            target = name.replace("/", sep)
+            self.assertEqual(api["outputs"]("cc -c source -o " + target), {name})
+            edge = "\nbuild " + target + ": CXX source\n  pool = "
+            other = "\n\nbuild next: CXX next.cpp\n  pool = arch_cuda_heavy\n"
+            self.assertTrue(api["heavy_owner"](edge + "arch_cuda_heavy" + other, name))
+            for pool in ("arch_regular", "arch_cuda_heavy_extra", ""):
+                self.assertFalse(api["heavy_owner"](edge + pool + other, name))
+            self.assertFalse(api["heavy_owner"](other, name))
+
     @unittest.skipUnless(shutil.which("cmake"), "CMake is required")
     def test_model_request_fails_before_toolchain_and_downloads(self):
         for value in ("NEWTONIAN;SRHD", "", "OFF", "newtonian", "GRHD", "srhd", "Both"):
@@ -90,8 +104,17 @@ class HydroBuildTests(unittest.TestCase):
         # build_graph.py also checks the full compile database and CLI.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for folder in ("cmake", "src", "include", "simulation"):
+            for folder in ("cmake", "src", "include"):
                 (root / folder).symlink_to(ROOT / folder, target_is_directory=True)
+            for source in (ROOT / "simulation").rglob("*.cpp"):
+                target = root / source.relative_to(ROOT)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(source)
+            # Local cases and their boundaries are independent of built-in names.
+            custom = root / "simulation/LocalProblem"
+            custom.mkdir()
+            for name in ("case.cpp", "physical_boundary.cpp"):
+                (custom / name).write_text("// test registration source\n")
             (root / "CMakeLists.txt").write_text(
                 "cmake_minimum_required(VERSION 3.22)\n"
                 "include(cmake/project/HydroModels.cmake)\n"
@@ -110,12 +133,17 @@ class HydroBuildTests(unittest.TestCase):
                         ["ninja", "-C", str(build), "-t", "commands", "ARCH"], text=True, timeout=30)
                     newtonian, srhd = mode != "SRHD", mode != "NEWTONIAN"
                     for path in ("src/driver/dispatch/bindings/DispatchHydro.cpp",
-                                 "src/numerics/elliptic/CartesianPoisson.cpp", "simulation/Sod/Sod.cpp"):
+                                 "src/numerics/elliptic/CartesianPoisson.cpp", "simulation/Sod/Sod.cpp",
+                                 "simulation/LocalProblem/case.cpp", "simulation/LocalProblem/physical_boundary.cpp"):
                         self.assertEqual(path in graph, newtonian, path)
                     for path in ("src/driver/srhd/Evolution.cpp", "src/io/srhd/Checkpoint.cpp",
                                  "simulation/SrWave/SrWave.cpp"):
                         self.assertEqual(path in graph, srhd, path)
                     self.assertIn("simulation/BurnGradient/BurnGradient.cpp", graph)
+                    catalog = (build / "generated/BuiltinHydroCases.inc").read_text()
+                    self.assertIn('{"Gaussian", HydroCase::Newtonian}', catalog)
+                    self.assertIn('{"SrWave", HydroCase::Wave}', catalog)
+                    self.assertNotIn("LocalProblem", catalog)
                     for flag, value, count in (("NEWTONIAN", newtonian, 4), ("SRHD", srhd, 4),
                                                ("SRHD_CUDA", False, 2 if srhd else 0)):
                         prefix = "-DARCH_REGISTER_" + flag + "="

@@ -36,6 +36,8 @@ stdin 上限为 1 MiB；单个 JSON 响应上限为 8 MiB。正常完成返回 0
 
 ## 后端选择与运行确认
 
+已知内置算例因模型集合被裁掉时，`CASE_NOT_COMPILED` 给出补编方法。缺少注册且不在内置清单中的名称返回 `UNKNOWN_CASE`，可用 `--list-cases` 核对。内置算例只支持牛顿初态时，选择 SRHD 返回 `CASE_HYDRO_MODEL_CONFLICT`。即使同时缺少求解器，仍需先换用适配的算例或模型。`SrWave` 的牛顿对照需要 BOTH，以同时保留该初态和牛顿求解器。
+
 配置错误保留 Core 的 `code`、`parameterKey` 和英文修复提示。超过 125 条输入错误时，最后附 `DIAGNOSTICS_TRUNCATED`。使用 `--inspect-config` 查看参数来源和具体位置。未知流体模型报告 `UNKNOWN_HYDRO_MODEL`。未编入的已知流体模型报告 `HYDRO_MODEL_NOT_COMPILED` 和构建选项。已编入的模型仍需通过组合预检。
 
 查询和正式启动共用 Core 的能力检查与后端选择。正式启动只执行一次算例准备。算例、边界与执行预检通过后才创建输出和日志目录，此时尚未读取重启状态、初始化网格或推进时间。

@@ -68,6 +68,7 @@ Json options(const std::string& key) {
                 {"unavailableReason", available ? Json() : Json(std::string(dispatch::hydro_model_error_message(model)))}}));
         }
         return Json::object({{"caseSensitive", false}, {"choices", choices},
+            {"srhdCudaAvailable", dispatch::srhd_cuda_available()},
             {"unknownBehavior", "error"}});
     }
     if (key == "hll_wave_speed") return simple_options({"roe", "davis"});
