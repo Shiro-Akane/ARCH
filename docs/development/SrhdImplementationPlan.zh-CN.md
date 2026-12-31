@@ -18,6 +18,7 @@
 | 9c　Linux 预设与桌面包 | [四个预设、10 组实跑与 2 组编译图](SrhdIntegrationAcceptance.zh-CN.md)、[界面操作](SrhdStudioAcceptance.zh-CN.md) |
 | 9d　CPU 持续集成 | [同目录按需增编、测试清单与切换](SrhdIntegrationAcceptance.zh-CN.md#cpu-持续集成) |
 | 集成复评　Studio | [构建检查、初态字段与原始选点](SrhdStudioAcceptance.zh-CN.md#按算例选择预览字段) |
+| 集成复评　求解器与构建 | [状态契约、预览依赖、数值与编译检查](SrhdReview.zh-CN.md) |
 
 ## 当前实现的分工
 
@@ -73,6 +74,6 @@
 
 ## 下一步的边界
 
-第 9 步还需复核 Windows 原生构建与启动。按第 8 节复评整条分支时，用复评后的源码完整重放 CPU 持续集成流程。
+第 9 步还需复核 Windows 原生构建与启动。用同一主线基准复测牛顿路径、双模型运行和 NVCC 的按需编译。
 
 多维 SRHD、曲线坐标、组分扩散、黏性、引力、GRHD 与物理辐射输运需要各自的物理定义与验收。

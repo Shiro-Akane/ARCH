@@ -59,13 +59,6 @@ set(ARCH_CORE_SOURCES
     src/core/files/FileFingerprint.cpp
     src/interface/ProblemGenerator.cpp)
 
-set(ARCH_NUMERICS_SOURCES
-    src/numerics/elliptic/CartesianPoisson.cpp
-    src/numerics/elliptic/CompositePoisson.cpp
-    src/numerics/multigrid/HostMultigrid.cpp
-    src/numerics/multigrid/CompositeMultigrid.cpp
-    src/numerics/multigrid/CompositeExecution.cpp)
-
 set(ARCH_PHYSICS_SOURCES
     src/physics/eos/eosdispatch.cpp
     src/physics/eos/sources/Tabular3DEOS.cpp
@@ -78,28 +71,15 @@ set(ARCH_PHYSICS_SOURCES
     src/physics/network/iso7/NetIso7.cpp
     ${ARCH_CUSTOM_NETWORK_SOURCES})
 
+# Both solvers publish HDF5 with the same identity conventions. Each solver
+# supplies its own checkpoint reader and state interpretation below.
 set(ARCH_IO_SOURCES
     src/io/hdf5/HDF5Writer.cpp
-    src/io/chk/CheckpointCompatibility.cpp
-    src/io/chk/ChkIO.cpp
-    src/io/plot/PlotIO.cpp)
-
-# Runtime owns the concrete topology, boundary, and accounting implementations.
-# Keep lifecycle consumers independent of the policy-template dispatch archive.
-set(ARCH_DRIVER_RUNTIME_SOURCES
-    src/driver/runtime/DriverRuntime.cpp
-    src/driver/runtime/DriverBoundary.cpp
-    src/driver/runtime/DriverBoundaryDiagnostics.cpp
-    src/physics/boundary/PhysicalBoundaryHandler.cpp
-    src/driver/runtime/DriverRegrid.cpp)
-
-# Model bindings enter this same archive from their selected OBJECT owners.
+    src/io/chk/CheckpointCompatibility.cpp)
 set(ARCH_DISPATCH_SOURCES
     src/driver/SolverDispatch.cpp
     src/driver/dispatch/ExecutionPreflight.cpp
-    src/driver/dispatch/capability/RuntimeProbe.cpp
-    src/driver/io/DriverIO.cpp
-    src/driver/stages/DriverBackendStartup.cpp)
+    src/driver/dispatch/capability/RuntimeProbe.cpp)
 
 set(ARCH_API_SOURCES
     src/api/configuration/Configuration.cpp
@@ -118,16 +98,28 @@ set(ARCH_API_SOURCES
 
 set(ARCH_APPLICATION_SOURCES src/main.cpp)
 
-# Select model-specific implementations before declaring targets, PCHs,
-# scheduling, identity and installation. SR-only never instantiates the
-# Newtonian driver, flux policies, gravity or time-stepping adapters.
-if(NOT ARCH_HAS_NEWTONIAN)
-    set(ARCH_NUMERICS_SOURCES "")
-    set(ARCH_DRIVER_RUNTIME_SOURCES "")
-    set(ARCH_IO_SOURCES src/io/hdf5/HDF5Writer.cpp src/io/chk/CheckpointCompatibility.cpp)
-    list(REMOVE_ITEM ARCH_DISPATCH_SOURCES
+# Add each implementation only when selected. Keep the source order in
+# BOTH identical to the corresponding single-model archive order.
+set(ARCH_NUMERICS_SOURCES "")
+set(ARCH_DRIVER_RUNTIME_SOURCES "")
+if(ARCH_HAS_NEWTONIAN)
+    list(APPEND ARCH_NUMERICS_SOURCES
+        src/numerics/elliptic/CartesianPoisson.cpp
+        src/numerics/elliptic/CompositePoisson.cpp
+        src/numerics/multigrid/HostMultigrid.cpp
+        src/numerics/multigrid/CompositeMultigrid.cpp
+        src/numerics/multigrid/CompositeExecution.cpp)
+    list(APPEND ARCH_DRIVER_RUNTIME_SOURCES
+        src/driver/runtime/DriverRuntime.cpp
+        src/driver/runtime/DriverBoundary.cpp
+        src/driver/runtime/DriverBoundaryDiagnostics.cpp
+        src/physics/boundary/PhysicalBoundaryHandler.cpp
+        src/driver/runtime/DriverRegrid.cpp)
+    list(APPEND ARCH_IO_SOURCES src/io/chk/ChkIO.cpp src/io/plot/PlotIO.cpp)
+    list(APPEND ARCH_DISPATCH_SOURCES
         src/driver/io/DriverIO.cpp src/driver/stages/DriverBackendStartup.cpp)
 endif()
+
 if(ARCH_HAS_SRHD)
     list(APPEND ARCH_NUMERICS_SOURCES src/numerics/srhd/StateAccess.cpp)
     list(APPEND ARCH_DRIVER_RUNTIME_SOURCES
@@ -136,8 +128,6 @@ if(ARCH_HAS_SRHD)
         src/driver/srhd/Burn.cpp src/driver/srhd/Heat.cpp)
     list(APPEND ARCH_IO_SOURCES src/io/srhd/Publication.cpp src/io/srhd/Checkpoint.cpp)
     list(APPEND ARCH_DISPATCH_SOURCES src/driver/srhd/Evolution.cpp)
-endif()
-if(ARCH_HAS_SRHD)
     set_property(SOURCE src/core/policy/HydroModel.cpp src/driver/srhd/Evolution.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS
         ARCH_REGISTER_SRHD_CUDA=${ARCH_BUILD_SRHD_CUDA})

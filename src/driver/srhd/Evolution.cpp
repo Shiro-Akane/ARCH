@@ -111,8 +111,6 @@ static void run_bound(const Material& material, std::string_view fingerprint,
             const double Q=material.conducting() ? saved->frame.heat.at(i) : 0;
             (void)material.recover(u,burn ? saved->frame.composition.at(i) : Fractions{},Q);
         }
-        for (double rate : saved->frame.enuc)
-            if (!std::isfinite(rate)) throw std::invalid_argument("Invalid SRHD restart ENUC.");
         run = saved->run;
     }
     const int capacity = cfg.grid.amr_max_blocks > 0 ? cfg.grid.amr_max_blocks : 10000;
@@ -171,6 +169,8 @@ static void run_bound(const Material& material, std::string_view fingerprint,
         output += Clock::now() - started;
     };
     if (ctrl.should_write_initial_output()) publish(true, true);
+    // Heat propagation and relaxation constrain the joint Courant proposal.
+    // There is no separate parabolic diffusion step to report.
     ctrl.print_header(burn,false);
     int retries = 0;
     while (!ctrl.is_finished()) {

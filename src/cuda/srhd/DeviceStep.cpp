@@ -124,7 +124,7 @@ double DeviceStep::estimate(amr::AMRControl& mesh, double cfl)
     require_owner(mesh);
     reset({});
     auto ctx=context(active_);
-    session_.traffic.kernels+=device::gather(ctx,input(Role::Accepted),!material_.helm,session_.stream());
+    session_.traffic.kernels+=device::gather(ctx,input(Role::Accepted),!reacting_,session_.stream());
     session_.traffic.kernels+=device::courant(ctx,cfl,session_.stream());
     check();
     return latest_.dt;
@@ -155,13 +155,12 @@ void DeviceStep::burn(amr::AMRControl&, double dt, bool first, const Inspection&
 
 void DeviceStep::stage(amr::AMRControl&, Stage lane, double dt, const Inspection& inspect)
 {
-    const auto [current, dest, weight, gathered] = lane;
     const auto ctx=context(active_);
     checked_=false;
-    if (!gathered)
-        session_.traffic.kernels+=device::gather(ctx,input(current),true,session_.stream());
-    session_.traffic.kernels+=device::stage(ctx,input(material_.helm ? Role::Trial : Role::Accepted),
-                                            output(dest),dt,weight,session_.stream());
+    if (!lane.gathered)
+        session_.traffic.kernels+=device::gather(ctx,input(lane.from),true,session_.stream());
+    session_.traffic.kernels+=device::stage(ctx,input(lane.opening),output(lane.to),
+                                            dt,lane.weight,session_.stream());
     if (inspect) {
         const auto previous=latest_.stats.interfaces;
         check();
@@ -194,7 +193,7 @@ void DeviceStep::report() const
                   << " max_warps=" << info.max_warps << "\n";
     };
     print("update",stage_info());
-    if (material_.helm) print("reaction",burn_info());
+    if (reacting_) print("reaction",burn_info());
 }
 
 } // namespace device

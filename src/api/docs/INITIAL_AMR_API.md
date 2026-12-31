@@ -20,21 +20,16 @@ initialFieldPreview、initialAmrPreview 与 previewDimensions，不保留 Sod/Ce
 ARCH --amr-resources Sod --config-stdin < simulation/Sod/Sod.par
 ```
 
-资源估算直接使用共同输入解析记录。必须显式提供nblockx1/nblockx2/nblockx3与lrefinemin/lrefinemax；
-max_blocks仍使用已登记的资源默认。缺项逐键报错，明确的零轴计数不等于缺失。
-仅需规模估算输入，不要求补写EOS、case初态或演化终点；显式的语法/类型/范围
-错误仍拒绝。execution.configurationScope=resource-count-inputs，
-simulationReadiness=not_checked，不能将规模成功当成整个配置可运行。
+资源估算使用共同输入解析记录。显式填写 `nblockx1`、`nblockx2`、`nblockx3`、`lrefinemin`、`lrefinemax`。写零和省略轴计数含义不同。`max_blocks` 可以使用登记的默认值。输入的语法、类型和范围仍须有效。无需加载 EOS、执行 Setup、分配网格或指定演化终点。`caseId` 只提供请求上下文。可运行性另用预检确认。
 
-不调用 Setup、不加载 EOS、不构建网格。caseId 仅为请求上下文；用于一般 1/2/3D 配置的规模提示。返回 `kind=amr-resource-estimate`，`data.levels` 列出 0 到 lrefinemax：
+响应的 `kind=amr-resource-estimate`。`data.levels` 列出 0 到 `lrefinemax` 的全域细化估算。
 
-- `fullDomainLeafBlocks`：全域升至此级的块数，B0 × 2^(dimension × level)。
-- `activeCells`：全域活动单元数，不含 ghost/padding。
-- `baseStateBytes`：目前三份状态、每份六个 double 数组，计入 ghost/padding 的基础存储。
-- `stateBytesIncludingSpecies`：Setup 前为 null；实际网格响应内已有组分数量时可计算。
-- `overflow`：任一存储计算超过 int64 时为 true，对应数值为 null，不能当零。
+- `fullDomainLeafBlocks` 为根块数乘以 2 的 `dimension × level` 次方。`activeCells` 只计内部单元。
+- `baseStateBytes` 包含三份状态，每份六个双精度数组，含 ghost 和 padding。纵向 SRHD 热传导另计三个热流数组，每块增加 `srHeatBytesPerBlock = 3 × BLOCK_NX × sizeof(double)`。热流只占内部单元，已包含在总数中。
+- `stateBytesIncludingSpecies` 在 Setup 前为 null。已知组分数的网格响应会加上组分存储量。
+- 超过 int64 范围时 `overflow` 为 true，对应的 null 表示数值不可用。
 
-`poolPreallocatedBaseBytes` 另列当前 `.par` 的池容量基础预分配；`max_blocks<=0` 使用 Core 原有的 10000 回退。数字是当前单进程布局下单份全域数据的规模，未包含 EOS、临时数组、树和迁移计划等；不是运行峰值或 OOM 预报，也不按节点数/rank 数分摊。
+`poolPreallocatedBaseBytes` 按 `max_blocks` 估算单进程主机上的基础数组容量。非正值沿用 10000 块回退。该值不含组分、对象元数据、分配器开销、EOS、树、迁移计划和临时数组。CUDA 执行器按活动网格独立管理设备缓冲区。评估实际内存峰值还需测量所选后端的工作区和重网格开销。
 
 ## 实际初始 AMR 网格
 

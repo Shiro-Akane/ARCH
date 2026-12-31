@@ -62,6 +62,7 @@ class SrState {
 
 public:
     static SrState bind(dispatch::HydroModelId configured, dispatch::HydroModelId planned, int species);
+    int species_count() const noexcept { return species_; }
     Read read(const FluidState& slot, int cells) const;
     Read read(const FluidState&&, int) const = delete;
     Write write(FluidState& slot, int cells) const;

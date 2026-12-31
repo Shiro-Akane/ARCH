@@ -10,6 +10,7 @@
 #pragma once
 
 #include "numerics/srhd/ReactionData.h"
+#include "physics/network/aprox13/NetAprox13.h"
 #include "numerics/srhd/Stellar.h"
 
 namespace arch::srhd {

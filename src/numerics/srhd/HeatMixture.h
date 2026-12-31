@@ -8,6 +8,8 @@
 #include "numerics/diffusion/MaterialCoefficients.h"
 #include "numerics/srhd/HeatRate.h"
 #include "numerics/srhd/Stellar.h"
+#include "physics/network/aprox13/Isotopes.h"
+#include "physics/network/timmes_common/NuclearConstants.h"
 
 namespace arch::srhd {
 
@@ -36,8 +38,8 @@ ARCH_HEAVY_INLINE HeatMaterial stellar_heat(const Stellar<Table>& eos, const SrP
     eos.table.evaluate_state(state);
     double charge[Fractions::count], inverse[Fractions::count];
     for (int k=0; k<Fractions::count; ++k) {
-        charge[k] = NetAprox13::zion(k);
-        inverse[k] = 1./NetAprox13::aion(k);
+        charge[k] = timmes::Aprox13Isotopes::zion(k);
+        inverse[k] = 1./timmes::Aprox13Isotopes::aion(k);
     }
     const auto co = DiffFlux::evaluate_diffusion_coefficients(
         state,config,Fractions::count,charge,inverse);
@@ -54,9 +56,9 @@ ARCH_INLINE ReactionDerivative composition_change(const HeatMaterial& m, double 
 {
     math::CompensatedSum y, binding;
     for (int k=0; k<Fractions::count; ++k) {
-        const double molar = change.x[k]/NetAprox13::aion(k);
+        const double molar = change.x[k]/timmes::Aprox13Isotopes::aion(k);
         y.add(molar);
-        binding.add_product(molar,NetAprox13::binding_energy(k));
+        binding.add_product(molar,timmes::Aprox13Isotopes::binding_energy(k));
     }
     return {rho*(m.de_dy*y.value()-timmes::constants::enuc_conv*binding.value()),
             m.dp_dy*y.value()};

@@ -61,6 +61,12 @@ void check_run(const RunState& run)
         || !std::isfinite(run.time) || run.time < 0 || !std::isfinite(run.dt_old)
         || (run.step == 0 ? run.time != 0 || run.dt_old != 0 : !(run.time > 0 && run.dt_old > 0)))
         throw std::runtime_error("Invalid SRHD checkpoint time, step or output counter.");
+    // Step zero publishes plot 0 and checkpoint 0. The next plot is already
+    // counted, but the stored checkpoint index refers to this file. Both
+    // schedules can fire at most once per accepted step.
+    if (run.plt_idx == 0 || run.plt_idx - 1 > run.step || run.chk_idx > run.step)
+        throw std::runtime_error("SRHD output counter is inconsistent with the accepted step count. "
+                                 "Use a complete checkpoint from this run.");
 }
 
 template<class T>
@@ -189,7 +195,8 @@ Resume read(const SimConfig& cfg, const PlotSourceIdentity& identity)
         run.dt_burn = scalar<double>(f,"dt_burn");
         if (!(run.dt_burn>0) || !std::isfinite(run.dt_burn))
             throw std::invalid_argument("Invalid SRHD restart dt_burn.");
-    } else if (f.exist("X") || f.hasAttribute("mass_reference") || f.hasAttribute("dt_burn"))
+    } else if (f.exist("X") || f.hasAttribute("species_count")
+               || f.hasAttribute("mass_reference") || f.hasAttribute("dt_burn"))
         throw std::invalid_argument("Unexpected reaction state in an ideal SRHD checkpoint.");
     run.has_timestep_state = true;
     if (cfg.io.tmax < run.time || (cfg.io.max_steps >= 0 && cfg.io.max_steps < run.step))
@@ -206,6 +213,12 @@ Resume read(const SimConfig& cfg, const PlotSourceIdentity& identity)
         for (std::size_t i = 0; i < count; ++i) frame.cells[i].*member = values[i];
     }
     frame.enuc = field<double>(f, "ENUC", count);
+    for (double rate : frame.enuc) {
+        if (!std::isfinite(rate)) throw std::invalid_argument("Invalid SRHD restart ENUC.");
+        if (!burn && rate != 0)
+            throw std::invalid_argument("SRHD restart ENUC must be zero when burning is disabled. "
+                                        "Check the checkpoint and its reaction settings.");
+    }
     if (heat) {
         if (!f.hasAttribute("heat_unit") || scalar<std::string>(f,"heat_unit")!=heat_unit)
             throw std::invalid_argument("SRHD restart is missing the proper heat flux unit.");

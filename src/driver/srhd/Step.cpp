@@ -93,9 +93,9 @@ double Step::estimate(amr::AMRControl& mesh, double cfl)
 
 void Step::stage(amr::AMRControl& mesh, Stage lane, double dt, const Inspection& inspect)
 {
-    const auto [current, target, weight, gathered] = lane;
-    const auto destination=field(target);
-    if (!gathered) gather(mesh,field(current));
+    const auto initial = field(lane.opening);
+    const auto destination = field(lane.to);
+    if (!lane.gathered) gather(mesh,field(lane.from));
     const int count = static_cast<int>(cells_.size())-2;
     edges_.resize(count+1);
     faces_.resize(count+1);
@@ -117,20 +117,19 @@ void Step::stage(amr::AMRControl& mesh, Stage lane, double dt, const Inspection&
     int j = 1;
     for (auto* block : layout_.blocks) {
         const auto& g = block->grid;
-        const auto start = model_.read(mix_ ? block->state_scratch : block->fluid_state,g.GetTotalSize());
+        const auto start = model_.read(block->*initial,g.GetTotalSize());
         const auto output = model_.write(block->*destination,g.GetTotalSize());
         for (int k = g.Is(); k < g.Ie(); ++k, ++j) {
             const int idx = g.GetIndex(k);
-            const auto candidate=advance_cell(line,j,start.load(idx),dt,weight);
+            const auto candidate=advance_cell(line,j,start.load(idx),dt,lane.weight);
             double Q = 0;
             if (heat_) {
                 auto& q = heat_->blocks.at(block->id);
-                const auto initial = mix_ ? &amr::Block::state_scratch : &amr::Block::fluid_state;
-                Q = heat_stage(line,j,q.at(initial,k-g.Is()),dt,weight);
+                Q = heat_stage(line,j,q.at(initial,k-g.Is()),dt,lane.weight);
                 q.at(destination,k-g.Is())=Q;
             }
             if (mix_) {
-                const auto x=advance_composition(line,j,Fractions::load(start,idx),candidate.D,dt,weight);
+                const auto x=advance_composition(line,j,Fractions::load(start,idx),candidate.D,dt,lane.weight);
                 if (!x.valid())
                     throw std::domain_error("SRHD conservative update produced invalid D*X. Reduce cfl.");
                 (void)material_.recover(candidate,x,Q);

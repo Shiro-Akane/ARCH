@@ -1,26 +1,15 @@
 /**
  * @file RefinementIndicatorMath.h
- * @brief Refinement Indicator Math in the refinement owner.
- *
- * Workflow:
- * 1. Read active-cell state and the configured refinement indicator.
- * 2. Evaluate dimensionless refinement evidence without mutating topology.
- * 3. Return flags to the staged AMR regrid transaction.
- */
-
-#include "core/MathClassification.h"
-#include "numerics/state/StateAdmissibility.h"
-/**
- * @file RefinementIndicatorMath.h
  * @brief Shared field sampling and dimensionless AMR refinement indicators.
  *
- * Host configuration selects the fields. Host and device executors then use
- * these scalar leaves on the same logical stencils and take the maximum
- * error over selected fields and active axes. Thresholding returns a refine,
- * keep, or derefine flag; hierarchy mutation remains a separate Host step.
+ * Host configuration selects the fields. CPU and CUDA evaluate the same
+ * logical stencils and take the maximum error over selected fields and
+ * active axes. The host commits the resulting tree changes separately.
  */
 #pragma once
 
+#include "core/MathClassification.h"
+#include "numerics/state/StateAdmissibility.h"
 #include "core/ArchPortability.h"
 #include "data/FluidState.h"
 #include "data/GlobalDefs.h"
@@ -48,6 +37,8 @@ inline std::vector<Selection> make_selection(
     if (config.refine_on_jeans &&
         (!std::isfinite(config.jeans_cells) || config.jeans_cells < 4.0))
         throw std::invalid_argument("JENS requires explicit finite jeans_cells >= 4.");
+    // A 1D SRHD tube can carry two transverse velocities. Neither adds
+    // another spatial direction to the indicator stencil.
     if (!transverse_velocities && config.refine_on_vely && dimension < 2)
         throw std::invalid_argument("VELY AMR indicator requires at least two spatial dimensions.");
     // Spatial derivatives and physical vector slots are separate: native

@@ -5,6 +5,7 @@
 
 #include <array>
 
+#include "physics/network/aprox13/Isotopes.h"
 #include "physics/network/aprox13/TimmesRateLibrary.h"
 
 #include "physics/network/timmes_common/AproxRateAssembly.h"
@@ -58,25 +59,15 @@ inline constexpr double sixth = 1.0 / 6.0;
 } // namespace timmes_aprox13_detail
 
 struct NetAprox13 : timmes::TimmesNetworkSupport<NetAprox13> {
-    static constexpr int NUM_SPECIES = 13;
+    static constexpr int NUM_SPECIES = timmes::Aprox13Isotopes::NUM_SPECIES;
     static constexpr int ODE_NEQ = NUM_SPECIES + 1;
     static constexpr const char* NETWORK_NAME = "aprox13";
 
-    inline static constexpr std::array<const char*, NUM_SPECIES> SPECIES_NAMES{
-        "he4", "c12", "o16", "ne20", "mg24", "si28", "s32", "ar36",
-        "ca40", "ti44", "cr48", "fe52", "ni56"
-    };
-    inline static constexpr std::array<double, NUM_SPECIES> AION{
-        4.0, 12.0, 16.0, 20.0, 24.0, 28.0, 32.0, 36.0, 40.0, 44.0, 48.0, 52.0, 56.0
-    };
-    inline static constexpr std::array<double, NUM_SPECIES> ZION{
-        2.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0, 18.0, 20.0, 22.0, 24.0, 26.0, 28.0
-    };
-    inline static constexpr std::array<double, NUM_SPECIES> BION{
-        28.29603, 92.16294, 127.62093, 160.64788, 198.25790, 236.53790,
-        271.78250, 306.72020, 342.05680, 375.47720, 411.46900, 447.70800, 484.00300
-    };
-    inline static constexpr auto BINDING_E = BION;
+    inline static constexpr auto SPECIES_NAMES = timmes::Aprox13Isotopes::SPECIES_NAMES;
+    inline static constexpr auto AION = timmes::Aprox13Isotopes::AION;
+    inline static constexpr auto ZION = timmes::Aprox13Isotopes::ZION;
+    inline static constexpr auto BION = timmes::Aprox13Isotopes::BION;
+    inline static constexpr auto BINDING_E = timmes::Aprox13Isotopes::BINDING_E;
     inline static constexpr std::array<double, NUM_SPECIES> SPIN{
         1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
         1.0, 1.0, 1.0, 1.0, 1.0, 1.0
@@ -86,26 +77,19 @@ struct NetAprox13 : timmes::TimmesNetworkSupport<NetAprox13> {
     static constexpr double ENERGY_CONVERSION = timmes::constants::enuc_conv2;
     static constexpr double NSE_ENERGY_CONVERSION = timmes::constants::enuc_conv;
 
-    // Device-safe scalar accessors.  Namespace-scope std::array storage is
-    // host-only under NVCC when the index is dynamic, while these aprox13
-    // alpha-chain values have an exact closed form.
     TIMMES_HD static constexpr double aion(int i)
     {
-        return i == 0 ? 4.0 : 4.0 * (i + 2);
+        return timmes::Aprox13Isotopes::aion(i);
     }
     TIMMES_HD static constexpr double zion(int i)
     {
-        return i == 0 ? 2.0 : 2.0 * (i + 2);
+        return timmes::Aprox13Isotopes::zion(i);
     }
 
     template <std::size_t I = 0>
     TIMMES_HD static constexpr double binding_energy(int i)
     {
-        if constexpr (I < NUM_SPECIES) {
-            return i == static_cast<int>(I) ? BINDING_E[I]
-                                             : binding_energy<I + 1>(i);
-        }
-        return 0.0;
+        return timmes::Aprox13Isotopes::binding_energy<I>(i);
     }
 
     template <std::size_t I = 0>

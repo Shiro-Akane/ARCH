@@ -13,8 +13,8 @@ add_library(arch_gravity_cpu STATIC
     src/physics/gravity/self/GravityUserBoundary.cpp)
 target_link_libraries(arch_gravity_cpu PUBLIC arch_build_contract arch_numerics)
 
-# ProblemHelper currently combines network setup with Newtonian conservative
-# initialization. Keep its full TU outside the reusable EOS/network archive.
+# Keep the existing initialization target for Newtonian builds and fixtures.
+# BOTH compiles ProblemHelper once here with both model entry points.
 add_library(arch_newtonian_initialization STATIC src/core/problem/ProblemHelper.cpp)
 target_link_libraries(arch_newtonian_initialization PUBLIC arch_build_contract arch_physics)
 

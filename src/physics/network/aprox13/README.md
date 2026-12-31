@@ -1,8 +1,10 @@
 # aprox13 built-in network
 
-[NetAprox13.h](NetAprox13.h) defines the network policy, species ordering,
-nuclear data and rate assembly. [TimmesRateLibrary.h](TimmesRateLibrary.h)
-contains rate evaluations; [TimmesRhs.inc](TimmesRhs.inc) contains the reaction
+[Isotopes.h](Isotopes.h) defines the species order, mass numbers, charges
+and binding energies shared by reactions, EOS and transport.
+[NetAprox13.h](NetAprox13.h) owns the network policy, spin, energy
+convention and rate assembly. [TimmesRateLibrary.h](TimmesRateLibrary.h)
+contains rate evaluations. [TimmesRhs.inc](TimmesRhs.inc) contains the reaction
 RHS expressions. [TimmesJacobian.inc](TimmesJacobian.inc) supplies the network's composition-Jacobian expressions.
 [NetAprox13.cpp](NetAprox13.cpp) supplies the ordinary compilation witness.
 

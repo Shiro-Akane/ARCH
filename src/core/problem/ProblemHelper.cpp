@@ -1,35 +1,27 @@
 /**
  * @file ProblemHelper.cpp
- * @brief Problem Helper in the problem owner.
+ * @brief Set up species and EOS data, then initialize the selected fluid.
  *
- * Workflow:
- * 1. Receive a registered case and resolved configuration.
- * 2. Run setup and convert case initial fields with shared helpers.
- * 3. Return a valid species registry and initial state to Driver.
+ * Nuclear networks supply species metadata and initial fractions. Case
+ * callbacks supply primitive values. PopulateState dispatches once before
+ * the block traversal so each model owns its conservative conversion.
  */
-
 #include <exception>
-/**
- * @file ProblemHelper.cpp
- * @brief Shared problem setup, EOS queries and host-state initialization.
- *
- * Registered network metadata supplies species and initial fractions. Problem
- * callbacks provide primitive values; PopulateState traverses host AMR blocks
- * and uses the selected common EOS to construct their conservative state.
- */
-
 #include <algorithm>
 #include <cmath>
 #include <functional>
 #include <stdexcept>
 
 #include "core/problem/ProblemHelper.h"
+#if !ARCH_REGISTER_SRHD || ARCH_REGISTER_NEWTONIAN
 #include "core/problem/InitialStateConversion.h"
+#endif
 #if ARCH_REGISTER_SRHD
 #include "driver/srhd/Host.h"
 #endif
 
 #include "amr/AMRControl.h"
+#include "core/problem/InitialComposition.h"
 #include "amr/topology/AmrDefines.h"
 #include "data/GlobalDefs.h"
 #include "core/config/ConfigValidation.h"

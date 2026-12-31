@@ -58,14 +58,18 @@ static Json ResourceCounts(int dim, const std::array<int, 3>& blocks, int maximu
         leaves = multiply(leaves, 1 << dim);
     }
     const auto capacity = configured_capacity > 0 ? configured_capacity : 10000;
-    return Json::object({{"version", "1"}, {"scope", "one-global-domain; current single-process storage layout"},
+    return Json::object({{"version", "1"}, {"scope", heat
+            ? "single-process host array estimate with interior SRHD heat fluxes, excluding metadata and device storage"
+            : "one-global-domain; current single-process storage layout"},
         {"advisoryOnly", true}, {"unit", "byte"}, {"rootBlocks", number(roots)},
         {"dimension", dim}, {"paddedCellsPerBlock", padded}, {"stateSlots", 3}, {"baseArraysPerState", 6},
         {"srHeatBytesPerBlock", number(Count{extra})},
         {"speciesCount", species_count < 0 ? Json() : Json(species_count)},
         {"configuredPoolCapacity", capacity}, {"poolPreallocatedBaseBytes", number(multiply(Count{capacity}, base_bytes))},
         {"levels", levels}, {"assumption", "entire domain refined to each listed level; not a local refinement prediction"},
-        {"excludes", Json::array({"EOS tables", "AMR tree and transfer plans", "temporary arrays", "allocator overhead", "output buffers", "MPI layout", "thread workspaces", "self-gravity potential/acceleration, face stencils and MG/FGMRES workspaces"})},
+        {"excludes", Json::array({"EOS tables", "AMR tree and transfer plans", "temporary arrays",
+            "allocator overhead", "output buffers", "MPI layout", "thread workspaces",
+            "self-gravity potential/acceleration, face stencils and MG/FGMRES workspaces"})},
         {"oomPrediction", "not-provided"}});
 }
 /** Runtime callers share the same counting formulas as partial inspection. */

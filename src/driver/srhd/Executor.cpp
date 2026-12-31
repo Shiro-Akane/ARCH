@@ -17,8 +17,17 @@ Executor::Executor(const SimConfig& cfg, const Material& material, SrState model
                dispatch::parse_reconstruction_id(cfg.numerics.reconstruction).value
                    == dispatch::ReconstructionId::Muscl,
                cfg.physics.diffusion.diff_cfl},
-      root_dx_((cfg.grid.x1_max-cfg.grid.x1_min)/cfg.grid.nblockx1/n)
+      root_dx_((cfg.grid.x1_max-cfg.grid.x1_min)/cfg.grid.nblockx1/n),
+      reacting_(cfg.physics.burn.use_burn)
 {
+    if (reacting_ != (material.helm != nullptr))
+        throw std::invalid_argument(
+            "The SRHD material and use_burn disagree. Use eos_type=helmholtz with network_name=aprox13 "
+            "for burning, or eos_type=ideal with use_burn=false for inert gas.");
+    if (cfg.physics.diffusion.use_diffusion != material.conducting())
+        throw std::invalid_argument("The SRHD material and use_diffusion disagree. Rebuild the material after changing diffusion.");
+    if (model_.species_count() != (material.helm ? Fractions::count : 0))
+        throw std::invalid_argument("SRHD state has the wrong species count. Expect 13 for aprox13 or zero for ideal gas.");
     if (cfg.grid.dim != 1 || !(root_dx_ > 0) || !std::isfinite(root_dx_))
         throw std::invalid_argument("Invalid SRHD line geometry.");
     if (cfg.amr.lrefinemax && cfg.amr.regrid_interval < 1)
@@ -57,7 +66,7 @@ double Executor::courant(amr::AMRControl& mesh, double cfl)
     gathered_ = nullptr;
     const double dt = estimate(mesh, cfl);
     // A first half reaction would invalidate the gathered primitives.
-    if (!material_.helm) gathered_ = &mesh;
+    if (!reacting_) gathered_ = &mesh;
     return dt;
 }
 
@@ -79,11 +88,11 @@ void Executor::advance(amr::AMRControl& mesh, double dt, bool adapt, const Inspe
     trial_=accepted_;
     trial_.dt_burn=1.e99;
     begin(mesh);
-    const bool reacting=material_.helm!=nullptr;
-    if (reacting) burn(mesh,dt,true,inspect);
-    stage(mesh, {reacting ? Role::Trial : Role::Accepted, Role::Next, 1.0, gathered}, dt, inspect);
-    stage(mesh, {Role::Next, Role::Trial, 0.5, false}, dt, inspect);
-    if (reacting) burn(mesh,dt,false,inspect);
+    const Role opening = reacting_ ? Role::Trial : Role::Accepted;
+    if (reacting_) burn(mesh,dt,true,inspect);
+    stage(mesh, {opening, opening, Role::Next, gathered, 1.0}, dt, inspect);
+    stage(mesh, {opening, Role::Next, Role::Trial, false, 0.5}, dt, inspect);
+    if (reacting_) burn(mesh,dt,false,inspect);
     // A topology-changing transaction has its own checked commit.
     if (!adapt || !regrid(mesh,Role::Trial,{},inspect)) commit();
     accepted_=trial_;

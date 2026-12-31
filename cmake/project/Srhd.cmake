@@ -1,5 +1,5 @@
-# Build the CPU entry only for a selected SRHD implementation. The public
-# registration classes keep their existing virtual initialization seam.
+# The SRHD-only build needs its own ProblemHelper owner. In BOTH the
+# Newtonian target already supplies the same registration and Init entry.
 if(NOT ARCH_HAS_NEWTONIAN)
     add_library(arch_srhd_initialization STATIC src/core/problem/ProblemHelper.cpp)
     target_include_directories(arch_srhd_initialization PRIVATE

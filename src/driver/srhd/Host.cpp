@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <sstream>
 #include "physics/eos/HelmEos.h"
+#include "physics/network/aprox13/Isotopes.h"
 #include "numerics/srhd/ReactionStep.h"
 #include <stdexcept>
 #include "amr/AMRControl.h"
@@ -25,8 +26,8 @@ Material::Material(const SimConfig& config, const SpeciesManager& species, const
             || !config.physics.burn.use_burn || config.physics.burn.network_name != "aprox13")
             throw std::invalid_argument("SRHD Helmholtz matter requires use_burn=true and network_name=aprox13.");
         for (int k=0; k<Fractions::count; ++k)
-            if (species.get_name(k) != NetAprox13::SPECIES_NAMES[k]
-                || species.get_A(k)!=NetAprox13::aion(k) || species.get_Z(k)!=NetAprox13::zion(k))
+            if (species.get_name(k) != timmes::Aprox13Isotopes::SPECIES_NAMES[k]
+                || species.get_A(k)!=timmes::Aprox13Isotopes::aion(k) || species.get_Z(k)!=timmes::Aprox13Isotopes::zion(k))
                 throw std::invalid_argument("SRHD requires the registered aprox13 species order, A and Z.");
         return;
     }

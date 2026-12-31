@@ -129,6 +129,9 @@ def corrupt(file, directory, text, exe):
         del f["D"]
         f.create_dataset("D", data=d.astype(np.float32))
 
+    def advance_counter(key, extra):
+        return lambda f: f.attrs.modify(key, int(f.attrs["step"]) + extra)
+
     changes = [
         ("version", lambda f: f.attrs.modify("checkpoint_version", 7), "v8"),
         ("model", lambda f: f.attrs.modify("hydro_model", "newtonian"), "v8"),
@@ -139,6 +142,11 @@ def corrupt(file, directory, text, exe):
         ("precision", precision, "precision"),
         ("density", lambda f: f["D"].__setitem__(0, -1.0), "recovery"),
         ("rate", lambda f: f["ENUC"].__setitem__(1, np.nan), "ENUC"),
+        ("inert_rate", lambda f: f["ENUC"].__setitem__(0, 1.25e17), "ENUC must be zero"),
+        ("inert_count", lambda f: f.attrs.create("species_count", np.int32(13)), "reaction state"),
+        ("plot_zero", lambda f: f.attrs.modify("next_plot", 0), "counter"),
+        ("plot_ahead", advance_counter("next_plot", 2), "counter"),
+        ("checkpoint_ahead", advance_counter("checkpoint_index", 1), "counter"),
         ("grid", lambda f: f["logical_x1"].__setitem__(0, 100000), "logical coordinates"),
         ("clock", lambda f: f.attrs.modify("dt_old", np.inf), "time"),
     ]

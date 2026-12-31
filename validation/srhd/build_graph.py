@@ -109,6 +109,28 @@ def verify_sources(owners, newtonian, srhd, device):
     require(registrations <= {Path(path).name for path in paths}, "Missing registration consumer.")
 
 
+def verify_initializer_headers(owners, ninja, newtonian, srhd):
+    """Only inspect dependencies of objects linked into the selected model."""
+    if newtonian and srhd:
+        return
+    entry_points = {"src/api/preview/Preview.cpp", "src/core/problem/ProblemHelper.cpp",
+                    "src/driver/SolverDispatch.cpp"}
+    selected = {path: obj for obj, (path, _) in owners.items() if path in entry_points}
+    require(selected.keys() == entry_points, "Missing a model initialization entry point.")
+    excluded = ("/src/driver/srhd/", "/src/numerics/srhd/") if newtonian else (
+        "/src/numerics/state/NewtonianState.h", "/src/numerics/state/NewtonianThermodynamics.h",
+        "/src/api/preview/InitialMesh.h",
+        "/src/driver/initialization/InitialMesh.h", "/src/core/problem/InitialStateConversion.h",
+    )
+    for path, obj in selected.items():
+        lines = ninja("-t", "deps", os.path.normpath(obj)).replace("\\", "/").splitlines()
+        require(lines and "(VALID)" in lines[0], "Rebuild ARCH before checking dependencies of " + path)
+        headers = ["/" + row.strip() for row in lines[1:] if row.strip().endswith((".h", ".hpp", ".cuh"))]
+        require(any("/src/" in name for name in headers), "No project header dependencies for " + path)
+        extra = [name for name in headers if any(part in name for part in excluded)]
+        require(not extra, "Unselected model headers in " + path + ": " + ", ".join(extra))
+
+
 def heavy_owner(ninja, name):
     # Ninja uses native separators. outputs() has already normalized the
     # target name extracted from the command and the compile database.
@@ -155,6 +177,7 @@ def main(build, requested, device):
     commands = ninja("-t", "commands", "ARCH")
     owners = source_map(build, src, outputs(commands))
     verify_sources(owners, newtonian, srhd, device)
+    verify_initializer_headers(owners, ninja, newtonian, srhd)
     sources = verify_device(build, config, owners, ninja, newtonian, device)
     binary = Path(config.get("ARCH_RUNTIME_OUTPUT_DIRECTORY") or build/"bin") / (
         "ARCH.exe" if os.name == "nt" else "ARCH")

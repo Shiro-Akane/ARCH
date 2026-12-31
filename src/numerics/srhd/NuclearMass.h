@@ -10,14 +10,15 @@
 #pragma once
 
 #include "numerics/srhd/Composition.h"
-#include "physics/network/aprox13/NetAprox13.h"
+#include "physics/network/aprox13/Isotopes.h"
+#include "physics/network/timmes_common/NuclearConstants.h"
 
 namespace arch::srhd {
 
-static_assert(NetAprox13::NUM_SPECIES == Fractions::count);
+static_assert(timmes::Aprox13Isotopes::NUM_SPECIES == Fractions::count);
 static_assert([] {
     for (int i=0; i<Fractions::count; ++i)
-        if (NetAprox13::AION[i] != 2*NetAprox13::ZION[i]) return false;
+        if (timmes::Aprox13Isotopes::AION[i] != 2*timmes::Aprox13Isotopes::ZION[i]) return false;
     return true;
 }());
 
@@ -29,7 +30,7 @@ ARCH_INLINE double nuclear_offset(const Fractions& composition)
 {
     math::CompensatedSum binding;
     for (int k=0; k<Fractions::count; ++k)
-        binding.add_product(composition.x[k],NetAprox13::binding_energy(k)/NetAprox13::aion(k));
+        binding.add_product(composition.x[k],timmes::Aprox13Isotopes::binding_energy(k)/timmes::Aprox13Isotopes::aion(k));
     return reference_offset - timmes::constants::enuc_conv*binding.value();
 }
 
@@ -37,7 +38,7 @@ ARCH_INLINE double nuclear_release(const Fractions& before, const Fractions& aft
 {
     math::CompensatedSum binding;
     for (int k=0; k<Fractions::count; ++k)
-        binding.add_product(after.x[k]-before.x[k],NetAprox13::binding_energy(k)/NetAprox13::aion(k));
+        binding.add_product(after.x[k]-before.x[k],timmes::Aprox13Isotopes::binding_energy(k)/timmes::Aprox13Isotopes::aion(k));
     return timmes::constants::enuc_conv*binding.value();
 }
 

@@ -25,14 +25,14 @@ def main(exe, template, models, gpu="0"):
     with tempfile.TemporaryDirectory(prefix="srhd-execution-") as tmp:
         root = Path(tmp)
 
-        def query(text, flag="--check-run", *args, ok=True):
+        def query(text, flag="--check-run", *args, status="ok"):
             before = sorted(root.rglob("*"))
             proc = subprocess.run([exe, flag, "SrWave", "--config-stdin", *args], cwd=root,
                                   env=env, input=text, text=True, capture_output=True, timeout=60)
             assert before == sorted(root.rglob("*"))
-            assert (proc.returncode == 0) == ok, (flag, proc.stdout[-3000:], proc.stderr)
+            assert (proc.returncode == 0) == (status != "error"), (flag, proc.stdout[-3000:], proc.stderr)
             out = json.loads(proc.stdout)
-            assert out["status"] == ("ok" if ok else "error")
+            assert out["status"] == status
             return out
 
         def run(text, ok=True):
@@ -55,7 +55,7 @@ def main(exe, template, models, gpu="0"):
             assert auto["resolvedBackend"]=="cpu" and "SRHD" in auto["fallbackReason"]
             assert "-DARCH_ENABLE_SRHD_CUDA=ON" in auto["fallbackReason"]
             rejected=set_params(base,compute_backend="cuda",out_dir="unopened")
-            diagnostics=query(rejected,ok=False)["diagnostics"]
+            diagnostics=query(rejected,status="error")["diagnostics"]
             issue=next(d for d in diagnostics if d["code"]=="SRHD_CUDA_NOT_BUILT")
             assert issue["severity"]=="error" and issue["parameterKey"]=="compute_backend"
             assert issue["remediation"]=={"option":"ARCH_ENABLE_SRHD_CUDA","value":"ON"}
@@ -67,7 +67,7 @@ def main(exe, template, models, gpu="0"):
             assert query(set_params(base,compute_backend="cuda"))["data"]["resolvedBackend"]=="cuda"
         else:
             assert auto["fallbackReason"] and "no SRHD CUDA solver" not in auto["fallbackReason"]
-            failed=query(set_params(base,compute_backend="cuda"),ok=False)
+            failed=query(set_params(base,compute_backend="cuda"),status="error")
             assert all("remediation" not in d for d in failed["diagnostics"])
         if gpu != "0":
             # New processes see no device. A compiled solver must suggest a
@@ -78,7 +78,7 @@ def main(exe, template, models, gpu="0"):
                 hidden = query(set_params(base, compute_backend="auto"))["data"]
                 assert hidden["resolvedBackend"] == "cpu" and hidden["fallbackReason"]
                 requested = set_params(base, compute_backend="cuda", out_dir="hidden-device")
-                errors = query(requested, ok=False)["diagnostics"]
+                errors = query(requested, status="error")["diagnostics"]
                 issue = next(d for d in errors if d["code"] == "CUDA_RUNTIME_UNAVAILABLE")
                 assert issue["parameterKey"] == "cuda_device" and "remediation" not in issue
                 assert "CUDA" in run(requested, False) and not (root/"hidden-device").exists()
@@ -92,11 +92,11 @@ def main(exe, template, models, gpu="0"):
             (dict(hydro_model="grhd"), "UNKNOWN_HYDRO_MODEL"),
         ]:
             text = set_params(base, out_dir="unopened", **params)
-            assert message in str(query(text, ok=False)["diagnostics"]), params
+            assert message in str(query(text, status="error")["diagnostics"]), params
             assert message in run(text, False) and not (root / "unopened").exists(), params
         if models == "SRHD":
             for text in (base.replace("hydro_model = srhd", ""), set_params(base, hydro_model="newtonian")):
-                error = str(query(text, ok=False)["diagnostics"])
+                error = str(query(text, status="error")["diagnostics"])
                 assert "HYDRO_MODEL_NOT_COMPILED" in error and "-DARCH_HYDRO_MODELS=BOTH" in error
 
         for floor in (dict(sml_rho=2), dict(min_eint=1e16), dict(max_eint=1e19)):
@@ -104,7 +104,7 @@ def main(exe, template, models, gpu="0"):
             assert "CGS limits" in run(rejected, False) and not (root / "limits").exists()
         bad = set_params(base, v_right=29979245800, out_dir="bad")
         assert "cm/s" in run(bad, False) and not (root / "bad").exists()
-        assert "cm/s" in str(query(bad, "--preview", "--samples", "16", ok=False)["diagnostics"])
+        assert "cm/s" in str(query(bad, "--preview", "--samples", "16", status="error")["diagnostics"])
         preview = query(set_params(base, w_right=-3e9), "--preview", "--samples", "16")["data"]
         fields = {v["key"]: v["values"] for v in preview["fields"]}
         assert len(fields["DENS"]) == 16 and abs(fields["VELZ"][-1]+3e9) < 1e-5
@@ -128,8 +128,35 @@ def main(exe, template, models, gpu="0"):
         assert extra==3*8*cells and cold_pool["srHeatBytesPerBlock"]==0
         assert (hot_pool["poolPreallocatedBaseBytes"]-cold_pool["poolPreallocatedBaseBytes"]
                 ==extra*hot_pool["configuredPoolCapacity"])
+        three = set_params(heat,nblockx1=3)
+        requested = query(three,"--amr-resources")["data"]
+        measured = query(three,"--preview-amr")["data"]["resources"]
+        assert requested["speciesCount"] is None and measured["speciesCount"] == 0
+        assert measured["srHeatBytesPerBlock"] == requested["srHeatBytesPerBlock"] == extra
+        assert measured["poolPreallocatedBaseBytes"] == requested["poolPreallocatedBaseBytes"]
+        assert requested["levels"][0]["activeCells"] == 3*cells
+        for level, estimate in enumerate(requested["levels"]):
+            actual = measured["levels"][level]
+            assert estimate["stateBytesIncludingSpecies"] is None
+            assert estimate["baseStateBytes"] == actual["baseStateBytes"] == actual["stateBytesIncludingSpecies"]
+            assert estimate["baseStateBytes"] == 3*hot_pool["levels"][level]["baseStateBytes"]
+        # Two parents must stay valid until all four children are ready.
+        refined = set_params(heat, nblockx1=2, lrefinemin=1, lrefinemax=1)
+        for slots, reason, leaves in [
+            (1, "root-grid-exceeds-working-capacity", 0),
+            (5, "regrid-exceeds-working-capacity", 2),
+            (6, None, 4),
+        ]:
+            view = query(refined, "--preview-amr", "--mesh-max-blocks", str(slots),
+                         status="limited" if reason else "ok")["data"]
+            assert view["limitedReason"] == reason
+            assert view["leafCount"] == len(view["leaves"]) == leaves
+            assert view["complete"] == (reason is None)
+            assert view["completedPasses"] == int(reason is None)
+            assert all(block["level"] == int(reason is None) for block in view["leaves"])
+
         absent = re.sub(r"^sr_heat_relaxation_time.*$", "", heat, flags=re.MULTILINE)
-        assert "proper seconds" in str(query(absent,ok=False)["diagnostics"])
+        assert "proper seconds" in str(query(absent,status="error")["diagnostics"])
         assert "proper seconds" in run(absent,False) and not (root/"heat").exists()
         assert "heat_stages=" in run(heat)
 

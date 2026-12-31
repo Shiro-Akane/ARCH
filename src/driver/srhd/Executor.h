@@ -28,9 +28,10 @@ protected:
     using Observer = amr::AmrTree::PreApplyRegridObserver;
     static constexpr int n = amr::BLOCK_NX;
     struct Stage {
-        Role from, to;
-        double weight;
+        // Both stages use the same opening state, including its heat and species.
+        Role opening, from, to;
         bool gathered;
+        double weight;
     };
 
     const SimConfig& cfg_;
@@ -38,6 +39,7 @@ protected:
     SrState model_;
     LineOptions options_;
     double root_dx_;
+    const bool reacting_;
     Statistics accepted_, trial_;
 
     Executor(const SimConfig&, const Material&, SrState);

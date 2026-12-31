@@ -47,14 +47,20 @@ foreach(root src include simulation cmake)
     list(FILTER arch_identity_headers INCLUDE REGEX "\\.(h|hpp|inc|cuh|inl|tpp|ipp|cmake)$")
     list(APPEND arch_identity_inputs ${arch_identity_headers})
 endforeach()
-foreach(root "${ARCH_CUSTOM_NETWORK_ROOT}" "${ARCH_CUSTOM_REGISTRY_DIR}")
-    if(IS_DIRECTORY "${root}")
-        file(GLOB_RECURSE arch_identity_custom CONFIGURE_DEPENDS
-            LIST_DIRECTORIES false "${root}/*")
-        list(FILTER arch_identity_custom INCLUDE REGEX "\\.(h|hpp|inc|cuh|inl|tpp|ipp|cmake)$")
-        list(APPEND arch_identity_inputs ${arch_identity_custom})
-    endif()
-endforeach()
+set(arch_identity_custom "")
+if(IS_DIRECTORY "${ARCH_CUSTOM_NETWORK_ROOT}")
+    file(GLOB_RECURSE arch_identity_custom CONFIGURE_DEPENDS
+        LIST_DIRECTORIES false "${ARCH_CUSTOM_NETWORK_ROOT}/*")
+endif()
+# Collect existing generated inputs now, then register the directory watch
+# after writing our own header so its creation cannot trigger a second configure.
+if(IS_DIRECTORY "${ARCH_CUSTOM_REGISTRY_DIR}")
+    file(GLOB_RECURSE arch_identity_registry LIST_DIRECTORIES false
+        "${ARCH_CUSTOM_REGISTRY_DIR}/*")
+    list(APPEND arch_identity_custom ${arch_identity_registry})
+endif()
+list(FILTER arch_identity_custom INCLUDE REGEX "\\.(h|hpp|inc|cuh|inl|tpp|ipp|cmake)$")
+list(APPEND arch_identity_inputs ${arch_identity_custom})
 # Native absolute paths include drive letters and UNC roots as well as POSIX /.
 # Resolve only relative inputs against the source directory.
 set(arch_identity_absolute_inputs "")
@@ -204,6 +210,10 @@ set(generated_header "${arch_identity_generated}/BuildIdentity.generated.h")
 file(WRITE "${generated_header}.candidate" "${header}")
 configure_file("${generated_header}.candidate" "${generated_header}" COPYONLY)
 file(REMOVE "${generated_header}.candidate")
+if(IS_DIRECTORY "${ARCH_CUSTOM_REGISTRY_DIR}")
+    file(GLOB_RECURSE arch_identity_registry_watch CONFIGURE_DEPENDS
+        LIST_DIRECTORIES false "${ARCH_CUSTOM_REGISTRY_DIR}/*")
+endif()
 set_source_files_properties(src/core/files/BuildIdentity.cpp PROPERTIES
     INCLUDE_DIRECTORIES "${arch_identity_generated}"
     COMPILE_DEFINITIONS "ARCH_IDENTITY_BUILD_CONFIG=\"$<CONFIG>\"")

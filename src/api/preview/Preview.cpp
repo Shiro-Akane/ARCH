@@ -24,7 +24,11 @@
 #include "api/PreviewSession.h"
 #include "api/configuration/ParameterMetadata.h"
 #include "api/configuration/ValueDomain.h"
+#include "api/preview/BoundedMesh.h"
+#if !ARCH_REGISTER_SRHD || ARCH_REGISTER_NEWTONIAN
 #include "api/preview/InitialMesh.h"
+#include "core/problem/InitialStateConversion.h"
+#endif
 #if ARCH_REGISTER_SRHD
 #include "driver/srhd/Step.h"
 #endif
@@ -37,12 +41,13 @@
 #include "api/session/InitialSampleCache.h"
 #include "core/config/RuntimeParams.h"
 #include "core/files/FileFingerprint.h"
-#include "core/problem/InitialStateConversion.h"
+#include "core/problem/InitialComposition.h"
 #include "core/problem/ProblemHelper.h"
 #include "core/problem/ProblemRegistry.h"
 #include "driver/dispatch/PolicyDescriptor.h"
 #include "grid/Grid.h"
 #include "numerics/curvilinear/GridMetrics.h"
+#include "physics/boundary/UserBoundary.h"
 #include "physics/eos/eosdispatch.h"
 
 namespace arch::api {
@@ -71,6 +76,31 @@ InitialPreviewDomain PreviewDomain(std::string_view name) {
 
 namespace {
 using detail::Json;
+
+#if ARCH_REGISTER_SRHD
+MeshResult build_srhd_mesh(ProblemGenerator& problem, const SimConfig& config,
+                           const SpeciesManager& species, dispatch::EosId eos,
+                           const srhd::Material& material, const PreviewRequest& request) {
+    return BuildBoundedMesh(config, species, request,
+        [&](amr::AMRControl& control, int& passes, const MeshBudget& budget) {
+            budget.check_time();
+            control.tree->InitRootGrid(config, species.count());
+            control.tree->ConfigureRefinementSpecies(config.amr, species);
+            const auto model = config.physics.hydro_model;
+            problem.InitializeData(control, config, species, {eos, model, material.helm});
+            srhd::Step step(config, material, srhd::SrState::bind(
+                model, dispatch::HydroModelId::Srhd, species.count()), budget.capacity);
+            for (int pass = 0; pass < config.amr.lrefinemax; ++pass) {
+                budget.check_time();
+                const bool changed = step.initial_pass(control, [&](const amr::AmrTree& tree) {
+                    budget.before_regrid(control, tree);
+                });
+                ++passes;
+                if (!changed) break;
+            }
+        });
+}
+#endif
 
 using detail::CaptureLogs;
 /** Create a structured preview diagnostic with severity and code. */
@@ -205,7 +235,6 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         state["eos"]["status"] = "error";
         const bool relativistic = config.physics.hydro_model == dispatch::HydroModelId::Srhd;
 #if ARCH_REGISTER_SRHD
-        std::optional<srhd::Material> sr_material;
         if (relativistic && !dispatch::supports_srhd(dispatch::hydro_case(request.case_id)))
             throw std::invalid_argument("This case has no SRHD initial-state contract.");
 #endif
@@ -225,6 +254,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         for (auto &field_values : values) field_values.reserve(sampling.count);
         EOSDispatcher::dispatch_eos(eos_id, config, specs, [&](auto &&eos, std::string_view fingerprint) {
 #if ARCH_REGISTER_SRHD
+            std::optional<srhd::Material> sr_material;
             if (relativistic) sr_material.emplace(config,specs,srhd::Material::borrow_helm(eos));
 #endif
             state["eos"]["status"] = "ready";
@@ -236,30 +266,7 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
                 error_code = "INITIAL_MESH_FAILED"; exit_code = 6;
 #if ARCH_REGISTER_SRHD
                 if (relativistic) {
-                    mesh = BuildBoundedMesh(config, specs, request,
-                        [&](amr::AMRControl& control, int capacity, int& passes, const auto& check_time) {
-                            check_time();
-                            control.tree->InitRootGrid(config, specs.count());
-                            control.tree->ConfigureRefinementSpecies(config.amr,specs);
-                            problem->InitializeData(control, config, specs, {eos_id, config.physics.hydro_model,sr_material->helm});
-                            srhd::Step step(config,*sr_material,srhd::SrState::bind(
-                                config.physics.hydro_model,dispatch::HydroModelId::Srhd,specs.count()),capacity);
-                            for (int pass = 0; pass < config.amr.lrefinemax; ++pass) {
-                                check_time();
-                                bool changed = step.initial_pass(control,[&](const amr::AmrTree& tree) {
-                                    check_time();
-                                    int required = control.pool->GetNumActiveBlocks();
-                                    for (int id : tree.GetActiveBlocks()) {
-                                        int flag = control.pool->GetBlock(id).refine_flag;
-                                        if (flag) required += flag > 0 ? 2 : 1;
-                                    }
-                                    if (required > capacity)
-                                        throw MeshBudgetStop("regrid-exceeds-working-capacity");
-                                });
-                                ++passes;
-                                if (!changed) break;
-                            }
-                        });
+                    mesh = build_srhd_mesh(*problem, config, specs, eos_id, *sr_material, request);
                     return;
                 }
 #endif
@@ -304,7 +311,8 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
 #endif
 #if !ARCH_REGISTER_SRHD || ARCH_REGISTER_NEWTONIAN
                             const auto model = arch::state::NewtonianState::bind(config.physics.hydro_model);
-                            const FluidVector conserved = ProblemHelper::detail::InitialConservedState(model, data, eos, config.numerics);
+                            const FluidVector conserved = ProblemHelper::detail::InitialConservedState(
+                                model, data, eos, config.numerics);
                             const double pressure = eos.get_pressure(conserved, data.mass_fractions.data());
                             const auto recovered = arch::state::recover_point(model, conserved, data.mass_fractions, eos);
                             const double temperature = recovered.material.temperature;
@@ -347,7 +355,8 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
             state["amr"]["initialRefinement"] = mesh->complete ? "complete" : "limited";
             state["amr"]["indicatorEvaluation"] = "see-data-completedPasses";
             if (!mesh->complete) {
-                result["diagnostics"].push(diagnostic("warning", "PREVIEW_BUDGET_LIMIT", "Preview stopped at its working budget; this is not an OOM prediction."));
+                result["diagnostics"].push(diagnostic("warning", "PREVIEW_BUDGET_LIMIT",
+                    "Preview stopped at its working budget; this is not an OOM prediction."));
             }
             for (const auto& [log, severity] : {std::pair{&logs.info, "info"}, std::pair{&logs.warning, "warning"}}) {
                 if (!log->text.empty()) result["diagnostics"].push(diagnostic(severity, "CORE_LOG", log->message()));
@@ -370,7 +379,8 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
             shape = Json::array({sampling.nz, sampling.ny, sampling.nx});
         }
         auto fields = Json::array();
-        const char *names[] = {"Density", "Pressure", "Temperature", "X velocity", "Total energy density", "Specific internal energy", "Y velocity", "Z velocity"};
+        const char *names[] = {"Density", "Pressure", "Temperature", "X velocity",
+            "Total energy density", "Specific internal energy", "Y velocity", "Z velocity"};
         for (std::size_t j = 0; j < values.size(); ++j) {
             std::string display_name = names[j];
             if (relativistic && j == 0) display_name = "Proper baryon density";
@@ -386,8 +396,10 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
             {"position", "bin-center"}, {"count", std::int64_t(sampling.count)},
             {"shape", shape}, {"order", "x1-fastest"}});
         if (sampling.two_dimensional)
-            sampling_json["fixedCoordinates"] = Json::array({Json::object({{"name", "x3"}, {"value", 0}, {"unit", AxisUnit("x", UnitSystem(config))}})});
-        result["data"] = Json::object({{"dimension", config.grid.dim}, {"kind", config.grid.dim == 3 ? "volume" : config.grid.dim == 2 ? "grid" : "line"},
+            sampling_json["fixedCoordinates"] = Json::array({
+                Json::object({{"name", "x3"}, {"value", 0}, {"unit", AxisUnit("x", UnitSystem(config))}})});
+        result["data"] = Json::object({{"dimension", config.grid.dim},
+            {"kind", config.grid.dim == 3 ? "volume" : config.grid.dim == 2 ? "grid" : "line"},
             {"sampling", sampling_json}, {"axes", axes},
             {"fields", fields}});
         result["data"]["coordinates"] = Json::object({
@@ -486,7 +498,8 @@ std::string PreviewCapabilities() {
         if (!preview.legacy_sampling) {
             row["samplingByDimension"] = budgets;
             row["representation"] = domain.uniform_state ? "uniform-state" : "spatial-samples";
-            row["supportScope"] = "initializer only; SetupChecked validates configuration; no gravity solve or evolution certification";
+            row["supportScope"] =
+                "initializer only; SetupChecked validates configuration; no gravity solve or evolution certification";
         }
         if (!preview.supported_shock_directions.empty()) {
             auto directions = Json::array();

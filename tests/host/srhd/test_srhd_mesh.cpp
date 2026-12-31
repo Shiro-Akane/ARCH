@@ -6,6 +6,7 @@
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -163,6 +164,29 @@ struct Line {
                 "rejection modified accepted data");
     }
 };
+
+void incompatible_plan()
+{
+    const auto ideal = make_config(1,0);
+    const SpeciesManager species;
+    const Material matter(ideal,species);
+    auto reject = [&](const SimConfig& cfg, int width, std::string_view hint) {
+        const auto model = SrState::bind(HydroModelId::Srhd, HydroModelId::Srhd, width);
+        try {
+            test::Probe step(cfg,matter,model);
+        } catch (const std::invalid_argument& error) {
+            require(std::string_view(error.what()).find(hint) != std::string_view::npos,
+                    "material conflict lacks a configuration hint");
+            return;
+        }
+        throw std::runtime_error("executor accepted an inconsistent material or state");
+    };
+    auto burn = ideal;
+    burn.physics.burn.use_burn = true;
+    reject(burn,0,"use_burn");
+    reject(make_config(1,0,true),0,"use_diffusion");
+    reject(ideal,Fractions::count,"species count");
+}
 
 void identical_partition()
 {
@@ -371,6 +395,7 @@ int main()
 {
     if (!arch::srhd::test::available()) return 77;
     device_mesh_identity();
+    incompatible_plan();
     identical_partition();
     transfers();
     heat_transfers();

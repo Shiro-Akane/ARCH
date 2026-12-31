@@ -19,7 +19,9 @@
 #include <stdexcept>
 #include <string>
 
+#if !ARCH_REGISTER_SRHD || ARCH_REGISTER_NEWTONIAN
 #include "driver/initialization/InitialMesh.h"
+#endif
 #include "driver/SolverDispatch.h"
 #if ARCH_REGISTER_SRHD
 #include "driver/srhd/Evolution.h"

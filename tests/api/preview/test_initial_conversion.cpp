@@ -1,3 +1,4 @@
+#include "core/problem/InitialComposition.h"
 #include "core/problem/InitialStateConversion.h"
 #include "physics/eos/IdealGas.h"
 #include <array>

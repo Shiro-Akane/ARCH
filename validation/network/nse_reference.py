@@ -38,7 +38,14 @@ def numeric_array(source: str, name: str) -> list[float]:
 
 def nuclear_data(name: str) -> dict:
     path = ROOT / f"src/physics/network/{name}/{NETWORKS[name]}.h"
-    source = path.read_text()
+    # aprox13 shares A, Z and binding energies with transport. Spin and
+    # the burn energy convention still belong to the network policy.
+    # Fingerprint both inputs, keeping single-header identities unchanged.
+    inputs = [path]
+    if name == "aprox13":
+        inputs.insert(0, path.with_name("Isotopes.h"))
+    payload = b"\0".join(header.read_bytes() for header in inputs)
+    source = payload.decode("utf-8")
     arrays = {field: numeric_array(source, field)
               for field in ("AION", "ZION", "BION", "SPIN")}
     if len({len(values) for values in arrays.values()}) != 1:
@@ -58,7 +65,7 @@ def nuclear_data(name: str) -> dict:
         scalars[key] = float(match[1])
     return dict(arrays=arrays, old=old, ye=ye,
                 energy_conversion=(scalars["ev2erg"] * 1.0e6) * scalars["avo"],
-                data_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                data_sha256=hashlib.sha256(payload).hexdigest(),
                 conversion_sha256=hashlib.sha256(conversion_path.read_bytes()).hexdigest())
 
 

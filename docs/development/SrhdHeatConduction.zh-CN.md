@@ -1,6 +1,6 @@
 # 一维 SRHD 热传导的方程和验收
 
-[实施计划](SrhdImplementationPlan.zh-CN.md)第 7 步，在[恒星物质](SrhdCpuAcceptance.zh-CN.md)基础上选择纵向热传导。公式和门槛先于程序验证冻结。仅考虑平直时空、Cartesian、同步一维、单进程 CPU。粒子流定义局域速度，重子流为 \(\rho u^\mu\)。横向速度、组分扩散、黏性、自引力和显式 CUDA 请求在本项中拒绝。无热流的理想和恒星流体仍保留横速。
+[实施计划](SrhdImplementationPlan.zh-CN.md)第 7 步，在[恒星物质](SrhdCpuAcceptance.zh-CN.md)基础上选择纵向热传导。公式和门槛先于程序验证冻结。本步先在 CPU 验证平直时空、Cartesian、同步一维、单进程的方程。粒子流定义局域速度，重子流为 \(\rho u^\mu\)。启用热流时拒绝横向速度、组分扩散、黏性和自引力。第 7 步尚未开放 CUDA。[第 8 步](SrhdCudaAcceptance.zh-CN.md)使用同一套方程，另行验证了设备执行、内存与跨后端续算。无热流的理想和恒星流体仍保留横速。
 
 ## 连续方程
 

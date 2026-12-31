@@ -38,6 +38,8 @@ class ProvenanceTests(unittest.TestCase):
             (source / "CMakeLists.txt").write_text("""
 cmake_minimum_required(VERSION 3.22)
 project(IdentityFixture LANGUAGES CXX)
+file(APPEND "${CMAKE_BINARY_DIR}/configure-count" "x")
+add_custom_target(check_identity)
 add_library(arch_build_contract STATIC src/core/files/BuildIdentity.cpp)
 foreach(name ARCH arch_driver_runtime arch_solver_dispatch arch_gravity_cpu arch_diffusion_math arch_run_identity)
     add_library(${name} INTERFACE)
@@ -52,7 +54,23 @@ include("@MODULE@")
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 return (registry / "identity/BuildIdentity.generated.h").read_bytes()
 
+            def check_generated_inputs(runs):
+                result = subprocess.run(["cmake", "--build", str(build), "--target", "check_identity"],
+                    capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual((build / "configure-count").read_text(), "x" * runs,
+                                 result.stdout + result.stderr)
+                return (registry / "identity/BuildIdentity.generated.h").read_bytes()
+
             first = configure()
+            self.assertEqual(first, check_generated_inputs(1))
+            fragment = registry / "network" / "species.inc"
+            fragment.parent.mkdir()
+            fragment.write_text(original)
+            self.assertIn(b"generated/network/species.inc\t", check_generated_inputs(2))
+            fragment.unlink()
+            self.assertEqual(first, check_generated_inputs(3))
+            self.assertEqual(first, check_generated_inputs(3))
             self.assertEqual(first, configure())
             self.assertEqual(first, configure())
             self.assertNotIn(b"generated/identity/BuildIdentity.generated.h\t", first)

@@ -25,15 +25,6 @@
 
 namespace ProblemHelper::detail {
 
-// Check the user's vector before an EOS or a preview cache can inspect it.
-inline void RequireInitialCompositionExtent(const PrimitiveData& data, int species)
-{
-    if (species < 0 || data.mass_fractions.size() != static_cast<std::size_t>(species))
-        throw std::invalid_argument(
-            "Init must supply one mass fraction per registered species. "
-            "Do not resize the composition to a different length.");
-}
-
 // Shared by mesh population and application preview. Keep the exact energy
 // construction here so temperature-based cases have one initialization path.
 template <class Eos>
