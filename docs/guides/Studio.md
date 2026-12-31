@@ -168,6 +168,8 @@ Both panels show Sedov pressure at zero time. Check the position and extent of t
 
 Choose **View Plotfiles** in the Run bar or **Saved run history**. **Pause tracking** holds the verified frame. Select another **Publication** to inspect it, or **Follow latest** to resume. Closing the viewer or cancelling a read leaves the calculation running. A restart has its own history. Fast output can skip intermediate frames. The viewer reports skipped indices and keeps the first notice plus the newest 31. For missing notices, **Rescan outputs** finds candidates in the Run's output locations. **Verify file** checks the embedded Run identity. The scan reports when it reaches its limits. Open files from older executables manually under **Workspace → Plotfile**.
 
+![A one-dimensional SRHD Run showing the published density profile and file identity](images/studio-srhd-tracking.png)
+
 Check the displayed frame, time and model before inspecting a stored cell. The curve shows display means. The point inspector reads the original cell value.
 
 For periodic output, set `plt_dt` or `plt_dstep` to a positive value. For a missing scalar, add it to `plt_variables` on the next run. The project reader accepts files up to 64 MiB. 3D volumes allow up to 8,192 leaf blocks, 524,288 cells and 64³ display bins. For larger data, reduce the set of output fields or use an external analysis tool.

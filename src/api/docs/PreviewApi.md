@@ -20,7 +20,7 @@ build-studio-cpu/bin/ARCH --preview-capabilities
 
 返回一个 JSON 对象，包括 `schemaVersion`、支持的模型和维度、EOS 输入名称、字段列表、数量限制，以及 `amrHierarchy`、`parameterTracing`、`markers` 等能力开关。
 
-**Host 使用 `modelCapabilities` 按 case 协商。** 每项包含 `caseId/dimensions/geometries/previewBackend/fields/maxFields/maxResponseBytes/sampling`。CellularDet 另有 `supportedShockDirections=[0,1]`。`sampling.defaultShape` 使用与响应一致的 `[Ny,Nx]` 顺序（一维为 `[N]`），其余限制为 `minPerAxis/maxPerAxis/maxTotalSamples`。为保持旧客户端兼容，顶层 `cases/dimensions/fields/defaultSamples/minSamples/maxSamples` 仍是原有 Sod 视图，不表示所有模型；不要混用两个层级的采样限制。
+**Host 使用 `modelCapabilities` 按 case 协商。** 每项包含 `caseId/dimensions/geometries/previewBackend/fields/maxFields/maxResponseBytes/sampling`。CellularDet 另有 `supportedShockDirections=[0,1]`。`sampling.defaultShape` 使用与响应一致的 `[Ny,Nx]` 顺序（一维为 `[N]`），其余限制为 `minPerAxis/maxPerAxis/maxTotalSamples`。为保持旧客户端兼容，顶层 `cases/dimensions/fields/defaultSamples/minSamples/maxSamples` 仍保留原有 Sod 视图。只在缺少 `modelCapabilities` 时按旧协议读取。仅编译 SRHD 时，顶层 `cases` 为空，按各算例的清单选择可用预览。
 
 `eosTypes` 是 `.par` 接受的名称：`ideal`、`helmholtz`、`tabular`。表格 EOS 由实际数据确定为 `tabular3d` 或 `tabular4d`。能力列表说明可调用的现有 CPU 路径；具体数据是否加载成功、输入是否在 EOS 的适用范围内，以本次请求结果为准。
 
@@ -67,7 +67,7 @@ build-cpu/bin/ARCH --preview SNIaCoupled --config-stdin \
 
 data.kind 为 line/grid/volume；shape分别为[Nx]/[Ny,Nx]/[Nz,Ny,Nx]，
 order为x1-fastest，三维索引 (k*Ny+j)*Nx+i。
-普通一／二／三维采样提供6/7/8个字段；二维轴对称柱坐标同样提供8个字段，VELX／VELY／VELZ分别表示径向／轴向／方位速度。前六字段及VELY顺序不变。
+牛顿流体的一、二、三维采样通常提供 6、7、8 个字段。二维轴对称柱坐标保留方位速度，提供 8 个字段。SRHD 一维采样也保留三个速度分量。程序按算例公布所有已编入方程所需的字段上限。双模型的 BurnGradient 和 BurnOneZone 各公布 8 个字段，同一输入选择牛顿流体时只返回前 6 个。客户端应按实际响应读取字段。
 会话等价成员为samples/samplesX1/samplesX2/samplesX3，使用相同生成边界。
 
 data.coordinates.version="1"明确native-grid轴、native-orthonormal速度和原生轴单位；
@@ -175,16 +175,17 @@ CellularDet 返回 `dimension=2`、`kind=grid`：
 - `sampling.fixedCoordinates=[{"name":"x3","value":0,"unit":"cm"}]`（CGS 参考配置）。非活动坐标固定为零，沿用真实网格的坐标转换，不取配置 x3 范围的中点。
 - UI 横轴 x1，纵轴 x2 向上；屏幕 y 方向转换不能改变数组排列。Inspector 直接按上述索引取值。
 
-两个变体中，`fields` 是列表，每项包含 `key/displayName/unit/values/min/max`。前端按 `key` 匹配，不依赖列表顺序。
+各维度的 `fields` 都是列表，每项包含 `key/displayName/unit/values/min/max`。前端按 `key` 匹配，不依赖列表顺序。
 
 | key | 含义 |
 |---|---|
-| DENS | 密度 |
+| DENS | 牛顿质量密度或 SRHD 静止系重子质量密度 |
 | PRES | 由初始守恒状态和实际 EOS 得到的压力 |
 | TEMP | 由同一状态和 EOS 得到的温度 |
-| VELX | x 方向速度 |
-| VELY | y 方向速度，仅二维提供 |
-| ENER | 单位体积的总能量，包含动能 |
+| VELX | 第一速度分量 |
+| VELY | 第二速度分量，二维和三维或一维 SRHD 提供 |
+| VELZ | 第三速度分量，三维、二维轴对称柱坐标和一维 SRHD 提供 |
+| ENER | 牛顿总能量密度或 SRHD 扣除参考静质量项后的能量密度 τ |
 | EINT | 单位质量的内能 |
 
 标准场和坐标统一返回 CGS 单位，包括 IdealGas。`state.units` 标明 `core-cgs-contract` 与 `valuesConverted=false`；标签不换算输入。Sod `x_pos` 的 metadata 依据明确坐标绑定返回 `unit=cm` 和 unitEvidence，未知 custom 仍为 null。完整对照见 [配置接口说明](CONFIGURATION_API.md)。数值以 double 精度输出，所有成功样本均为有限数值；出现无效数据时整个请求失败。

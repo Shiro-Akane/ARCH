@@ -52,6 +52,8 @@ function sameBuild(left: PreviewStatus['build'], right: PreviewStatus['build']):
         left?.outputBinary.fingerprint.sha256 === right?.outputBinary.fingerprint.sha256;
 }
 
+type PreviewCapabilities = ReturnType<typeof negotiateCapabilities>;
+
 export class PreviewRunner {
     assertCase?: (caseId: string) => Promise<void>;
     externalBusy?: () => boolean;
@@ -60,7 +62,7 @@ export class PreviewRunner {
     private profiles: PreviewProfile[];
     private readonly bootstrapProfiles: PreviewProfile[];
     private capabilityKey?: string;
-    private capabilityPromise?: Promise<unknown>;
+    private capabilityPromise?: Promise<PreviewCapabilities>;
     private closed = false;
     private capabilityQueries = new Map<AbortController, Promise<void>>();
     private current: PreviewStatus;
@@ -89,7 +91,7 @@ export class PreviewRunner {
     /** Internal trusted startup context; never populated by an HTTP request. */
     windowsTools(){return this.hooks.windowsTools?structuredClone(this.hooks.windowsTools):undefined;}
     /** Cache cheap discovery per successful build/binary identity, not per edit. */
-    private async capabilities(buildId: string, binarySha256: string): Promise<unknown> {
+    private async capabilities(buildId: string, binarySha256: string): Promise<PreviewCapabilities> {
         if (this.closed)
             throw new Error('Preview Host is closed.');
         const binary = await checkedPath(this.build.root, this.build.profile.outputBinaryRelative);
@@ -105,20 +107,18 @@ export class PreviewRunner {
                 captureOwned(binary,['--preview-capabilities'],'',this.build.root,this.hooks.windowsTools,
                     {timeoutMs:3000,stdoutBytes:65536,stderrBytes:65536,signal:controller.signal}).then(result=>{
                     if(result.code!==0)throw new Error('Preview capability query failed.');
-                    const value:unknown=JSON.parse(result.stdout);capabilityExtensions(value);
-                    if(sessionCapability(value)?.workerPlatform!=='windows')throw new Error('Native Windows Preview resource contract unavailable.');
+                    const value = negotiateCapabilities(JSON.parse(result.stdout));
+                    if(value.session?.workerPlatform!=='windows')throw new Error('Native Windows Preview resource contract unavailable.');
                     return value;
                 }).finally(()=>{this.capabilityQueries.delete(controller);finish();}) :
-                new Promise<unknown>((resolve, reject) => {
+                new Promise<PreviewCapabilities>((resolve, reject) => {
                 const query = execFile(binary, ['--preview-capabilities'], { cwd: this.build.root, timeout: 3000, killSignal: 'SIGKILL', signal: controller.signal, maxBuffer: 65536, encoding: 'utf8', env: linuxCoreEnvironment() }, (error, stdout) => {
                     if (error) {
                         reject(new Error('Preview capability process could not start or query failed.'));
                         return;
                     }
                     try {
-                        const result = JSON.parse(stdout);
-                        capabilityExtensions(result);
-                        resolve(result);
+                        resolve(negotiateCapabilities(JSON.parse(stdout)));
                     }
                     catch (e) {
                         reject(e);
@@ -148,10 +148,7 @@ export class PreviewRunner {
             if (!sameBuild(this.current.build, requestedBuild)) return this.snapshot();
             const capabilities = await this.capabilities(m.buildId, m.outputBinary.fingerprint.sha256);
             if (!sameBuild(this.current.build, requestedBuild)) return this.snapshot();
-            const root = capabilities as {
-                modelCapabilities?: unknown;
-            };
-            const models = root.modelCapabilities === undefined ? undefined : validateModelCapabilities(root.modelCapabilities);
+            const { models } = capabilities;
             const profiles = models ? profilesFromModels(models, this.build.profile.id)
                 : this.bootstrapProfiles.filter(p => p.caseId === 'Sod' && p.dimension === 1);
             const selected = profiles.find(p => p.id === this.profile.id) ?? profiles[0];
@@ -330,11 +327,7 @@ export class PreviewRunner {
             const capabilities = await this.capabilities(identity.buildId, identity.binarySha256);
             if (this.cancelled)
                 throw new Error('Preview cancelled.');
-            const extensions = capabilityExtensions(capabilities);
-            const caps = capabilities as {
-                modelCapabilities?: unknown;
-            };
-            const models = caps.modelCapabilities === undefined ? undefined : validateModelCapabilities(caps.modelCapabilities);
+            const { models } = capabilities;
             this.current.modelCapabilities = models;
             const model = models?.find(m => m.caseId === identity.caseId);
             if (identity.caseId === 'CellularDet' && !model)
@@ -344,7 +337,7 @@ export class PreviewRunner {
                 if (!budget || !model.dimensions.includes(shape.length) || shape.some(n => n < budget.minPerAxis || n > budget.maxPerAxis) || shape.reduce((a, b) => a * b, 1) > budget.maxTotalSamples)
                     throw new Error('Requested sampling exceeds model capabilities.');
             }
-            else if (identity.caseId !== 'Sod')
+            else if (models || identity.caseId !== 'Sod')
                 throw new Error('Selected model capability unavailable.');
             const samplingArgs = Array.isArray(count) ? [...count].reverse().flatMap((n, axis) => ['--samples-x' + (axis + 1), String(n)]) : ['--samples', String(count)];
             let output: {
@@ -352,7 +345,7 @@ export class PreviewRunner {
                 code: number | null;
             };
             let sessionResult: SessionResult | undefined;
-            const capability = sessionCapability(capabilities);
+            const capability = capabilities.session;
             if (capability) {
                 const key = JSON.stringify([this.build.projectId, this.build.root, binary, identity.binarySha256, identity.buildId, this.build.profile.id]);
                 if (this.session && (this.sessionKey !== key || !this.session.reusable))
@@ -430,9 +423,9 @@ export class PreviewRunner {
                 throw new Error('Response exceeds model field/byte capabilities.');
             if (core.status === 'error')
                 this.current.failure = core;
-            if (identity.caseId !== 'Sod' || !extensions.metadata)
+            if (identity.caseId !== 'Sod' || !capabilities.metadata)
                 delete core.parameterMetadata;
-            if (identity.caseId !== 'Sod' || !extensions.binding)
+            if (identity.caseId !== 'Sod' || !capabilities.binding)
                 delete core.graphicalBindings;
             this.current.diagnostics = core.diagnostics;
             if (output.code !== 0 || core.status !== 'ok')
@@ -478,12 +471,14 @@ export class PreviewRunner {
         }
     }
 }
-function capabilityExtensions(v: unknown) {
+
+function negotiateCapabilities(v: unknown) {
     const o = v as {
         schemaVersion?: string;
         kind?: string;
         cases?: unknown[];
         dimensions?: unknown[];
+        modelCapabilities?: unknown;
         extensions?: {
             parameterMetadata?: {
                 version?: string;
@@ -501,10 +496,18 @@ function capabilityExtensions(v: unknown) {
             };
         };
     };
-    if (!o || o.schemaVersion !== '1.0' || o.kind !== 'preview-capabilities' || !Array.isArray(o.cases) || !o.cases.includes('Sod') || !Array.isArray(o.dimensions) || !o.dimensions.includes(1))
-        throw new Error('Sod 1D capability unavailable.');
+    if (!o || o.schemaVersion !== '1.0' || o.kind !== 'preview-capabilities' ||
+        !Array.isArray(o.cases) || !Array.isArray(o.dimensions))
+        throw new Error('Invalid Preview capabilities. Query the selected ARCH executable again.');
+
+    // A build can omit Sod. Only the legacy flat protocol needs it for discovery.
+    const models = o.modelCapabilities === undefined ? undefined : validateModelCapabilities(o.modelCapabilities);
+    if (models?.length === 0)
+        throw new Error('The selected ARCH executable advertises no Preview models.');
+    if (!models && (!o.cases.includes('Sod') || !o.dimensions.includes(1)))
+        throw new Error('Legacy Preview requires Sod in one dimension. Rebuild ARCH with current Preview support.');
     const m = o.extensions?.parameterMetadata, b = o.extensions?.graphicalBindings;
     const metadata = m?.version === '1' && Array.isArray(m.cases) && m.cases.some(c => c.caseId === 'Sod' && Array.isArray(c.keys) && c.keys.includes('x_pos'));
     const binding = metadata && b?.version === '1' && Array.isArray(b.cases) && b.cases.some(c => c.caseId === 'Sod' && Array.isArray(c.ids) && c.ids.includes('Sod.x_pos'));
-    return { metadata, binding };
+    return { models, metadata, binding, session: sessionCapability(v) };
 }

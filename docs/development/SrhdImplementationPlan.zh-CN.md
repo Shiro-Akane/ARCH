@@ -17,7 +17,7 @@
 | 9b　Studio 与发布跟踪 | [模型显示、三维体绘制与受管文件](SrhdStudioAcceptance.zh-CN.md) |
 | 9c　Linux 预设与桌面包 | [四个预设、10 组实跑与 2 组编译图](SrhdIntegrationAcceptance.zh-CN.md)、[界面操作](SrhdStudioAcceptance.zh-CN.md) |
 | 9d　CPU 持续集成 | [同目录按需增编、测试清单与切换](SrhdIntegrationAcceptance.zh-CN.md#cpu-持续集成) |
-| 集成复评　Studio | [构建检查、显示与原始选点](SrhdStudioAcceptance.zh-CN.md#选点和原始读数) |
+| 集成复评　Studio | [构建检查、初态字段与原始选点](SrhdStudioAcceptance.zh-CN.md#按算例选择预览字段) |
 
 ## 当前实现的分工
 

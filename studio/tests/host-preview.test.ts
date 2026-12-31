@@ -5,6 +5,33 @@ import {PreviewRunner} from '../host/previewRunner.ts';
 import {BuildRunner} from '../host/buildRunner.ts';
 import {createHostServer,listenLocal} from '../host/server.ts';
 import {PROTOCOL_VERSION} from '../src/host/contracts.ts';
+test('Preview accepts a model list without Sod and never offers an unregistered fallback', async () => {
+ const caps = {
+  schemaVersion:'1.0', kind:'preview-capabilities', cases:[], dimensions:[1],
+  modelCapabilities:[{
+   caseId:'SrWave', dimensions:[1], geometries:['cartesian'], previewBackend:'cpu',
+   fields:['DENS'], maxFields:1, maxResponseBytes:8388608,
+   sampling:{defaultShape:[16], minPerAxis:2, maxPerAxis:4096, maxTotalSamples:4096}
+  }]
+ };
+ const f = await previewFixture('ok',1000,false,caps);
+ try {
+  const ready = await f.preview.readiness();
+  assert.equal(ready.ready,true,ready.reason);
+  assert.deepEqual(ready.profiles?.map(p=>p.caseId),['SrWave']);
+  await assert.rejects(f.preview.start(f.request),/Unknown Host-owned Preview profile/);
+ } finally { await f.preview.shutdown(); await f.cleanup(); }
+
+ for (const modelCapabilities of [undefined,[],[{...caps.modelCapabilities[0],maxFields:0}]]) {
+  const bad = await previewFixture('ok',1000,false,{...caps,modelCapabilities});
+  try {
+   const state = await bad.preview.readiness();
+   assert.equal(state.ready,false);
+   assert.match(state.reason,/Legacy Preview|no Preview models|model limits/);
+  } finally { await bad.preview.shutdown(); await bad.cleanup(); }
+ }
+});
+
 test('fixed Preview runs unsaved stdin, preserves files and provenance, and retains success on failure',async()=>{const f=await previewFixture();try{await writeFile(f.root+'/disk.par','original');const before=await readdir(f.root);const a=await f.preview.start(f.request);const s=await previewFinished(f.preview);assert.equal(s.state,'succeeded');assert.equal(s.result?.identity.requestId,a.requestId);assert.equal(s.result?.identity.configRevision,f.request.configRevision);assert.equal(s.result?.identity.buildId,'build-id');assert.equal(await readFile(f.root+'/disk.par','utf8'),'original');assert.deepEqual(await readdir(f.root),before);await writeFile(f.root+'/case.cpp','changed');assert.equal((await f.preview.readiness()).ready,false);await assert.rejects(f.preview.start(f.request),/Build required/);assert.equal(f.preview.snapshot().result?.identity.requestId,a.requestId);}finally{await f.cleanup();}});
 test('missing manifest, modified executable and profile mismatch disable Preview',async()=>{const f=await previewFixture();try{await writeFile(f.root+'/build/bin/ARCH','changed');assert.equal((await f.preview.readiness()).ready,false);await rm(f.root+'/studio/.local',{recursive:true});const b=new BuildRunner(f.root,'p',f.p);await b.initialize();const r=new PreviewRunner(b,f.preview.profile);assert.equal((await r.readiness()).ready,false);const mismatch=new PreviewRunner(f.build,{...f.preview.profile,buildProfileId:'other'});assert.equal((await mismatch.readiness()).ready,false);}finally{await f.cleanup();}});
 test('strict request rejects command injection, wrong identity, unknown profile and bounds',async()=>{const f=await previewFixture();try{for(const extra of [{program:'/bin/sh'},{args:['x']},{cwd:'/tmp'},{env:{}},{shell:true},{profileId:'unknown'},{projectId:'other'},{configRevision:'wrong'},{requestedSampleCount:4097},{caseId:'Other'},{configText:'x'.repeat(1048577)}])await assert.rejects(f.preview.start({...f.request,...extra}));assert.equal(f.preview.isActive(),false);}finally{await f.cleanup();}});

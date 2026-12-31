@@ -55,7 +55,10 @@ class FullInitialPreview(unittest.TestCase):
         for name in rows.keys() - CASES.keys():
             self.assertEqual(rows[name]["previewDimensions"], [])
             self.assertFalse(rows[name]["initialAmrPreview"])
-        self.assertEqual({v["caseId"] for v in caps["modelCapabilities"]}, set(CASES))
+        advertised = {v["caseId"]: v for v in caps["modelCapabilities"]}
+        self.assertEqual(set(advertised), set(CASES))
+        for name in ("BurnGradient", "BurnOneZone"):
+            self.assertEqual(advertised[name]["maxFields"], 8 if "SrWave" in advertised else 6)
         for case, (_, text) in CASES.items():
             with self.subTest(case=case):
                 inspected = self.call(case, text, command="--inspect-case")
@@ -68,6 +71,8 @@ class FullInitialPreview(unittest.TestCase):
                 self.assertEqual(data["sampling"]["shape"], [2]*dim)
                 self.assertEqual(data["sampling"]["count"], 2**dim)
                 self.assertEqual(len(data["fields"]), 8 if case=="SrWave" else 5+dim)
+                self.assertLessEqual(len(data["fields"]), advertised[case]["maxFields"])
+                self.assertTrue({field["key"] for field in data["fields"]} <= set(advertised[case]["fields"]))
                 self.assertEqual(len(data["axes"]), dim)
                 self.assertEqual(response["state"]["species"], inspected["state"]["species"])
                 fields = {f["key"]: f["values"] for f in data["fields"]}

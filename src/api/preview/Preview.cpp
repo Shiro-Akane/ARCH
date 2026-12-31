@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <streambuf>
@@ -48,9 +49,11 @@ namespace arch::api {
 namespace {
 constexpr const char *field_keys[] = {"DENS", "PRES", "TEMP", "VELX", "ENER", "EINT", "VELY", "VELZ"};
 
-// A meridional cylindrical plane retains the azimuthal velocity component.
-constexpr int preview_field_count(int dimension, bool cylindrical) {
-    return dimension == 2 && cylindrical ? 8 : 5 + dimension;
+// A line in SRHD retains both transverse velocities. A cylindrical
+// meridional plane retains the azimuthal component.
+constexpr int preview_field_count(int dimension, bool cylindrical, bool srhd = false) {
+    if (srhd || (dimension == 2 && cylindrical)) return static_cast<int>(std::size(field_keys));
+    return 5 + dimension;
 }
 
 const ProblemRegistration *find_preview_registration(std::string_view name) {
@@ -216,9 +219,8 @@ PreviewResponse GeneratePreview(const PreviewRequest &request) {
         state["eos"]["resolved"] = std::string(dispatch::canonical_policy_name<dispatch::EosPolicies>(eos_id));
         std::optional<MeshResult> mesh;
         std::vector<double> x_coordinates, y_coordinates, z_coordinates;
-        // A three-axis mesh carries three physical velocity components; a
-        // two-axis mesh carries two and a single-axis mesh carries one.
-        const std::size_t field_count = relativistic ? 8 : preview_field_count(config.grid.dim, config.grid.geometry == "cylindrical");
+        const auto field_count = preview_field_count(
+            config.grid.dim, config.grid.geometry == "cylindrical", relativistic);
         std::vector<std::vector<double>> values(field_count);
         for (auto &field_values : values) field_values.reserve(sampling.count);
         EOSDispatcher::dispatch_eos(eos_id, config, specs, [&](auto &&eos, std::string_view fingerprint) {
@@ -491,8 +493,10 @@ std::string PreviewCapabilities() {
             for (int value : preview.supported_shock_directions) directions.push(value);
             row["supportedShockDirections"] = directions;
         }
-        const int field_count = dispatch::hydro_model_available(dispatch::HydroModelId::Srhd)
-            && dispatch::hydro_case(entry.name) == dispatch::HydroCase::Wave ? 8 : preview_field_count(largest_dimension, domain.curved);
+        // Discovery describes the maximum for this case across compiled models.
+        const bool srhd = dispatch::hydro_model_available(dispatch::HydroModelId::Srhd)
+            && dispatch::supports_srhd(dispatch::hydro_case(entry.name));
+        const int field_count = preview_field_count(largest_dimension, domain.curved, srhd);
         row["maxFields"] = field_count;
         auto fields = Json::array();
         for (int i = 0; i < field_count; ++i) fields.push(field_keys[i]);

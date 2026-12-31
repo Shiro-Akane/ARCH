@@ -169,6 +169,8 @@ Windows PowerShell：
 
 在运行栏或 **Saved run history** 打开 **View Plotfiles**。选择 **Pause tracking** 检查已显示的帧，使用 **Publication** 回看，点 **Follow latest** 继续。关闭窗口或取消读取不会停止计算。每次重启独立记录。快速写图时会合并读取请求，界面标出跳过的序号。保留首条通知与最近 31 条，丢失通知可用 **Rescan outputs** 找候选，再点 **Verify file** 核验文件内的运行身份。扫描只检查本次运行的输出位置，达到上限会提示。旧程序发布的文件可从 **Workspace → Plotfile** 手动读取。
 
+![跟踪一维 SRHD 运行发布的密度曲线与文件身份](images/studio-srhd-tracking.png)
+
 先核对已显示的帧号、时间和模型。曲线给出显示格均值，点选后可检查原始单元值。
 
 没有帧时，检查 `plt_dt` 或 `plt_dstep` 是否设为正值。缺字段时，下次运行前把对应标量加入 `plt_variables`。项目读取每个文件最多 64 MiB，三维体数据另限 8192 个叶块与 524288 个单元，显示分辨率最高 64³。超过预算时请减少写出字段或使用独立分析工具。

@@ -42,6 +42,12 @@ def main(exe, template, models, gpu="0"):
             assert (proc.returncode == 0) == ok, (proc.stdout[-1000:], proc.stderr)
             return proc.stdout + proc.stderr
 
+        capabilities = subprocess.check_output([exe, "--preview-capabilities"], cwd=root, env=env, text=True)
+        advertised = {m["caseId"]: m for m in json.loads(capabilities)["modelCapabilities"]}
+        for case in ("SrWave", "BurnOneZone", "BurnGradient"):
+            assert advertised[case]["maxFields"] == 8
+            assert advertised[case]["fields"] == ["DENS", "PRES", "TEMP", "VELX", "ENER", "EINT", "VELY", "VELZ"]
+
         ready = query(base)["data"]
         assert ready["hydroModel"] == "srhd" and ready["resolvedBackend"] == "cpu"
         auto = query(set_params(base, compute_backend="auto"))["data"]
