@@ -260,11 +260,11 @@ export async function executeRun(job: RunJob, directory: string, windowsTools?: 
                 return file.lockKey;
             });
             child = spawnWindowsOwned(executable, [job.caseId, inputPath], {
-                cwd: job.projectRoot, stdio: ['pipe', output.fd, output.fd]
+                cwd: job.projectRoot, stdio: ['pipe', output.fd, output.fd], env: { ARCH_STUDIO_RUN_ID:job.runId }
             }, state.windowsWorker!, windowsTools!, lockKeys);
         }
         else child = spawn(executable, [job.caseId, inputPath], { cwd: job.projectRoot, detached: true, shell: false,
-            env: coreEnvironment(job),
+            env: { ...coreEnvironment(job), ARCH_STUDIO_RUN_ID:job.runId },
             stdio: ['ignore', output.fd, output.fd, ...outputReservations.map(file => {
                 if (file.fd === undefined) throw new Error('Linux output reservation descriptor is unavailable.');
                 return file.fd;

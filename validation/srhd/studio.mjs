@@ -6,6 +6,7 @@ import {readdir} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {inspectPlotfileMetadata, readPlotfileFieldSlice} from '../../studio/host/plotfileMetadata.ts';
 import {validatePlotfileAudit} from '../../studio/src/host/plotfileAudit.ts';
+import {recordedHydro, sourceEvidenceValid} from '../../studio/src/host/plotfileSourceIdentity.ts';
 import {PROTOCOL_VERSION} from '../../studio/src/host/contracts.ts';
 
 const root = resolve(process.argv[2]);
@@ -22,7 +23,13 @@ async function auditLane(base, lane, backend, sr) {
         assert.equal(audit.scientificIdentity.case,'BurnGradient');
         assert.equal(audit.time,i*5e-11);
         assert.equal(audit.renderEligible,true);
-        assert.equal(audit.candidateSourceIdentity.resolvedBackend,backend);
+        const id=audit.candidateSourceIdentity;
+        assert.equal(id.resolvedBackend,backend);
+        assert.equal(id.hydroModel,sr?'srhd':'newtonian');
+        assert.equal(recordedHydro(id),(sr?'SRHD':'Newtonian')+' · '+backend.toUpperCase());
+        assert(!sourceEvidenceValid({...id, hydroModel:'unknown'}));
+        assert(!sourceEvidenceValid({...id, hydroModel:'srhd', effectiveConfigVersion:'arch-effective-configuration-1'}));
+        assert(!sourceEvidenceValid({...id, resolvedBackend:[backend]}));
         const fields = new Map(metadata.fields.map(f=>[f.name,f]));
         for (const [name,unit] of [['QHEAT','erg/cm^2/s'],['KAPPA','erg/cm/s/K']]) {
             assert.equal(fields.has(name),sr);

@@ -18,6 +18,9 @@ endfunction()
 # Python tooling contracts.
 find_package(Threads REQUIRED)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME plot_publication COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/inspection/test_plot_publication.py"
+    $<TARGET_FILE:ARCH> Sod "${CMAKE_CURRENT_SOURCE_DIR}/simulation/Sod/Sod_beginner.par")
 
 add_executable(arch_platform_files tests/host/core/test_platform_files.cpp
     src/core/files/FileFingerprint.cpp)

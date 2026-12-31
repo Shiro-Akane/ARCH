@@ -40,6 +40,45 @@ Run preparation tests bind Core's `--check-run` response to saved bytes and the 
 
 Hosted CI runs the complete applicable Linux suite, lint and typed production build. Its result checker requires a nonempty report with no failed or skipped tests. The [workflow guide](../../.github/workflows/README.md) describes change selection and diagnostic artifacts.
 
+## Model selection and managed plots
+
+The [build selection tests](hydro-configure.test.ts) compare the local CMake
+cache with a separately identified binary. The [leaf tests](native-volume.test.ts)
+check volume means and native chords. [Frame tests](plot-volume-view.test.ts)
+and [history tests](plot-history.test.ts) cover pinned Init comparisons,
+missing receipts, replaced files and restart identity.
+
+After building the desktop or Linux Core, run the [managed process check](../../validation/srhd/studio_run.mjs)
+with a new output project. For example, from the repository root with
+Studio dependencies installed and a dual-model Linux CPU build, run
+
+```bash
+node validation/srhd/studio_run.mjs /tmp/arch-new-run \
+  build/linux-core/bin/ARCH SrWave simulation/SrWave/SrWave.par cpu srhd
+node validation/srhd/studio_run.mjs /tmp/arch-3d-run \
+  build/linux-core/bin/ARCH Sedov --sedov-volume cpu newtonian
+```
+
+This uses a real supervisor process and reopens the resulting project in a
+second Host. The SrWave case also restarts from a checkpoint. The [Sedov scene](../../validation/io/studio_volume.mjs)
+checks the binary volume channel and compares a pressure column against three
+independent rows of native cells across a refinement boundary. Windows needs
+the generated desktop tool manifest, supervisor and runtime libraries.
+
+With WebGL2 available, run the local Electron executable from the project
+root. Use an unused directory for the private profile. This optional test
+checks actual framebuffer values. It does not change application settings.
+
+```bash
+studio/node_modules/electron/dist/electron validation/io/verify_plotfile_raycaster.cjs /tmp/arch-test-gl
+```
+
+The [shader probe](../../validation/io/verify_plotfile_raycaster.cjs)
+uses a non-cubic ramp, clipped projections, constant and layered media and
+a central chord through a ball. On Windows use the equivalent electron.exe.
+If WebGL2 is unavailable, check **Render on CPU** in the application and
+report the graphics test separately.
+
 ## Fixtures and outputs
 
 [fixtures/](fixtures/README.md) contains bounded regression inputs, including a pinned 14 KiB CPU Sod Plotfile. CI hydrates that LFS fixture through the fixed-pointer cache action and verifies size and SHA-256 before Node execution. Local testing uses the matching hydrated file.

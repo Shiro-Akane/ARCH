@@ -27,7 +27,8 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
                          const std::map<std::string, std::vector<double>>& data_map,
                          const PlotNativeGrid* native_grid = nullptr,
                          const PlotSourceIdentity* source_identity = nullptr,
-                         const std::map<std::string, PlotFieldMetadata>* field_metadata = nullptr);
+                         const std::map<std::string, PlotFieldMetadata>* field_metadata = nullptr,
+                         int publication_index = -1);
 
 void write_hdf5_chk_impl(const std::string& filepath, const CheckpointData& checkpoint);
 CheckpointData read_hdf5_chk_impl(const std::string& filepath);

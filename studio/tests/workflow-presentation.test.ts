@@ -1,25 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-import {existsSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
-import ts from 'typescript';
+import {component} from './markup.ts';
 import {createElement} from 'react';
 import type {ReactNode} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 
-const cache=new Map<string,string>();
-async function moduleUrl(url:URL):Promise<string>{
- const key=url.href;if(cache.has(key))return cache.get(key)!;
- let text=ts.transpileModule(await readFile(url,'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
- for(const match of text.matchAll(/from ["']([^"']+)["']/g)){
-  const spec=match[1];let target:string;
-  if(spec.startsWith('.')){let child=new URL(spec,url);if(!existsSync(fileURLToPath(child)))child=new URL(spec+'.tsx',url);if(!existsSync(fileURLToPath(child)))child=new URL(spec+'.ts',url);target=await moduleUrl(child);}else target=import.meta.resolve(spec);
-  text=text.replaceAll('from "'+spec+'"','from "'+target+'"').replaceAll("from '"+spec+"'","from '"+target+"'");
- }
- const result='data:text/javascript;base64,'+Buffer.from(text).toString('base64');cache.set(key,result);return result;
-}
-async function component(path:string,name:string){return (await import(await moduleUrl(new URL('../src/'+path,import.meta.url))))[name];}
 async function providers(child:Parameters<typeof createElement>[0],props:object={}){
  const Build=await component('host/BuildProvider.tsx','BuildProvider');
  const Core=await component('state/coreParameters.tsx','CoreParameterProvider');

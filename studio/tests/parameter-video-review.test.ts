@@ -1,32 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {existsSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
-import ts from 'typescript';
+import {component} from './markup.ts';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {authoritativeAxisLabel,caseParameterMatches,compactParameterUnit,orderedParameterGroups,physicalUnit} from '../src/components/ParameterPanel/parameterPresentation.ts';
 import type {ConfigurationSchema,ConfigurationInspection} from '../src/host/configurationContracts.ts';
 
-const cache=new Map<string,string>();
-async function moduleUrl(url:URL):Promise<string>{
- if(cache.has(url.href))return cache.get(url.href)!;
- const compiled=ts.transpileModule(await readFile(url,'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
- let text=compiled;
- for(const match of compiled.matchAll(/from ["']([^"']+)["']/g)){
-  const spec=match[1];let target:string;
-  if(spec.startsWith('.')){
-   let child=new URL(spec,url);
-   if(!existsSync(fileURLToPath(child)))child=new URL(spec+'.tsx',url);
-   if(!existsSync(fileURLToPath(child)))child=new URL(spec+'.ts',url);
-   target=await moduleUrl(child);
-  }else target=import.meta.resolve(spec);
-  text=text.replaceAll('from "'+spec+'"','from "'+target+'"').replaceAll("from '"+spec+"'","from '"+target+"'");
- }
- const result='data:text/javascript;base64,'+Buffer.from(text).toString('base64');cache.set(url.href,result);return result;
-}
-const Catalog=(await import(await moduleUrl(new URL('../src/components/ParameterPanel/StandardCatalog.tsx',import.meta.url)))).StandardCatalog;
+const Catalog=await component('components/ParameterPanel/StandardCatalog.tsx','StandardCatalog');
 const schema=JSON.parse(await readFile(new URL('./fixtures/mainline-config-schema.json',import.meta.url),'utf8')) as ConfigurationSchema;
 function render(extra:object={},selected:ConfigurationSchema=schema){
  return renderToStaticMarkup(createElement(Catalog,{schema:selected,values:{geometry:'cartesian',nblockx1:'1',nblockx2:'1',nblockx3:'0'},inspection:undefined,pathChecks:undefined,errors:{},onEdit:()=>{},onSelect:()=>{},...extra}));

@@ -6,6 +6,7 @@
  */
 import { cachedSlurm, cancelSlurm, observeSlurm, submitSlurm, sameSlurmSite } from './slurm.ts';
 import type { SlurmProfile } from './slurm.ts';
+import { PlotLog } from './plotLog.ts';
 import { verifyRunSupervisor } from './runSupervisor.ts';
 import { spawn } from 'node:child_process';
 import { access, mkdir, open, opendir, readFile, writeFile } from 'node:fs/promises';
@@ -46,6 +47,7 @@ export interface RunControllerHooks {
 }
 export class RunController {
     private preparing: RunPreparationRunner;
+    private readonly observed = new Map<string,{ owner:string; log:PlotLog }>();
     private hooks: RunControllerHooks;
     private launching?: {planId:string;done:ReturnType<RunController['handoff']>};
     constructor(preparing: RunPreparationRunner, hooks: RunControllerHooks = {}) { this.preparing = preparing; this.hooks = hooks; }
@@ -303,6 +305,22 @@ export class RunController {
         // A late local terminal may still pick up this job after the handoff timed out.
         await writeFile(directory + '/stop-request', runId, { flag: 'wx', mode: 0o600 });
         throw new BuildError('Run handoff unconfirmed; Stop requested for run ' + runId + '. Inspect its retained state before retrying.', 502);
+    }
+    async plots(runId:string) { return (await this.plotLog(runId)).poll(); }
+    async plotCandidates(runId:string) { return (await this.plotLog(runId)).candidates(); }
+    private async plotLog(runId:string) {
+        const directory=await this.directory(runId);
+        const job=await this.readJob(directory,runId);
+        this.verifyAllocation(job);
+        const owner=JSON.stringify(job);
+        let item=this.observed.get(runId);
+        if (item && item.owner!==owner) throw new BuildError('The Run owner changed during observation.',409);
+        if (!item) {
+            item={owner,log:new PlotLog(job)};
+            if (this.observed.size>=4) this.observed.delete(this.observed.keys().next().value!);
+            this.observed.set(runId,item);
+        }
+        return item.log;
     }
     async observe(runId:string) {
         const job=await this.readJob(await this.directory(runId),runId);

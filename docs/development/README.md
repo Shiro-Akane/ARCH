@@ -8,6 +8,7 @@ The [SRHD plan](SrhdImplementationPlan.zh-CN.md) links the [design and baseline]
 
 - Check [Newtonian state access](SrhdStateAcceptance.zh-CN.md), [CPU SRHD and stellar matter](SrhdCpuAcceptance.zh-CN.md), [heat conduction](SrhdHeatConduction.zh-CN.md) and [switching models](SrhdSwitchAcceptance.zh-CN.md) for the physics.
 - Check [build and runtime costs](SrhdBuildAcceptance.zh-CN.md), [device qualification](SrhdCudaAcceptance.zh-CN.md) and [build selection and installation](SrhdIntegrationAcceptance.zh-CN.md) for deployment.
+- See [Studio model selection and Run publications](SrhdStudioAcceptance.zh-CN.md) for display boundaries and runtime evidence.
 
 | Area | Entry point | Relevant checks |
 | --- | --- | --- |

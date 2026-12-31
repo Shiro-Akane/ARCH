@@ -5,6 +5,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { useHost } from './hostContext';
+import { BuildStatusRequests } from './BuildStatusRequests';
 import { buildRequest, validateBuildEvents } from './BuildAdapter';
 import { validateConfigureStatus } from './ConfigureAdapter';
 import type { ConfigureStatus } from './ConfigureAdapter';
@@ -12,28 +13,30 @@ import type { BuildEvents } from './contracts';
 export function useConfigure() {
     const { snapshot, connected } = useHost(), projectId = snapshot?.session.projectId;
     const [status, setStatus] = useState<ConfigureStatus>(), [log, setLog] = useState<BuildEvents>(), [error, setError] = useState('');
-    const [pending, setPending] = useState(false), generation = useRef(0);
+    const [pending, setPending] = useState(false), requests = useRef(new BuildStatusRequests());
     useEffect(() => {
-        const epoch = ++generation.current;
+        const channel = requests.current;
         let gone = false, timer: ReturnType<typeof setTimeout>;
         async function poll() {
             if (!connected || !projectId)
                 return;
+            const current = channel.poll();
             try {
+                if (!current()) return;
                 const next = validateConfigureStatus(await buildRequest('/api/configure/status'), projectId);
-                if (gone || generation.current !== epoch)
+                if (!current())
                     return;
                 setStatus(next);
                 if (next.operationId) {
                     const events = validateBuildEvents(await buildRequest('/api/configure/' + next.operationId + '/events'), projectId, next.operationId);
-                    if (!gone && generation.current === epoch)
+                    if (current())
                         setLog(events);
                 }
-                if (!gone && generation.current === epoch)
+                if (current())
                     setError('');
             }
             catch (e) {
-                if (!gone && generation.current === epoch)
+                if (current())
                     setError(e instanceof Error ? e.message : 'Configure unavailable');
             }
             finally {
@@ -42,31 +45,38 @@ export function useConfigure() {
             }
         }
         void poll();
-        return () => { gone = true; clearTimeout(timer); };
+        return () => {
+            gone = true;
+            clearTimeout(timer);
+            if (channel.reset()) setPending(false);
+        };
     }, [projectId, connected]);
     const current = connected && status?.projectId === projectId ? status : undefined;
-    async function action(cancel = false) {
-        if (!current?.profileId || !projectId || pending)
-            return;
-        const epoch = generation.current;
+    async function action(cancel = false, selected?: string) {
+        if (!current?.profileId || !projectId || (cancel && !current.operationId))
+            return false;
+        const request = requests.current.begin();
+        if (!request) return false;
         setPending(true);
         setError('');
         try {
-            const next = cancel && current.operationId
+            const next = cancel
                 ? await buildRequest('/api/configure/' + current.operationId + '/cancel', undefined, 'POST')
-                : await buildRequest('/api/configure', { projectId, profileId: current.profileId });
+                : await buildRequest('/api/configure', { projectId, profileId: selected ?? current.profileId });
             const checked = validateConfigureStatus(next, projectId);
-            if (epoch === generation.current)
-                setStatus(checked);
+            if (!request.current()) return false;
+            setStatus(checked);
+            return true;
         }
         catch (e) {
-            if (epoch === generation.current)
+            if (request.current())
                 setError(e instanceof Error ? e.message : 'Configure failed');
+            return false;
         }
         finally {
-            setPending(false);
+            if (request.finish()) setPending(false);
         }
     }
-    return { status: current, error: connected ? error : '', pending, start: () => action(), cancel: () => action(true),
+    return { status: current, error: connected ? error : '', pending, start: (selected?: string) => action(false,selected), cancel: () => action(true),
         log: log?.projectId === projectId && log?.buildId === current?.operationId ? log : undefined };
 }

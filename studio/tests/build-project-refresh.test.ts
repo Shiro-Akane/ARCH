@@ -1,6 +1,7 @@
 import test from 'node:test';
+import {BuildStatusRequests} from '../src/host/BuildStatusRequests.ts';
 import assert from 'node:assert/strict';
-import {BuildProjectRefresh} from '../src/host/BuildProjectRefresh.ts';
+import {BuildProjectRefresh,selectedBinaryDigest} from '../src/host/BuildProjectRefresh.ts';
 import {validateSnapshot} from '../src/host/LocalHostAdapter.ts';
 import type {BuildSnapshot} from '../src/host/contracts.ts';
 const now='2026-10-04T00:00:00.000Z',old='a'.repeat(64),fresh='b'.repeat(64);
@@ -44,4 +45,56 @@ test('refresh failure and mismatching binary remain explicit; polling does not l
  await assert.rejects(sync.observe(build(),project(),refresh,()=>true,()=>assert.fail()),/offline/);
  await assert.rejects(sync.observe(build(),project(),refresh,()=>true,()=>assert.fail()),/offline/);assert.equal(calls,1);
  await assert.rejects(new BuildProjectRefresh().observe(build(),project(),async()=>project('c'.repeat(64)),()=>true,()=>assert.fail()),/does not match/);
+});
+
+test('a status read spanning a Configure, cancellation or Build cannot replace the new operation',()=>{
+ const requests=new BuildStatusRequests();
+ const previous=requests.poll();
+ assert.ok(previous());
+ const accepted=requests.begin()!;
+ assert.equal(requests.begin(),undefined);
+ const racing=requests.poll();
+ assert.ok(!previous()&&!racing()&&accepted.current());
+ assert.ok(accepted.finish());
+ assert.ok(!previous()&&!racing()&&!accepted.current());
+ const confirmed=requests.poll();
+ assert.ok(confirmed());
+ const cancel=requests.begin()!;
+ assert.ok(cancel.finish()&&!confirmed());
+ assert.ok(requests.poll()());
+});
+
+test('leaving the project invalidates pending status, errors and POST completion',()=>{
+ const requests=new BuildStatusRequests();
+ const stale=requests.poll();
+ const action=requests.begin()!;
+ assert.ok(requests.reset());
+ const next=requests.begin()!;
+ assert.ok(!stale()&&!action.current()&&!action.finish());
+ assert.ok(next.current()&&next.finish());
+});
+
+test('a refresh superseded by a newer snapshot can reconcile the same build on the next poll',async()=>{
+ const sync=new BuildProjectRefresh();
+ const before=project(),after=project(fresh);
+ const accepted:unknown[]=[];
+ for(const current of [false,true,true]){
+  await sync.observe(build(),before,async()=>after,()=>current,p=>accepted.push(p));
+ }
+ assert.deepEqual(accepted,[after]);
+});
+
+test('model display waits for the selected output to match the successful manifest',()=>{
+ const b=build(), s=project().session;
+ assert.equal(selectedBinaryDigest(b,s),undefined);
+ assert.equal(selectedBinaryDigest(b,project(fresh).session),fresh);
+ assert.equal(selectedBinaryDigest(undefined,s),old);
+ assert.equal(selectedBinaryDigest({...b,activeBuildId:'queued'},s),undefined);
+ b.lastSuccessfulBuild!.outputBinary.relativePath='other/ARCH';
+ assert.equal(selectedBinaryDigest(b,s),old);
+ s.executable!.error='could not refresh the file';
+ assert.equal(selectedBinaryDigest(b,s),undefined);
+ delete s.executable!.error;
+ s.binaryState='unknown';
+ assert.equal(selectedBinaryDigest(b,s),undefined);
 });

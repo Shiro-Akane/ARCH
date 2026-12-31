@@ -3,6 +3,7 @@
  * Keep demo/sample, real initial fields and read-only Plotfile workflows distinct.
  * Scientific execution is delegated through the typed Host actions, never React.
  */
+import {VolumeReferenceProvider} from './state/volumeReference';
 import {BuildProvider} from './host/BuildProvider';
 import {WorkflowProvider} from './state/workflowContext';
 import {WorkflowBar} from './components/WorkflowBar';
@@ -38,7 +39,7 @@ export default function App() {
   const sampleView = source === 'cellular';
   const realView = source === 'plotfile';
   const configView = source === 'config';
-  return <LocalHostProvider><BuildProvider><WorkflowProvider><CoreParameterProvider><div className="studio-shell" onKeyDown={e=>{if(source!=='mock')return;const action=historyShortcut(e.key,e.ctrlKey,e.metaKey,e.shiftKey);if(action){e.preventDefault();dispatch({type:'history/restore',working:mockHistory.current[action](state.working)});}}} onPointerDownCapture={e=>{if(source==='mock' && e.target instanceof HTMLInputElement && (e.target.type==='range'||e.target.dataset.numeric==='true'))mockHistory.current.begin(state.working);}} onPointerUp={()=>mockHistory.current.end()} onPointerCancel={()=>mockHistory.current.end()}>
+  return <LocalHostProvider><BuildProvider><WorkflowProvider><CoreParameterProvider><VolumeReferenceProvider><div className="studio-shell" onKeyDown={e=>{if(source!=='mock')return;const action=historyShortcut(e.key,e.ctrlKey,e.metaKey,e.shiftKey);if(action){e.preventDefault();dispatch({type:'history/restore',working:mockHistory.current[action](state.working)});}}} onPointerDownCapture={e=>{if(source==='mock' && e.target instanceof HTMLInputElement && (e.target.type==='range'||e.target.dataset.numeric==='true'))mockHistory.current.begin(state.working);}} onPointerUp={()=>mockHistory.current.end()} onPointerCancel={()=>mockHistory.current.end()}>
     <WorkspaceHeader source={source} copy={copy} debugSamples={debugSamples} onSource={next=>{setSource(next);if(next!==source)dispatch({type:'config/external-edit'});}} />
     <ConfigurationBridge copy={copy}/>{configView&&<ConfigurationIdentity copy={copy}/>}
     <ProjectPanel />
@@ -47,5 +48,5 @@ export default function App() {
     {configView&&<WorkflowBar copy={copy}/>}{!configView && <StatusBar state={state} onPreview={() => dispatch({ type: 'preview/start', revision: state.revision })} onSave={() => dispatch({ type: 'config/save' })} onRevert={() => {mockHistory.current.reset();dispatch({ type: 'config/revert' });}} />}</div>
     {sampleView && <CellularSample />}
     {realView && <PlotfileWorkspace />}
-  </div></CoreParameterProvider></WorkflowProvider></BuildProvider></LocalHostProvider>;
+  </div></VolumeReferenceProvider></CoreParameterProvider></WorkflowProvider></BuildProvider></LocalHostProvider>;
 }

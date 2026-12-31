@@ -344,5 +344,5 @@ void write_plt(amr::AMRControl &amr_ctrl,
     io::PlotSourceIdentity source_identity=*frozen_source_identity;
     source_identity.run_id=run_id;
     (void)runtime_provenance; // Already incorporated at the immutable freeze boundary.
-    io::write_hdf5_plt_impl(oss.str(), current_time, dim, geom, dims, coord_x, coord_y, coord_z, block_levels, block_mortons, data_map, has_native_grid ? &native_grid : nullptr, &source_identity, &field_metadata);
+    io::write_hdf5_plt_impl(oss.str(), current_time, dim, geom, dims, coord_x, coord_y, coord_z, block_levels, block_mortons, data_map, has_native_grid ? &native_grid : nullptr, &source_identity, &field_metadata, file_index);
 }

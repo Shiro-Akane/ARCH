@@ -40,6 +40,7 @@
 
 #include "io/hdf5/HDF5Writer.h"
 #include "io/hdf5/AtomicFile.h"
+#include "io/plot/PlotNotice.h"
 #include "amr/topology/Morton.h"
 #include "io/chk/CheckpointCompatibility.h"
 #include "data/FluidState.h"
@@ -335,7 +336,8 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
                          const std::map<std::string, std::vector<double>>& data_map,
                          const PlotNativeGrid* native_grid,
                          const PlotSourceIdentity* source_identity,
-                         const std::map<std::string, PlotFieldMetadata>* field_metadata)
+                         const std::map<std::string, PlotFieldMetadata>* field_metadata,
+                         int publication_index)
 {
     const bool axisymmetric = dim == 2 && geom == "cylindrical";
     // New Cyl2 publications always carry authoritative native bounds/identity;
@@ -632,6 +634,10 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
             identity.createAttribute("run_id_source",id.run_id.empty()?std::string("unknown"):
                 std::string("DriverIO output session; OS-generated UUIDv4"));
             if(formal) {
+                // This binds the closed file to the managed invocation even
+                // when a later run publishes to precisely the same name.
+                if (const auto* job = plot_notice::owner(publication_index))
+                    identity.createAttribute("studio_publication",std::string(job)+"/"+std::to_string(publication_index));
                 identity.createAttribute("case_source_sha256",id.case_source_sha256);
                 identity.createAttribute("case_source_identity_source",std::string("compiled-case-registration"));
                 identity.createAttribute("effective_config_version",id.effective_config_version);
@@ -718,7 +724,10 @@ void write_hdf5_plt_impl(const std::string& filepath, double current_time, int d
 
         }
         checked_file.flush_and_close_checked("Plotfile");
+        const auto notice = plot_notice::prepare(temporary_path, filepath, source_identity,
+                                                  publication_index, current_time);
         std::filesystem::rename(temporary_path, filepath);
+        plot_notice::report(notice);
     } catch (...) {
         std::error_code ignored;
         std::filesystem::remove(temporary_path, ignored);

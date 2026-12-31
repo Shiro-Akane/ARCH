@@ -23,6 +23,7 @@ import type {BuildProfile} from '../src/host/contracts.ts';
 import {atomicSave,publishConfig} from './atomicConfig.ts';
 import {ConfigError} from './config.ts';
 import type {OpenConfigRequest,SaveConfigRequest,SaveConfigAsRequest,ConfigReadResponse,ConfigWriteResponse} from '../src/host/contracts.ts';
+import {configuredHydro} from './hydroCache.ts';
 import {readConfig} from './config.ts';
 import path from 'node:path';import {randomUUID} from 'node:crypto';
 import {fingerprint,projectRoot,selectedPath} from './files.ts';
@@ -50,15 +51,37 @@ export async function openProject(options:ProjectOptions) {
  const runPreparation=options.binary?new RunPreparationRunner(root,result.session.projectId,options.binary,()=>serial(()=>readConfig(root,options.config,result.session.projectId)),options.configureProfile?.windowsTools):undefined;
  const runs=runPreparation?new RunController(runPreparation,{...options.runHooks,windowsTools:options.configureProfile?.windowsTools,linuxTools:options.configureProfile?.linuxTools}):undefined;
  let build:BuildRunner|undefined;
- if(options.buildProfile){if(!selectedProfile)throw new Error('Unknown Host build profile');build=new BuildRunner(root,result.session.projectId,selectedProfile!,{siteBuildTools:options.configureProfile?.siteBuildTools,windowsTools:options.configureProfile?.windowsTools,linuxTools:options.configureProfile?.linuxTools});result.host.capabilities.build=(await build.initialize()).configured;}
  const configure=options.configureProfile?new ConfigureRunner(options.configureProfile):undefined;
+ if(options.buildProfile){
+  if(!selectedProfile)throw new Error('Unknown Host build profile');
+  build=new BuildRunner(root,result.session.projectId,selectedProfile,{
+   siteBuildTools:options.configureProfile?.siteBuildTools,windowsTools:options.configureProfile?.windowsTools,
+   linuxTools:options.configureProfile?.linuxTools
+  });
+  if(configure?.profile.hydroBackend){
+   if(build.profile.id===LOCAL_CPU_PROFILE_ID){
+    try{build.setConfiguredHydro(await configuredHydro(root,build.profile.buildDirRelative,'cpu'));}
+    catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+   }
+   configure.onConfiguredHydro=hydro=>build!.setConfiguredHydro(hydro);
+  }
+  result.host.capabilities.build=(await build.initialize()).configured;
+ }
  const previewProfiles=selectedProfile?PREVIEW_PROFILES.map(profile=>({...profile,buildProfileId:selectedProfile.id})):[];
  const preview=build?new PreviewRunner(build,previewProfiles[0],{windowsTools:options.configureProfile?.windowsTools},previewProfiles):undefined;
  const workflow=preview?new WorkflowRunner(preview):undefined;
  if(preview)preview.externalBusy=()=>(workflow?.isActive()??false)||(configure?.isActive()??false)||(runPreparation?.isActive()??false)||(runs?.isLaunching()??false);
  if(preview&&build){build.executionBlocked=()=>preview.isActive()||(workflow?.isActive()??false)||(configure?.isActive()??false)||(runPreparation?.isActive()??false)||(runs?.isLaunching()??false);result.host.capabilities.preview=(await preview.readiness()).ready;}
  if(build&&!preview)build.executionBlocked=()=>(configure?.isActive()??false)||(runPreparation?.isActive()??false)||(runs?.isLaunching()??false);
- if(options.trustedBuildProfile&&build){if(configure&&build.profile.id.startsWith('studio-existing-'))configure.beforeStart=()=>validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools,options.configureProfile?.siteBuildTools,options.configureProfile?.linuxTools);const retire=build.beforeStart;build.beforeStart=async()=>{if(build!.profile.id.startsWith('studio-existing-'))await validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools,options.configureProfile?.siteBuildTools,options.configureProfile?.linuxTools);await retire?.();};}
+ if(options.trustedBuildProfile&&build){if(configure&&build.profile.id.startsWith('studio-existing-'))configure.beforeStart=()=>validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools,options.configureProfile?.siteBuildTools,options.configureProfile?.linuxTools,true);const retire=build.beforeStart;build.beforeStart=async()=>{if(build!.profile.id.startsWith('studio-existing-'))await validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools,options.configureProfile?.siteBuildTools,options.configureProfile?.linuxTools);await retire?.();};}
+ if(configure&&build){
+  const validate=build.beforeStart;
+  build.beforeStart=async()=>{
+   const last=configure.snapshot().latest;
+   if(last&&last.state!=='succeeded')throw new BuildError('The last Configure was interrupted or failed. Run Configure successfully before Build.',409);
+   await validate?.();
+  };
+ }
  const baseline=structuredClone(result.session);
  const changed=(a:ProjectFileRef|undefined,b:ProjectFileRef|undefined)=>Boolean(a&&b&&(a.exists!==b.exists||a.sha256!==b.sha256||a.size!==b.size||a.modifiedTime!==b.modifiedTime));
  async function refresh(){

@@ -2,6 +2,7 @@
  * Present retained run records and owned Stop actions. A recorded running label alone does not prove a supervisor is live or the computation completed.
  */
 import {useEffect,useState} from 'react';
+import {RunPlots} from './RunPlots';
 import {buildRequest} from '../host/BuildAdapter';
 import {scheduledRun,validateRunHistory} from '../host/RunAdapter';
 import type {SchedulerObservation} from '../host/runContracts';
@@ -54,6 +55,8 @@ export function RunHistory({projectId,refreshKey}:{projectId?:string;refreshKey?
    {!scheduled&&item.diagnostic&&<p role="alert">{item.diagnostic}</p>}
    {item.state?.error&&<p role="alert">{item.state.error}</p>}
    {item.state&&<p>Core PID: {item.state.processId??'not started'} · Exit: {item.state.exitCode??item.state.signal??'pending'}</p>}
+   {item.configSha&&item.caseId&&<RunPlots projectId={projectId} runId={item.runId}
+    caseId={item.caseId} configSha={item.configSha} finished={!!item.state?.finishedAt}/>}
    {item.state&&!item.state.finishedAt&&<button disabled={!!stopping} onClick={()=>void stop(item.runId)}>{stopping===item.runId?'Requesting Stop…':'Stop this run'}</button>}
   </details>;})}</div>
  </details>;

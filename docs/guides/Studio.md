@@ -108,6 +108,14 @@ For GPU execution, select `compute_backend = cuda` in Runtime and save, using a 
 
 ## Preview and run
 
+### Configure and check the executable
+
+For a local build, compare **Configured** with **Executable** in the bottom bar. The first describes the build directory. The second comes from the selected executable. To add SRHD, choose **Newtonian + SRHD** under **Models for Configure**, then select **Configure** and **Build** in order. Choose **SRHD** to omit the Newtonian solver. A CUDA tree also offers both models with SRHD on CPU. Use **Keep model settings** to leave the existing selection intact. Site-managed builds retain the site's configuration permissions.
+
+Before preparing a run, check that **Executable** shows the model you need. If Configure or Build fails, check **Terminal**. The previous binary can still be on disk. A CUDA build also needs an available device at run time. An SRHD-only project can start with **SrWave** and `simulation/SrWave/SrWave.par` when no case was selected.
+
+For burning and heat conduction together, select **BurnGradient** with [ModelSwitch.par](../../simulation/BurnGradient/ModelSwitch.par) and prepare the same material data as in the [build guide](Build.md). In a dual-model build, change only `hydro_model`, save and start each run from its initial state. Use isolated project roots or archive the old output first. Editing the file leaves a running calculation unchanged. Restarts require the original model. For other inputs, check geometry, material, gravity and transport compatibility.
+
 **Generate Real Preview / Update Preview** evaluates the model's initial state using the current working copy, including unsaved parameter edits. Choose a **Field**, then use Fit, zoom or drag to inspect it. Plot presentation controls change axes, colors and display ranges. **Initial AMR** constructs an initial refinement hierarchy with its own block and memory limits. Preview uses CPU initialization; time evolution starts with Run.
 
 After editing C++, use **Configure / Build** so that the executable includes the change. The build panel reports progress and input freshness. If it shows `freshness-unknown`, open its diagnostics to see which dependency could not be verified.
@@ -122,7 +130,7 @@ For a 3D Cartesian **Real IC** preview, select density, pressure, temperature, t
 
 Drag to rotate the orthographic view. **Clip** selects an axis and **Keep** retains the indicated fraction from its lower end. Use **Fixed range** to compare previews on the same scale. **Log** masks nonpositive values. **Maximum intensity** projects the largest visible sample on each ray. **Opacity** blends samples from near to far using the path length through each bin. At full scale the slider specifies opacity over 1/32 of the longest side. These are display settings only. They do not model emission, absorption or light propagation.
 
-Click the image or press Enter with the view focused to inspect the central ray. Choose the raw maximum, first sample reaching the display threshold or a manual depth. The trace reports distances from the clipped entry point. **Slice X/Y/Z** opens the chosen sample's plane and the Inspector reads its original FP64 value. **Previous** marks a retained preview. If WebGL2 is unavailable, keep using slices and the Inspector.
+Click the image or press Enter with the view focused to inspect the central ray. Choose the raw maximum, first sample reaching the display threshold or a manual depth. The trace reports distances from the clipped entry point. **Slice X/Y/Z** opens the chosen sample's plane and the Inspector reads its original FP64 value. **Previous** marks a retained preview. If WebGL2 is unavailable or the graphics context is lost, choose **Render on CPU**. It draws a 288 × 192 image in short batches using the same camera, scalar bins and ray paths as the inspector. This changes only the display. Slices and raw numerical readouts remain available. **Retry WebGL2** checks graphics support again.
 
 ## Load a Plotfile
 
@@ -140,6 +148,19 @@ Choose **Workspace → Plotfile** and use **Project Plotfile Viewer · read-only
 This two-dimensional overview uses a 32 × 24 display grid. The outline overlay shows 128 of the 280 leaf blocks.
 
 Image overviews support Cartesian 1D/2D and cylindrical r-z 2D. Other supported geometries and dimensions offer bounded cell queries. The lower **Local file · legacy 1D inspection** opens a standalone file; use the project viewer for completion and provenance information.
+
+### Compare initial samples and a 3D publication
+
+1. Under **Show volume**, select a scalar and click **Pin Init for Plotfile comparison**. The window retains one verified initial sample. To compare the first frame, save and refresh the preview, then run the same executable with identical input bytes.
+2. For a Cartesian 3D file with native geometry, click **Read metadata**, choose **Scalar** and **Bins per axis**, then **Read 3D volume**. **Window** uses fractions of each domain axis. **Slice** and **Ray casting** show means weighted by the volume of intersection of each leaf cell with each display bin. Narrow the window and read again for finer detail. Without WebGL2, choose **Render on CPU** or use slices.
+3. Enable **Compare with Init** for full-domain data matching the project, case, executable, input bytes, scalar, units and physical bounds. Views share a camera and scale and label each time and sampling method separately. Turn on **Fixed range** to compare across frames. Point samples and leaf averages may differ even at the same time.
+4. Select a ray and click **Inspect raw point and column**. The point comes from the stored FP64 cell. The line integral sums the stored scalar times the chord length through each cell along the clipped ray, in field units times cm. Opacity controls the display. These views do not measure observed brightness or establish conservation.
+
+### Track the selected Run
+
+Choose **View Plotfiles** in the Run bar or **Saved run history**. **Pause tracking** holds the verified frame. Select another **Publication** to inspect it, or **Follow latest** to resume. Closing the viewer or cancelling a read leaves the calculation running. A restart has its own history. Fast output can skip intermediate frames. The viewer reports skipped indices and keeps the first notice plus the newest 31. For missing notices, **Rescan outputs** finds candidates in the Run's output locations. **Verify file** checks the embedded Run identity. The scan reports when it reaches its limits. Open files from older executables manually under **Workspace → Plotfile**.
+
+For periodic output, set `plt_dt` or `plt_dstep` to a positive value. For a missing scalar, add it to `plt_variables` on the next run. The project reader accepts files up to 64 MiB. 3D volumes allow up to 8,192 leaf blocks, 524,288 cells and 64³ display bins. For larger data, reduce the set of output fields or use an external analysis tool.
 
 ## Paths on Linux and Windows
 

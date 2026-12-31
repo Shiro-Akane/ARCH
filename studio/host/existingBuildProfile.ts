@@ -9,6 +9,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {readFile,stat} from 'node:fs/promises';
 import {checkedPath,selectedPath} from './files.ts';
+import {hydroFromCache} from './hydroCache.ts';
 import {profileFingerprint} from './buildProfile.ts';
 import {sameCMakePath} from './cmakeEvidence.ts';
 import type {BuildProfile} from '../src/host/contracts.ts';
@@ -43,7 +44,7 @@ function booleanCache(values:Map<string,string>,key:string,required=false){
 
 /** Adopt only an explicit, already-configured in-project Ninja ARCH tree.
  * The launcher chooses the directory; browser requests receive an immutable
- * Host profile ID. Configure adds no -D overrides to this existing tree.
+ * Host profile ID. The default preserves this tree. Only explicitly chosen model profiles add overrides.
  */
 export async function existingBuildProfile(root:string,buildDirRelative:string,binaryRelative?:string,windowsTools?:WindowsHostTools,siteBuildTools?:SiteBuildTools,linuxTools?:NativeLinuxTools){
  const nativeWindows=process.platform==='win32';
@@ -51,7 +52,8 @@ export async function existingBuildProfile(root:string,buildDirRelative:string,b
  selectedPath(buildDirRelative);
  const build=await checkedPath(root,buildDirRelative);if(!(await stat(build)).isDirectory())throw new Error('Existing build path is not a directory.');
  const cacheRelative=buildDirRelative+'/CMakeCache.txt';
- const values=cacheValues(await boundedText(root,cacheRelative,2*1024*1024));
+ const cache=await boundedText(root,cacheRelative,2*1024*1024);
+ const values=cacheValues(cache);
  if(!samePath(values.get('CMAKE_HOME_DIRECTORY'),root)||!samePath(values.get('CMAKE_CACHEFILE_DIR'),build))
   throw new Error('Existing CMake source/build binding differs; refusing to rebind it.');
  if(values.get('CMAKE_GENERATOR')!=='Ninja')throw new Error('Existing build selection requires its configured Ninja generator.');
@@ -82,14 +84,20 @@ export async function existingBuildProfile(root:string,buildDirRelative:string,b
   ...(observedInputScope?{observedInputScope}:{}),
   ...(emitLink?{linkDependencyFile:'ARCH.link.d'}:{}),...(retainLink?{retainGnuLtoInputs:true}:{}),
   trackedInputs:['CMakeLists.txt','CMakePresets.json',cacheRelative]};
- const configure:ConfigureProfile={id,sourceRoot:root,buildDirRelative,generator:'Ninja',definitions:{},...(siteBuildTools?{siteBuildTools}:{}),...(windowsTools?{windowsTools}:{}),...(linuxTools?{linuxTools}:{})};
+ const backend=cuda?'cuda':'cpu';
+ const hydro=hydroFromCache(cache,backend);
+ if(hydro)profile.hydro=hydro;
+ const configure:ConfigureProfile={id,hydroBackend:backend,sourceRoot:root,buildDirRelative,generator:'Ninja',definitions:{},...(siteBuildTools?{siteBuildTools}:{}),...(windowsTools?{windowsTools}:{}),...(linuxTools?{linuxTools}:{})};
  return {build:profile,configure};
 }
 
 /** Recheck binding before an explicit Build; a changed backend/output is rejected. */
-export async function validateExistingBuildProfile(root:string,profile:BuildProfile,windowsTools?:WindowsHostTools,siteBuildTools?:SiteBuildTools,linuxTools?:NativeLinuxTools){
+export async function validateExistingBuildProfile(root:string,profile:BuildProfile,windowsTools?:WindowsHostTools,siteBuildTools?:SiteBuildTools,linuxTools?:NativeLinuxTools,reconfigure=false){
  const current=await existingBuildProfile(root,profile.buildDirRelative,profile.outputBinaryRelative,windowsTools,siteBuildTools,linuxTools);
  const expected={...profile};delete expected.sourceRelativePath;
  expected.trackedInputs=expected.trackedInputs.filter(p=>p!==profile.sourceRelativePath);
+ // A failed Configure may already have changed these two cache entries.
+ // Only another explicit Configure can reconcile them. Build stays strict.
+ if(reconfigure){delete current.build.hydro;delete expected.hydro;}
  if(profileFingerprint(current.build)!==profileFingerprint(expected))throw new Error('Existing build profile binding changed; reopen the selected project explicitly.');
 }

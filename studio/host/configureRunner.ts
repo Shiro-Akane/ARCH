@@ -17,6 +17,9 @@ import {lockSiteBuild} from './buildAttempt.ts';
 import type {FileHandle} from 'node:fs/promises';
 import {siteBuildEnvironment,type SiteBuildTools} from './buildEnvironment.ts';
 import {linuxToolSearchPath,type NativeLinuxTools} from './linux-tools.mjs';
+import { configuredHydro, hydroChoices, hydroDefinitions } from './hydroCache.ts';
+import type { HydroBackend } from './hydroCache.ts';
+import type { HydroBuild } from '../src/host/hydroBuild.ts';
 import { resolveHostCmake } from './buildProfile.ts';
 import { readCMakeConfigurationEvidence, sameCMakePath } from './cmakeEvidence.ts';
 import type { CMakeConfigurationEvidence } from './cmakeEvidence.ts';
@@ -26,6 +29,7 @@ export interface ConfigureProfile {
     sourceRoot: string;
     buildDirRelative: string;
     generator: 'Ninja' | 'Unix Makefiles';
+    hydroBackend?: HydroBackend;
     definitions: Readonly<Record<string, string>>;
     /** Explicit trusted Host setup. Browser requests cannot select tools/env. */
     windowsTools?: WindowsHostTools;
@@ -35,6 +39,8 @@ export interface ConfigureProfile {
 export interface ConfigureResult {
     id: string;
     profileId: string;
+    requestedProfileId: string;
+    hydro?: HydroBuild;
     state: 'succeeded' | 'failed' | 'cancelled';
     /** Tool status, or native supervisor failure status; stderr retains attribution. */
     exitCode: number | null;
@@ -56,6 +62,7 @@ async function directory(root: string, relative: string) {
 /** Serial fixed-argv operation. Configure success never creates a Build Manifest. */
 export class ConfigureRunner {
     beforeStart?: () => Promise<void>;
+    onConfiguredHydro?: (hydro: HydroBuild | undefined) => void;
     readonly profile: ConfigureProfile;
     private active = false;
     private log?: BuildLog;
@@ -67,7 +74,14 @@ export class ConfigureRunner {
     private resolveCompleted?: () => void;
     private closing = false;
     constructor(profile: ConfigureProfile) { this.profile = structuredClone(profile); }
-    snapshot() { return { operationId: this.log?.buildId, profileId: this.profile.id, active: this.active, processId: this.processId, latest: this.latest ? structuredClone(this.latest) : undefined }; }
+    private choices() {
+        const p = this.profile;
+        return p.hydroBackend && !p.siteBuildTools ? hydroChoices(p.id,p.hydroBackend) : [];
+    }
+    accepts(id: string) {
+        return id === this.profile.id || this.choices().some(choice=>choice.id===id);
+    }
+    snapshot() { return { choices:this.choices(), operationId: this.log?.buildId, profileId: this.profile.id, active: this.active, processId: this.processId, latest: this.latest ? structuredClone(this.latest) : undefined }; }
     async shutdown() { this.closing = true; this.cancel(); await this.completed; }
     isActive() { return this.active; }
     get processId() { return this.child?.pid; }
@@ -107,12 +121,13 @@ export class ConfigureRunner {
             throw new Error('Configure Host is shutting down.');
         if (this.active)
             throw new Error('Configure already active.');
-        if (profileId !== this.profile.id)
+        const choice = this.choices().find(c=>c.id===profileId);
+        if (profileId !== this.profile.id && !choice)
             throw new Error('Unknown Host Configure profile.');
         this.active = true;
         this.cancelled = false;
         this.completed = new Promise(resolve => { this.resolveCompleted = resolve; });
-        const id = randomUUID(), result: ConfigureResult = { id, profileId, state: 'failed', exitCode: null };
+        const id = randomUUID(), result: ConfigureResult = { id, profileId:this.profile.id, requestedProfileId:profileId, state: 'failed', exitCode: null };
         this.log = new BuildLog(projectId, id);
         let lease: FileHandle | undefined;
         try {
@@ -122,7 +137,8 @@ export class ConfigureRunner {
                 (process.platform === 'win32' && (!p.windowsTools || p.generator !== 'Ninja')))
                 throw new Error('Unsupported Configure platform or generator.');
             await checkedPath(p.sourceRoot, 'CMakeLists.txt');
-            const definitions = Object.entries(p.definitions).sort(([a], [b]) => a.localeCompare(b));
+            const overrides = choice ? hydroDefinitions(choice.build) : {};
+            const definitions = Object.entries({...p.definitions, ...overrides}).sort(([a], [b]) => a.localeCompare(b));
             if (definitions.some(([key, value]) => !/^[_A-Za-z][_A-Za-z0-9]*$/.test(key) || typeof value !== 'string' || value.includes('\0')))
                 throw new Error('Invalid Host Configure definition.');
             const build = await directory(p.sourceRoot, p.buildDirRelative);
@@ -187,6 +203,8 @@ export class ConfigureRunner {
             }
             if (this.cancelled)
                 throw new Error('Configure cancelled.');
+            if (choice) this.log.append('stdout', 'Explicit model selection '
+                + Object.entries(overrides).map(([k,v])=>'-D'+k+'='+v).join(' ')+'\n');
             const args = ['-S', p.sourceRoot, '-B', build, '-G', p.generator, ...definitions.map(([k, v]) => '-D' + k + '=' + v)];
             await new Promise<void>((resolve, reject) => {
                 const child = spawnOwned(resolveHostCmake(p), args, { cwd: p.sourceRoot, shell: false, env: p.siteBuildTools ? siteBuildEnvironment() : { PATH: linuxToolSearchPath(p.linuxTools), HOME: process.env.HOME, LANG: 'C.UTF-8' }, stdio: lease ? ['ignore', 'pipe', 'pipe', lease.fd] : ['ignore', 'pipe', 'pipe'] }, p.windowsTools);
@@ -222,6 +240,14 @@ export class ConfigureRunner {
             result.evidence = await readCMakeConfigurationEvidence(p.sourceRoot, build, path.join(reply, entry.jsonFile));
             if (this.cancelled)
                 throw new Error('Configure cancelled.');
+            if (p.hydroBackend) {
+                const actual = await configuredHydro(p.sourceRoot,p.buildDirRelative,p.hydroBackend);
+                if (choice && JSON.stringify(choice.build) !== JSON.stringify(actual))
+                    throw Error('CMake did not apply the selected models. Check the project revision and cache.');
+                if (this.cancelled) throw Error('Configure cancelled.');
+                this.onConfiguredHydro?.(actual);
+                if (actual) result.hydro=actual;
+            }
             result.state = 'succeeded';
         }
         catch (e) {

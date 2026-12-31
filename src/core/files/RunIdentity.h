@@ -9,10 +9,11 @@
 #include <cerrno>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 namespace arch::core {
-inline bool valid_run_identity(const std::string& value) {
+inline bool valid_run_identity(std::string_view value) noexcept {
     if (value.size()!=36 || value[14]!='4' ||
-        std::string("89ab").find(value[19])==std::string::npos) return false;
+        std::string_view("89ab").find(value[19])==std::string_view::npos) return false;
     for (std::size_t i=0; i<value.size(); ++i) {
         if (i==8 || i==13 || i==18 || i==23) {
             if (value[i]!='-') return false;

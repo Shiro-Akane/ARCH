@@ -23,6 +23,7 @@ import type { WorkingCopy } from '../data/RealInitPreviewProvider';
 import type { PreviewStatus, RealPreviewResult } from '../host/previewContracts';
 import { nearestSample } from '../data/LinePreviewData';
 import { RealGridRenderer } from './Preview/RealGridRenderer';
+import { useVolumeReference } from '../state/useVolumeReference';
 import { InitVolume } from './Preview/InitVolume';
 import { retainInitSample, volumeEligible } from '../data/initVolume';
 import { RealLineRenderer as LineRenderer } from './Preview/RealLineRenderer';
@@ -70,6 +71,7 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
     const setSamples = (axis: number, value: number) => setSamplingDraft({ profileId, axes: [nx, ny, nz].map((n, i) => i === axis ? value : n) });
     const [sliceAxis, setSliceAxis] = useState(2), [sliceIndex, setSliceIndex] = useState(0);
     const [showVolume, setShowVolume] = useState(false);
+    const reference = useVolumeReference();
     const dimensions = profile?.dimension ?? 0;
     const selectionKey = coreParameters.model + ':' + profileId + ':' + nx + ':' + ny + ':' + nz;
     const latestSelection = useRef(selectionKey);
@@ -343,6 +345,8 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
   {dimensions === 3 && profile && <p className="section-note">Sampling budget · {nx * ny * nz} / {profile.maxSampleCount} points · up to {profile.maxPerAxis} per axis</p>}
   {active && result && data && volumeField && <>
     <button aria-expanded={showVolume} onClick={() => setShowVolume(value => !value)}>{showVolume ? 'Hide volume' : 'Show volume'}</button>
+    {showVolume && <button disabled={!current} onClick={() => reference.save({ identity:result.identity, data, field:volumeField })}>Pin Init for Plotfile comparison</button>}
+    {showVolume && reference.pin && <button onClick={() => reference.save()}>Unpin {reference.pin.field.key} · {reference.pin.identity.caseId}</button>}
     {showVolume && <InitVolume key={[result.identity.projectId, result.identity.caseId, fieldKey].join('/')}
         data={data} field={volumeField} current={current} selected={sample} onSelect={selectVolumeSample}/>}
   </>}

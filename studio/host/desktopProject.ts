@@ -47,7 +47,8 @@ export async function openDesktopProject(launch:DesktopProjectLaunch,context:{wi
  const existing=launch.buildDir?await existingBuildProfile(root,relative(launch.buildDir),binary,context.windowsTools,context.siteBuildTools,context.linuxTools):undefined;
  const profile=existing?.build??(!binary||binary===local.build.outputBinaryRelative?local.build:undefined);
  if(!profile)throw new Error('Select the existing build directory for this project and executable using --build-dir.');
- const config=launch.config?relative(launch.config):'simulation/Sod/Sod.par';
+ const srExample='simulation/SrWave/SrWave.par';
+ let config=launch.config?relative(launch.config):launch.caseId==='SrWave'?srExample:'simulation/Sod/Sod.par';
  const selectedSource=launch.source?relative(launch.source):undefined;
  if(selectedSource){
   if(!selectedSource.startsWith('simulation/')||!selectedSource.endsWith('.cpp'))throw new Error('New user source must be a .cpp file under the project simulation/ directory.');
@@ -70,6 +71,18 @@ export async function openDesktopProject(launch:DesktopProjectLaunch,context:{wi
     caseId=registeredSourceCase(registry.cases,root,selectedSource,launch.caseId);
     registrationPending=matches[0].inspection.compiledSourceSha256!==(await fingerprint(root,selectedSource,'case-source')).sha256;
    }else registrationPending=true;
+  }else if(!context.registryOnly && !launch.caseId && !registry.cases.some(c=>c.caseId==='Sod')
+    && registry.cases.some(c=>c.caseId==='SrWave')){
+   // A configured tree can still contain the previous executable. Use
+   // the actual registry and never replace an explicit file or case.
+   caseId='SrWave';
+   if(!launch.config){
+    const example=await fingerprint(root,srExample,'parameter');
+    if(example.exists&&!example.error){
+     await reader.openConfig({projectId:reader.snapshot().session.projectId,relativePath:srExample});
+     config=srExample;
+    }
+   }
   }else if(context.registryOnly || (context.registeredRoot && !launch.caseId && !registry.cases.some(c=>c.caseId===caseId))){
    caseId=registry.cases[0]?.caseId??'';
   }else if(!registry.cases.some(c=>c.caseId===caseId))throw new Error('Selected case is not registered by this binary.');

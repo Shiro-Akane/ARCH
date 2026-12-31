@@ -5,6 +5,9 @@
  * responses. Preserve nonfinite classifications and physical units; rendering
  * limits do not authorize resampling or modifying the scientific file.
  */
+import {copyVolumeRequest} from '../src/host/plotfileVolume.ts';
+import type {VolumeRequest,VolumeResult} from '../src/host/plotfileVolume.ts';
+import {readNativeVolume} from './readNativeVolume.ts';
 import {effectiveConfigurationFields} from './configurationIdentityFields.ts';
 import {validFieldDeclaration,validMeasureLabels} from '../src/host/plotfileDeclarations.ts';
 import type {PlotfileFieldDeclaration} from '../src/host/plotfileDeclarations.ts';
@@ -105,7 +108,7 @@ function typedRecord(record:string):Map<string,{type:string;value:string}> {
 /** Preserve exact binary64 field identities for cross-checks against HDF scalar attributes. */
 function floatBits(value:number):string {const bytes=Buffer.alloc(8);bytes.writeDoubleBE(value);return bytes.toString('hex');}
 
-function sourceEvidence(file:InstanceType<typeof h5.File>){
+function sourceEvidence(file:InstanceType<typeof h5.File>, grid?: (cfg:ReturnType<typeof typedRecord>)=>void){
  const e=file.get('SourceIdentity');
  if(e===null)return null;
  if(!(e instanceof h5.Group))throw Error('Invalid local SourceIdentity group.');
@@ -181,6 +184,7 @@ function sourceEvidence(file:InstanceType<typeof h5.File>){
   speciesState:read('species_identity_state'),speciesNames,
   ...(speciesProperties===undefined?{}:{speciesProperties}),
   ...(unknownIdentityReasons===undefined?{}:{unknownIdentityReasons}),
+  ...(e.attrs.studio_publication?{studioPublication:read('studio_publication')}:{}),
   runId:known('run_id'),...(e.attrs.run_id_source?{runIdSource:known('run_id_source')}:{}),
   effectiveConfigSha256:formal?read('effective_config_sha256'):null,buildId:formal?read('build_id'):null,
   sourceGitHead:formal&&read('source_git_head')!=='not-applicable'?read('source_git_head'):null,eosUnitSystem:known('eos_unit_system'),
@@ -195,6 +199,7 @@ function sourceEvidence(file:InstanceType<typeof h5.File>){
  if(!sourceEvidenceValid(evidence))throw Error(formal?'Invalid formal source evidence.':'Invalid candidate source evidence.');
  if(formal){
   const cfg=typedRecord(identityRecord(e,'effective_config_record',evidence.effectiveConfigSha256));
+  grid?.(cfg);
   const eos=typedRecord(identityRecord(e,'eos_identity_record',evidence.eosIdentitySha256));
   // v1 predates model selection. A model field in v1 is a contradictory claim.
   const legacy=evidence.effectiveConfigVersion==='arch-effective-configuration-1';
@@ -275,6 +280,9 @@ function sourceEvidence(file:InstanceType<typeof h5.File>){
      throw Error('Contradictory formal EOS constituent identity');
    }
   }
+  // Propagate the verified file model. The open editor can already be
+  // configured for another executable or a different equation set.
+  return {...evidence, hydroModel:model};
  }
  return evidence;
 }
@@ -543,8 +551,9 @@ function readPoint(file:InstanceType<typeof h5.File>,shape:number[],request:Plot
 
 /** Only trusted Host setup supplies native tools; afterPin is a module-only race test seam. */
 export interface PlotfileReadContext {windowsTools?:WindowsHostTools;afterPin?:()=>Promise<void>}
-async function auditPlotfile(path:string,request?:PlotfileSliceRequest,overviewRequest?:PlotfileOverviewRequest,pointRequest?:PlotfilePointRequest,context:PlotfileReadContext={}) {
- if(/\.partial-[A-Za-z0-9]{6}$/.test(path))throw Error('Writer temporary is not a published Plotfile.');
+async function auditPlotfile(path:string,request?:PlotfileSliceRequest,overviewRequest?:PlotfileOverviewRequest,pointRequest?:PlotfilePointRequest,context:PlotfileReadContext={},
+ volume?:{query:VolumeRequest;result?:VolumeResult}) {
+ if(/\.partial-(?:[A-Za-z0-9]{6}|[a-fA-F0-9-]{36})$/.test(path))throw Error('Writer temporary is not a published Plotfile.');
  const source=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
  let lease:Awaited<ReturnType<typeof holdWindowsRead>>|undefined;
  try {
@@ -599,7 +608,8 @@ async function auditPlotfile(path:string,request?:PlotfileSliceRequest,overviewR
     const s=shapeOf(dataset(grid,name),'Grid/'+name);
     if(s.length!==1||s[0]!==blocks)throw new Error('Block metadata shape mismatch: '+name);
    }
-   const candidateSourceIdentity=sourceEvidence(file);
+   let configuration:ReturnType<typeof typedRecord>|undefined;
+   const candidateSourceIdentity=sourceEvidence(file,volume?cfg=>{configuration=cfg;}:undefined);
    const candidateNativeGrid=nativeHeader(file,shape,geometry);
    const formal=candidateSourceIdentity?.version==='arch-plot-identity-1';
    if(axisymmetric&&(!formal||!candidateNativeGrid?.version.startsWith('arch-native-')))throw Error('Cylindrical2D requires formal native chart identity.');
@@ -629,6 +639,22 @@ async function auditPlotfile(path:string,request?:PlotfileSliceRequest,overviewR
    }
    const coordinateUnit=grid.attrs.coordinate_unit?scalar(grid,'coordinate_unit'):null;
    if(coordinateUnit!==null&&!['unknown','cm'].includes(String(coordinateUnit)))throw Error('Unsupported recorded coordinate unit.');
+   if(volume){
+    const chosen=fields.find(f=>f.name===volume.query.field)?.declaration;
+    if(!formal||!configuration||geometry!=='cartesian'||dimension!==3||coordinateUnit!=='cm'||
+       candidateNativeGrid?.version!=='arch-native-cartesian-1'||
+       candidateNativeGrid.measureUnit!=='cm^3'||candidateNativeGrid.measureNormalization!=='full_volume')
+     throw Error('Volume inspection requires a formal 3D Cartesian publication with native volumes in cm^3.');
+    if(chosen?.version!=='arch-field-1'||chosen.basis!=='scalar'||!chosen.unit||!chosen.meaning)
+     throw Error('Select a stored scalar with declared units. Check plt_variables for future runs.');
+    const native=group(file,'NativeGrid');
+    volume.result=readNativeVolume(shape,configuration,(kind,name)=>{
+     const d=dataset(kind==='Grid'?grid:kind==='NativeGrid'?native:data,name);
+     if(kind==='Grid'&&name==='level'&&(d.metadata.type!==0||d.metadata.size!==4))
+      throw Error('Invalid refinement level type.');
+     return d.value;
+    },volume.query);
+   }
    const timeUnit=file.attrs.time_unit?scalar(file,'time_unit'):null;
    if(timeUnit!==null&&!['unknown','s'].includes(String(timeUnit)))throw Error('Unsupported recorded time unit.');
    structure={timeUnit:timeUnit==='s'?'s':null,candidateSourceIdentity,candidateNativeGrid,time,dimension,geometry,blocks,cellShape:shape.slice(1),cells,order:'x1-fastest',fields,
@@ -655,6 +681,13 @@ async function auditPlotfile(path:string,request?:PlotfileSliceRequest,overviewR
  } finally {try{await lease?.close();}finally{await source.close();}}
 }
 
+
+export async function readPlotfileVolume(path:string,query:VolumeRequest,context:PlotfileReadContext={}){
+ const volume:{query:VolumeRequest;result?:VolumeResult}={query:copyVolumeRequest(query)};
+ const audit=await auditPlotfile(path,undefined,undefined,undefined,context,volume);
+ if(!volume.result)throw Error('No validated native volume was returned.');
+ return {audit,...volume.result};
+}
 
 /** Read only headers and a streaming file digest; never load field payloads. */
 export function inspectPlotfileMetadata(path:string,context:PlotfileReadContext={}){return auditPlotfile(path,undefined,undefined,undefined,context);}

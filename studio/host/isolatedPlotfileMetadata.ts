@@ -1,3 +1,6 @@
+import {copyVolumeRequest,decodeVolume,validateVolume,volumePacketCap} from '../src/host/plotfileVolume.ts';
+import type {VolumeRequest} from '../src/host/plotfileVolume.ts';
+import type {PlotfileAudit} from '../src/host/plotfileAudit.ts';
 import {spawnOwned,terminateOwned} from './hostProcess.ts';
 import type {WindowsHostTools} from './hostProcess.ts';
 /**
@@ -60,7 +63,8 @@ export function validateIsolatedPlotfileResult(result:unknown,slice?:PlotfileSli
 }
 
 /** Options are Host-owned. The browser must not supply execution settings. */
-function readIsolated(path:string,options:{signal?:AbortSignal;timeoutMs?:number;windowsTools?:WindowsHostTools}={},slice?:PlotfileSliceRequest,overview?:PlotfileOverviewRequest,point?:PlotfilePointRequest):Promise<Metadata>{
+type Options={signal?:AbortSignal;timeoutMs?:number;windowsTools?:WindowsHostTools};
+function isolated<T>(path:string,options:Options,args:string[],limit:number,decode:(data:Buffer)=>T):Promise<T>{
  // Fifteen seconds is the maximum wall budget for this interactive read, in
  // milliseconds. Timeout is an explicit failure, never a partial success.
  const timeoutMs=options.timeoutMs??15_000;
@@ -74,7 +78,7 @@ function readIsolated(path:string,options:{signal?:AbortSignal;timeoutMs?:number
   // The heap cap is not a hard RSS/WASM cap. Process termination bounds lifetime.
   let child:ChildProcess;
   try {
-   child=spawnOwned(process.execPath,['--max-old-space-size=256',fileURLToPath(new URL('./plotfileMetadataWorker.ts',import.meta.url)),...(process.platform==='win32'?['--native-tools',JSON.stringify(options.windowsTools)]:[]),path,...(point?[JSON.stringify({pointQuery:point})]:overview?[JSON.stringify({overview})]:slice?[JSON.stringify(slice)]:[])],
+   child=spawnOwned(process.execPath,['--max-old-space-size=256',fileURLToPath(new URL('./plotfileMetadataWorker.ts',import.meta.url)),...(process.platform==='win32'?['--native-tools',JSON.stringify(options.windowsTools)]:[]),path,...args],
     {stdio:['ignore','pipe','ignore'],shell:false},options.windowsTools);
   } catch(error) {
    active=false;
@@ -90,7 +94,11 @@ function readIsolated(path:string,options:{signal?:AbortSignal;timeoutMs?:number
   child.on('error',error=>{failure??=new PlotfileReadError('WORKER_FAILED',error.message);});
   child.stdout!.on('data',(chunk:Buffer)=>{
    bytes+=chunk.length;
-   if(bytes>OUTPUT_LIMIT){terminate(new PlotfileReadError('OUTPUT_LIMIT','Metadata worker response exceeded 64 KiB.'));return;}
+   if(bytes>limit){
+    terminate(new PlotfileReadError('OUTPUT_LIMIT',limit===OUTPUT_LIMIT?
+     'Metadata worker response exceeded 64 KiB.':'The volume response exceeded the binary budget.'));
+    return;
+   }
    if(!failure)chunks.push(chunk);
   });
   child.on('close',(code,signal)=>{
@@ -99,16 +107,38 @@ function readIsolated(path:string,options:{signal?:AbortSignal;timeoutMs?:number
    // Settle only after process exit, including cancellation and timeout.
    if(failure){reject(failure);return;}
    try {
-    const response=JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if(code!==0||signal||response.ok!==true){
-     reject(new PlotfileReadError('WORKER_FAILED',typeof response.message==='string'?response.message:'Metadata worker failed.'));return;
+    const data=Buffer.concat(chunks);
+    if(code!==0||signal) {
+     const message=(JSON.parse(data.toString('utf8')) as {message?:unknown}).message;
+     reject(new PlotfileReadError('WORKER_FAILED',typeof message==='string'?message:'Metadata worker failed.'));
+     return;
     }
-    resolve(validateIsolatedPlotfileResult(response.result,slice,overview,point));
+    resolve(decode(data));
    }catch{reject(new PlotfileReadError('INVALID_RESPONSE','Metadata worker returned an invalid response.'));}
   });
  });
 }
 
+
+function readIsolated(path:string,options:Options={},slice?:PlotfileSliceRequest,overview?:PlotfileOverviewRequest,point?:PlotfilePointRequest){
+ const select=point?{pointQuery:point}:overview?{overview}:slice;
+ return isolated(path,options,select?[JSON.stringify(select)]:[],OUTPUT_LIMIT,data=>{
+  const response=JSON.parse(data.toString('utf8'));
+  if(response.ok!==true)throw Error('Invalid worker status.');
+  return validateIsolatedPlotfileResult(response.result,slice,overview,point);
+ });
+}
+
+export function readPlotfileVolumeIsolated(path:string,request:VolumeRequest,options:Options={}){
+ const volume=copyVolumeRequest(request);
+ return isolated(path,options,[JSON.stringify({volume})],volumePacketCap,data=>{
+  const {header,values}=decodeVolume(data);
+  if(header.ok!==true)throw Error('Invalid worker status.');
+  const result=validateIsolatedPlotfileResult(header.result);
+  const checked=validateVolume(header.info,values,volume,result as unknown as PlotfileAudit);
+  return {...result,volume:checked};
+ });
+}
 
 export function inspectPlotfileMetadataIsolated(path:string,options:{signal?:AbortSignal;timeoutMs?:number;windowsTools?:WindowsHostTools}={}){
  return readIsolated(path,options);

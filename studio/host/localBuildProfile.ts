@@ -15,9 +15,9 @@ export function localCpuProfile(sourceRoot:string,windowsTools?:WindowsHostTools
  return {
   build:{id:LOCAL_CPU_PROFILE_ID,displayName:'Local CPU Release',managedSourceRoot:sourceRoot,
    ...(process.platform==='win32'&&windowsTools?{buildBackend:'cpu' as const,observedInputScope:'observed-build-inputs-v1' as const}:{}),
-   registeredCases:['Sod','CellularDet'],buildDirRelative,target:'ARCH',outputBinaryRelative:buildDirRelative+'/bin/ARCH'+(process.platform==='win32'?'.exe':''),
+   buildDirRelative,target:'ARCH',outputBinaryRelative:buildDirRelative+'/bin/ARCH'+(process.platform==='win32'?'.exe':''),
    parallelism:4,compilerDependencyMode:'ninja',retainGnuLtoInputs:true,linkDependencyFile:'ARCH.link.d',dependenciesComplete:false,trackedInputs:['CMakeLists.txt','CMakePresets.json',buildDirRelative+'/CMakeCache.txt']},
-  configure:{id:LOCAL_CPU_PROFILE_ID,sourceRoot,buildDirRelative,generator:'Ninja',...(windowsTools?{windowsTools}:{}),...(linuxTools?{linuxTools}:{}),
+  configure:{id:LOCAL_CPU_PROFILE_ID,hydroBackend:'cpu',sourceRoot,buildDirRelative,generator:'Ninja',...(windowsTools?{windowsTools}:{}),...(linuxTools?{linuxTools}:{}),
    definitions:{...(ninja?{CMAKE_MAKE_PROGRAM:ninja}:{}),...(windowsTools?.rc?{CMAKE_RC_COMPILER:windowsTools.rc}:{}),CMAKE_BUILD_TYPE:'Release',ARCH_ENABLE_CUDA:'OFF',ARCH_ENABLE_OPENMP:'ON',
     BUILD_TESTING:'OFF',ARCH_EMIT_LINK_DEPENDENCIES:'ON',ARCH_RETAIN_LTO_LINK_INPUTS:'ON',ARCH_RUNTIME_OUTPUT_DIRECTORY:sourceRoot+'/'+buildDirRelative+'/bin'}}
  };

@@ -3,11 +3,12 @@
  * Requests address fixed Host routes; Host owns commands and filesystem access.
  * A malformed or mismatched response cannot establish build freshness.
  */
+import {validHydro} from './hydroBuild.ts';
 import {hostEndpoint,hostHeaders} from './desktop.ts';
 import {PROTOCOL_VERSION} from './contracts.ts';
 import type {BuildSnapshot,BuildEvents,SourceResponse} from './contracts.ts';
-export async function buildRequest(route:string,body?:unknown,method?:'POST'):Promise<unknown>{
- const response=await fetch(hostEndpoint+route,{method:method??(body?'POST':'GET'),headers:{...hostHeaders,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000)});
+export async function buildRequest(route:string,body?:unknown,method?:'POST',signal?:AbortSignal):Promise<unknown>{
+ const response=await fetch(hostEndpoint+route,{method:method??(body?'POST':'GET'),headers:{...hostHeaders,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,credentials:'omit',redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(15000)]):AbortSignal.timeout(15000)});
  const reader=response.body?.getReader();if(!reader)throw new Error('Empty Build response');const chunks:Uint8Array[]=[];let size=0;
  try{while(true){const {value,done}=await reader.read();if(done)break;size+=value.length;if(size>2*1024*1024){await reader.cancel();throw new Error('Build response exceeds limit');}chunks.push(value);}}finally{reader.releaseLock();}
  const bytes=new Uint8Array(size);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}const data=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(bytes));
@@ -17,6 +18,9 @@ function record(v:unknown):v is Record<string,unknown>{return !!v&&typeof v==='o
 export function validateBuildSnapshot(v:unknown,projectId:string):BuildSnapshot{
  if(!record(v)||v.protocolVersion!==PROTOCOL_VERSION||v.projectId!==projectId||typeof v.configured!=='boolean'||!['not-configured','ready','queued','building','succeeded','failed','cancelled','unknown'].includes(String(v.state))||!['configured','unknown'].includes(String(v.mappingState))||!['missing','available','built-from-current-tracked-inputs','needs-build','freshness-unknown'].includes(String(v.binaryState))||typeof v.freshnessReason!=='string'||!Array.isArray(v.changedInputs)||v.changedInputs.some(x=>typeof x!=='string'))throw new Error('Incompatible or stale Build response');
  if(v.configured&&(!record(v.profile)||typeof v.profile.id!=='string'||typeof v.profile.managedSourceRoot!=='string'||typeof v.profile.buildDirRelative!=='string'||typeof v.profile.outputBinaryRelative!=='string'||typeof v.profile.target!=='string'||!Array.isArray(v.profile.trackedInputs)))throw new Error('Malformed Build Profile');
+ if(record(v.profile)&&v.profile.hydro!==undefined&&(!validHydro(v.profile.hydro)||
+  (v.profile.buildBackend==='cuda'&&v.profile.hydro.models!=='NEWTONIAN')!==(v.profile.hydro.srhdCuda!==undefined)))
+  throw new Error('Malformed configured model set.');
  if(record(v.profile)&&v.profile.observedInputScope!==undefined&&
   (v.profile.observedInputScope!=='observed-build-inputs-v1'||v.profile.buildBackend!=='cpu'||v.profile.dependenciesComplete!==false))
   throw new Error('Malformed observed Build input scope');

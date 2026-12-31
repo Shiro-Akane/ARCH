@@ -30,9 +30,9 @@ flowchart LR
 
 The selected binary supplies model registration, parameter schema and Preview capabilities. Preview uses Core Setup/Init and the shared EOS conversion; Run/Restart launches the production program. Parameter edits remain in a Working Copy until saved. Executing a run requires its saved project input and a matching executable.
 
-Configure and Build validate the selected source/build/output bindings. Build records the available compiler, input and runtime evidence. Partial coverage is shown as unknown. Windows tool settings are provided privately by Electron Main and checked at the Host boundary.
+Configure and Build validate the selected source/build/output bindings. Build records the available compiler, input and runtime evidence. Partial coverage is shown as unknown. Windows tool settings are provided privately by Electron Main and checked at the Host boundary. A local Configure profile can narrow or expand the fluid model set. The CMake cache reports the selection for the next build. The executable schema reports what can run now.
 
-Plotfile queries retain stored FP64 values, native coordinates, units and provenance. Display overviews support Cartesian 1D/2D and cylindrical r-z; stored-cell queries support the recorded native 1D–3D charts. The Inspector reports native cells, while LOD provides a display overview.
+Plotfile queries retain native FP64 values, coordinates, units and provenance. Overview supports Cartesian 1D/2D and cylindrical r-z. Stored-cell queries use recorded native 1D–3D charts. The [volume and Run history routes](docs/contracts/PLOTFILE_AUDIT_API.md#cartesian-volume-and-column) support bounded Cartesian 3D displays, exact native columns and tracking published frames. A one-dimensional SRHD run remains a line display.
 
 Closing the desktop cancels Preview and Configure requests and drains the Host. An active Build can finish; confirmed Run/Restart jobs have independent terminal supervision and remain running. [Desktop implementation](desktop/README.md) describes the launch and package boundaries.
 

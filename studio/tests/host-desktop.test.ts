@@ -40,6 +40,34 @@ import {mkdtemp,mkdir,rm,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 
+test('a desktop with an SRHD-only executable opens SrWave and respects explicit choices',
+ {skip:process.platform!=='linux'},async t=>{
+ const root=await mkdtemp(path.join(tmpdir(),'arch-sr-example-'));
+ t.after(()=>rm(root,{recursive:true,force:true}));
+ await mkdir(root+'/simulation/SrWave',{recursive:true});
+ const sample='simulation/SrWave/SrWave.par';
+ await writeFile(root+'/'+sample,'hydro_model = srhd\n');
+ await writeFile(root+'/retained.par','# user input\n');
+ await writeFile(root+'/CMakeLists.txt','project(ARCH)\n');
+ await writeFile(root+'/CMakePresets.json','{}');
+ await mkdir(root+'/build-studio-cpu/bin',{recursive:true});
+ const fixture=await readFile(new URL('../../tests/api/fixtures/workflow/registered-cases.json',import.meta.url),'utf8');
+ const registry=JSON.parse(fixture.replaceAll('Sod','SrWave'));
+ const script='#!'+process.execPath+'\nif(process.argv[2]!=="--list-cases")process.exit(2);console.log('+JSON.stringify(JSON.stringify(registry))+');\n';
+ await writeFile(root+'/build-studio-cpu/bin/ARCH',script,{mode:0o755});
+ const launch={project:root,cwd:root};
+ const a=await openDesktopProject(launch);
+ t.after(()=>a.reader.configure?.shutdown());
+ assert.equal(a.caseId,'SrWave');
+ assert.equal(a.config,sample);
+ assert.equal((await a.reader.readConfig()).relativePath,sample);
+ const b=await openDesktopProject({...launch,config:'retained.par'});
+ t.after(()=>b.reader.configure?.shutdown());
+ assert.equal(b.caseId,'SrWave');
+ assert.equal((await b.reader.readConfig()).relativePath,'retained.par');
+ await assert.rejects(openDesktopProject({...launch,caseId:'Sod'}),/not registered/);
+});
+
 test('desktop workbench opens an unconfigured project without fabricating binary readiness',async t=>{
  const root=await mkdtemp(path.join(tmpdir(),'arch desktop bootstrap-'));t.after(()=>rm(root,{recursive:true,force:true}));
  await mkdir(root+'/simulation');await writeFile(root+'/CMakeLists.txt','project(ARCH)\n');await writeFile(root+'/CMakePresets.json','{}');

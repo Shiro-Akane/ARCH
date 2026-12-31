@@ -12,6 +12,8 @@ export interface PlotfileSourceEvidence {
  eosTableState:'unknown'|'recorded'|'not-applicable';eosTableSha256:string|null;idealGamma:number|null;
  speciesState:'unknown'|'recorded';speciesNames:string[];speciesProperties?:PlotfileSpeciesProperties;
  unknownIdentityReasons?:{effectiveConfigSha256:string;buildId:string;sourceGitHead:string};
+ studioPublication?:string;
+ hydroModel?:'newtonian'|'srhd';
  runId:string|null;runIdSource?:string|null;effectiveConfigSha256:string|null;buildId:string|null;sourceGitHead:string|null;eosUnitSystem:'cgs'|null;
  caseSourceSha256?:string;effectiveConfigVersion?:'arch-effective-configuration-1'|'arch-effective-configuration-2';effectiveConfigSource?:string;
  buildIdentityVersion?:'arch-build-identity-1';buildIdentityScope?:'project-source-and-configured-compiler-profile';
@@ -21,12 +23,26 @@ export interface PlotfileSourceEvidence {
  resolvedBackend?:'cpu'|'cuda';recordsVerified?:true;
 
 }
+export function recordedHydro(source?: PlotfileSourceEvidence | null) {
+ if (!source?.recordsVerified || !source.hydroModel || !source.resolvedBackend)
+  return 'Hydrodynamics unknown';
+ const model = source.hydroModel === 'srhd' ? 'SRHD' : 'Newtonian';
+ const legacy = source.effectiveConfigVersion === 'arch-effective-configuration-1';
+ return model + (legacy ? ' (legacy)' : '') + ' · ' + source.resolvedBackend.toUpperCase();
+}
+
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const text=(v:unknown)=>typeof v==='string'&&v.length>0&&v.length<=128&&!v.includes('\0');
 const digest=(v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
 export function sourceEvidenceValid(v:unknown):v is PlotfileSourceEvidence {
  if(!object(v)||v.binaryScope!=='main-executable-only')return false;
  const formal=v.version==='arch-plot-identity-1';
+ if(v.hydroModel!==undefined&&(!formal||
+   (v.hydroModel!=='newtonian'&&v.hydroModel!=='srhd')||
+   (v.effectiveConfigVersion==='arch-effective-configuration-1'&&v.hydroModel!=='newtonian')))return false;
+ if(v.studioPublication!==undefined&&(!formal||typeof v.studioPublication!=='string'||
+   !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}\/(0|[1-9]\d{0,9})$/.test(v.studioPublication)||
+   Number(v.studioPublication.slice(37))>2147483647))return false;
  if(formal){
   if(v.scope!=='resolved-runtime'||(v.effectiveConfigVersion!=='arch-effective-configuration-1'&&v.effectiveConfigVersion!=='arch-effective-configuration-2')||
    v.effectiveConfigSource!=='immutable-runtime-config-and-resolved-plan'||

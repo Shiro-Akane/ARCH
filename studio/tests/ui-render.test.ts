@@ -1,25 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {existsSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
-import ts from 'typescript';
+import {component} from './markup.ts';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {initialState} from '../src/state/studioState.ts';
-const cache=new Map<string,string>();
-async function moduleUrl(url:URL):Promise<string>{
- const key=url.href;if(cache.has(key))return cache.get(key)!;
- const compiled=ts.transpileModule(await readFile(url,'utf8'),{compilerOptions:{module:ts.ModuleKind.ESNext,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
- let text=compiled;
- for(const match of compiled.matchAll(/from ["']([^"']+)["']/g)){
-  const spec=match[1];let target:string;
-  if(spec.startsWith('.')){let child=new URL(spec,url);if(!existsSync(fileURLToPath(child)))child=new URL(spec+'.tsx',url);if(!existsSync(fileURLToPath(child)))child=new URL(spec+'.ts',url);target=await moduleUrl(child);}else target=import.meta.resolve(spec);
-  text=text.replaceAll(`from "${spec}"`,`from "${target}"`).replaceAll(`from '${spec}'`,`from '${target}'`);
- }
- const result='data:text/javascript;base64,'+Buffer.from(text).toString('base64');cache.set(key,result);return result;
-}
-async function component(path:string,name:string){return (await import(await moduleUrl(new URL('../src/'+path,import.meta.url))))[name];}
 test('contextual Inspectors show only relevant data and parameter details',async()=>{
  const Inspector=await component('components/Inspector/Inspector.tsx','Inspector');
  const html=renderToStaticMarkup(createElement(Inspector,{state:initialState()}));assert.doesNotMatch(html,/>Composition</);assert.doesNotMatch(html,/>AMR level</);

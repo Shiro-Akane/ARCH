@@ -1,12 +1,14 @@
 /**
  * Present typed Plotfile producer/source association and its limitations. A source digest describes provenance, not a fresh scientific validation.
  */
+import { recordedHydro } from '../host/plotfileSourceIdentity';
 import type {PlotfileSourceEvidence as Evidence} from '../host/plotfileSourceIdentity';
 export function PlotfileSourceEvidence({evidence}:{evidence?:Evidence|null}){
  if(!evidence)return <p>Source identity was not recorded; no association is inferred from this project.</p>;
  return <section aria-label="Recorded Plotfile source evidence">
   <h3>Recorded source evidence · {evidence.version==='arch-plot-identity-1'?'resolved runtime':'partial candidate'}</h3>
   <dl>
+   <dt>Hydrodynamics / backend</dt><dd>{recordedHydro(evidence)}</dd>
    <dt>Case / source</dt><dd>{evidence.caseId??'unknown'} · {evidence.caseSource??'unknown'}</dd>
    <dt>Loaded raw config SHA-256</dt><dd className="audit-digest">{evidence.rawConfigSha256??'unknown'}</dd>
    <dt>Raw config source</dt><dd>{evidence.rawConfigSource??'unknown'}</dd>

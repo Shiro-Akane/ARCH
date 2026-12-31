@@ -71,3 +71,14 @@
 .ic-volume p { margin: 6px 12px 10px; line-height: 1.5; color: #bccee0; }
 .ic-volume [role=alert] { padding: 12px; color: #ffba86; }
 .ic-volume [role=alert] button { margin: 4px 8px; }
+
+
+.ic-volume-pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 275px), 1fr));
+    gap: 8px;
+}
+.ic-volume-pair .ic-volume-stage { width: 100%; }
+.ic-volume-pinned { cursor: default; }
+.ic-volume-stage canvas[aria-busy=true] ~ span::after { content: " · Drawing…"; color: #ffde59; }
+.ic-volume .ic-volume-stage:focus-visible { outline: 2px solid #ffde59; outline-offset: -3px; }

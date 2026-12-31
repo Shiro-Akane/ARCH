@@ -100,7 +100,7 @@ void plot(const SimConfig& cfg, const amr::AMRControl& mesh, const Frame& frame,
     name << cfg.io.out_dir << "/" << cfg.io.base_name << "_" << cfg.numerics.solver_name
          << "_plt_" << std::setfill('0') << std::setw(4) << run.plt_idx << ".h5";
     write_hdf5_plt_impl(name.str(), run.time, 1, "cartesian", {blocks.size(), amr::BLOCK_NX},
-                        x, y, z, frame.level, morton, fields, &native, &identity, &metadata);
+                        x, y, z, frame.level, morton, fields, &native, &identity, &metadata, run.plt_idx);
 }
 
 } // namespace io::sr

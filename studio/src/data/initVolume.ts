@@ -1,11 +1,16 @@
 /**
- * Spatial Init samples use x1-fastest bins. A constant value over each bin
- * defines the display only. Picking always returns the original binary64 value.
+ * Both displays use x1-fastest bins with piecewise-constant values. Picking
+ * a Plotfile bin selects a mean. Native point lookup uses its own reader.
  */
 import type { RealPreviewData, RealPreviewResult } from '../host/previewContracts.ts';
 
 export type Vec3 = [number, number, number];
 export type VolumeField = RealPreviewData['fields'][number];
+export interface VolumeGrid {
+    sampling: Pick<RealPreviewData['sampling'], 'count' | 'shape'>;
+    axes: RealPreviewData['axes'];
+    source?: 'leaf-means';
+}
 export interface VolumeStyle {
     mode: 'maximum' | 'opacity';
     opacity: number;
@@ -50,11 +55,11 @@ function triple(get: (axis: number) => number): Vec3 {
     return [get(0), get(1), get(2)];
 }
 
-export function volumeGeometry(data: RealPreviewData) {
+export function volumeGeometry(data: VolumeGrid) {
     const { shape, count } = data.sampling;
     if (shape.length !== 3 || shape.some(n => !Number.isInteger(n) || n < 2 || n > 64)
-        || count > 32768 || count !== shape[0] * shape[1] * shape[2] || data.axes.length !== 3)
-        throw new Error('The volume exceeds the 3D Init sampling limits or has an invalid shape.');
+        || count > (data.source === 'leaf-means' ? 64**3 : 32768) || count !== shape[0] * shape[1] * shape[2] || data.axes.length !== 3)
+        throw new Error('The volume exceeds its sampling limits or has an invalid shape.');
     const size = triple(i => shape[2 - i]);
     const spacing = triple(i => {
         const { values, unit } = data.axes[i];
@@ -89,7 +94,7 @@ export function displayVolume(field: VolumeField, log: boolean, fixed?: [number,
         throw new Error('The colour range is too narrow. Widen the limits or choose Linear.');
     let below = 0, above = 0, masked = 0;
     const texture = Float32Array.from(field.values, value => {
-        if (!Number.isFinite(value)) throw new Error('The Init field contains a non-finite sample.');
+        if (!Number.isFinite(value)) throw new Error('The selected field contains a non-finite value.');
         if (log && value <= 0) { masked++; return -1; }
         if (value < lower) { below++; return 0; }
         if (value > upper) { above++; return 1; }
@@ -138,22 +143,45 @@ export interface RaySegment {
  * u,v are fractional screen coordinates from the top left. Simultaneous edge
  * crossings advance all tied axes. Distances from the entry point are in cm.
  */
-export function traceInitRay(geometry: VolumeGeometry, view: VolumeView, u: number, v: number) {
-    const { scale, span, size } = geometry;
-    const { lower, upper, direction, right, up, width, height, lastVisible } = view;
+function clipRay(view: VolumeView, u: number, v: number) {
+    const { lower, upper, direction, right, up, width, height } = view;
     const origin = triple(i => (u - 0.5) * width * right[i] + (0.5 - v) * height * up[i]);
-    const segments: RaySegment[] = [];
     let entry = -Infinity, exit = Infinity;
     for (const i of coordinates) {
         if (direction[i] === 0) {
-            if (origin[i] < lower[i] || origin[i] > upper[i]) return segments;
+            if (origin[i] < lower[i] || origin[i] > upper[i]) return;
         } else {
             const a = (lower[i] - origin[i]) / direction[i], b = (upper[i] - origin[i]) / direction[i];
             entry = Math.max(entry, Math.min(a, b));
             exit = Math.min(exit, Math.max(a, b));
         }
     }
-    if (!(exit > entry)) return segments;
+    if (exit > entry) return { entry, exit, origin };
+}
+
+/** Reuse the screen ray itself for a native chord. Only clamp endpoint
+ * roundoff. Never extend the displayed path through a clipped-away slab.
+ */
+export function worldRay(view: VolumeView, { span }: VolumeGeometry, box: { lo: Vec3; hi: Vec3 },
+                         u: number, v: number) {
+    const ray = clipRay(view, u, v);
+    if (!ray) return;
+    const point = (t: number) => triple(i => {
+        const x = ray.origin[i] + t*view.direction[i];
+        const fraction = (Math.max(view.lower[i], Math.min(view.upper[i], x)) - view.lower[i]) / span[i];
+        const value = box.lo[i] + fraction*(box.hi[i] - box.lo[i]);
+        return Math.min(box.hi[i], Math.max(box.lo[i], value));
+    });
+    return { start: point(ray.entry), end: point(ray.exit) };
+}
+
+export function traceInitRay(geometry: VolumeGeometry, view: VolumeView, u: number, v: number) {
+    const { scale, span, size } = geometry;
+    const { lower, direction, lastVisible } = view;
+    const segments: RaySegment[] = [];
+    const clipped = clipRay(view, u, v);
+    if (!clipped) return segments;
+    const { entry, exit, origin } = clipped;
     // Compare event times at the precision of the slab and face calculations.
     // Merge tied events rather than removing short bins after integration.
     const tie = 8 * Number.EPSILON * Math.max(Math.abs(entry), Math.abs(exit));

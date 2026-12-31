@@ -1,5 +1,35 @@
-/** Optional WebGL2 display of Cartesian Init samples. No Core or solver resources. */
-import type { VolumeGeometry, VolumeStyle, VolumeView } from '../../data/initVolume';
+/** Display-only transfer function and WebGL2 renderer. No Core or solver resources. */
+import type { RaySegment, VolumeGeometry, VolumeStyle, VolumeView } from '../../data/initVolume';
+
+// The shader and Canvas fallback use the same scale endpoints and knots.
+const colors = [[.10,.18,.34], [.07,.62,.69], [.87,.94,.75], [1,.55,.22]] as const;
+const low = .4, high = .72;
+const vector = (index: number) => 'vec3('+colors[index].map(x=>x.toFixed(2)).join(',')+')';
+
+/** Return straight RGBA in [0,1] for Canvas ImageData. Segment endpoints
+ * come from the picker in cm. Opacity is per 1/32 of the longest side.
+ */
+export function shadeRay(ray: RaySegment[], samples: Float32Array, scale: number, style: VolumeStyle) {
+    const rgba = [0,0,0,0];
+    const cutoff = Math.fround(style.threshold);
+    let largest = -1;
+    function blend(value: number, alpha: number) {
+        const i = value < low ? 0 : value < high ? 1 : 2;
+        const x = i === 0 ? value/low : i === 1 ? (value-low)/(high-low) : (value-high)/(1-high);
+        const amount = (1-rgba[3])*alpha;
+        for (let k=0; k<3; k++) rgba[k] += amount*((1-x)*colors[i][k]+x*colors[i+1][k]);
+        rgba[3] += amount;
+    }
+    for (const {index, start, end} of ray) {
+        const v = samples[index];
+        if (v < cutoff) continue;
+        if (style.mode === 'maximum') largest = Math.max(largest, v);
+        else blend(v, 1-Math.pow(1-style.opacity*v, (end-start)/scale*32));
+    }
+    if (largest >= 0) blend(largest, 1);
+    if (rgba[3] > 0) for (let i=0; i<3; i++) rgba[i] /= rgba[3];
+    return rgba;
+}
 
 const vertex = `#version 300 es
 out vec2 uv;
@@ -21,11 +51,11 @@ uniform float width, height, threshold, opacity;
 uniform bool mip;
 
 vec3 palette(float x) {
-    vec3 a = vec3(0.10, 0.18, 0.34), b = vec3(0.07, 0.62, 0.69);
-    vec3 c = vec3(0.87, 0.94, 0.75), d = vec3(1.0, 0.55, 0.22);
-    if (x < 0.4) return mix(a, b, x / 0.4);
-    if (x < 0.72) return mix(b, c, (x - 0.4) / 0.32);
-    return mix(c, d, (x - 0.72) / 0.28);
+    vec3 a = ${vector(0)}, b = ${vector(1)}, c = ${vector(2)}, d = ${vector(3)};
+    const float lo = ${low}, hi = ${high};
+    if (x < lo) return mix(a, b, x / lo);
+    if (x < hi) return mix(b, c, (x - lo) / (hi - lo));
+    return mix(c, d, (x - hi) / (1.0 - hi));
 }
 
 void main() {

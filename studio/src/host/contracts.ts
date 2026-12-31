@@ -43,6 +43,7 @@ export interface ObservedBuildInputs {
  scope:ObservedBuildInputScope; state:'current'|'changed'|'unknown'; reason:string;
 }
 export interface BuildProfile {
+ hydro?:import('./hydroBuild.ts').HydroBuild;
  buildBackend?:'cpu'|'cuda';
  observedInputScope?:ObservedBuildInputScope;
  id:string; displayName:string; managedSourceRoot:string; buildDirRelative:string; target:string; outputBinaryRelative:string;

@@ -38,8 +38,14 @@ test('disconnecting a real pending HTTP audit reaps its stalled owned worker and
   const post=(route:string,body:unknown,signal?:AbortSignal)=>fetch(base+route,{method:'POST',headers,body:JSON.stringify(body),signal});
   const metadataResponse=await post('/api/plotfile/audit-metadata',{projectId:'session',relativePath:'result.h5'});
   assert.equal(metadataResponse.status,200);const metadata=await metadataResponse.json();
-  for(const operation of ['metadata','slice']){
-   const body={projectId:'session',relativePath:'result.h5',...(operation==='slice'?{expectedFileSha256:metadata.metadata.file.sha256,slice:{field:'DENS',block:0,start:[0],count:[8]}}:{})};
+  const expectedFileSha256=metadata.metadata.file.sha256;
+  // The worker dispatches before it can inspect the file dimension. Let the
+  // same request finish after cancellation to check the 1D volume rejection.
+  const volume={field:'DENS',size:[8,8,8],window:{lo:[0,0,0],hi:[1,1,1]}};
+  for(const operation of ['metadata','slice','volume']){
+   const query=operation==='volume'?{expectedFileSha256,volume}:
+    operation==='slice'?{expectedFileSha256,slice:{field:'DENS',block:0,start:[0],count:[8]}}:{};
+   const body={projectId:'session',relativePath:'result.h5',...query};
    const controller=new AbortController();let settled=false;
    const pending=post('/api/plotfile/audit-'+operation,body,controller.signal).then(response=>{settled=true;return {response};},error=>{settled=true;return {error};});
    const deadline=Date.now()+3000;
@@ -61,6 +67,11 @@ test('disconnecting a real pending HTTP audit reaps its stalled owned worker and
    const reapedMs=performance.now()-started,pid=owned.pid,start=owned.start;owned=null;
    const recovered=await post('/api/plotfile/audit-metadata',{projectId:'session',relativePath:'result.h5'});
    assert.equal(recovered.status,200);assert.equal((await recovered.json()).metadata.file.sha256,metadata.metadata.file.sha256);
+   if(operation==='volume'){
+    const rejected=await post('/api/plotfile/audit-volume',body);
+    assert.equal(rejected.status,422);
+    assert.match((await rejected.json()).error.message,/3D Cartesian/);
+   }
    console.log(JSON.stringify({scope:'live HTTP disconnect with explicit worker-stall injection',operation,pid,start,reapedMs,recoveryStatus:recovered.status}));
   }
   assert.deepEqual(await readFile(path),before);

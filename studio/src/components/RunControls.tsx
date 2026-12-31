@@ -1,6 +1,7 @@
 /**
  * Present Host-prepared Run/Restart proposals and explicit confirmation. Saved input and selected compiled binary identities remain visible before launch.
  */
+import {RunPlots} from './RunPlots';
 import {RunHistory} from './RunHistory';
 import {desktop} from '../host/desktop';
 import {useEffect,useRef,useState} from 'react';
@@ -13,7 +14,7 @@ import type {RunPreparation,RunAcceptance} from '../host/runContracts';
 import type {WorkingCopy} from '../data/RealInitPreviewProvider';
 import {configRevision} from '../data/RealInitPreviewProvider';
 interface RunControlSections {actions:ReactNode;status:ReactNode;details:ReactNode}
-export function RunControls({copy,busy,children}:{copy:WorkingCopy|null;busy:boolean;children?:(sections:RunControlSections)=>ReactNode}){
+export function RunControls({copy,busy,children,operation}:{operation?:string;copy:WorkingCopy|null;busy:boolean;children?:(sections:RunControlSections)=>ReactNode}){
  const {snapshot,connected}=useHost(),{model}=useCoreParameters();
  const project=snapshot?.session,projectId=connected?project?.projectId:undefined;
  const configPath=project?.parameterFile?.relativePath,binaryPath=project?.executable?.relativePath;
@@ -22,7 +23,7 @@ export function RunControls({copy,busy,children}:{copy:WorkingCopy|null;busy:boo
   copy.dirty?'Save the exact Working Copy before Run / Restart.':!binaryPath?'Select the ARCH executable.':
   busy?'Wait for the active Configure / Build / Preview operation.':'Inspect the saved configuration with the selected compiled binary.';
  const eligible=!!(projectId&&copy&&!copy.dirty&&configPath&&copy.hostPath===project?.projectRoot+'/'+configPath&&binaryPath&&!busy);
- const scope=JSON.stringify([projectId,model,copy?.text,copy?.dirty,copy?.hostPath,configPath,binaryPath,project?.executable?.sha256]);
+ const scope=JSON.stringify([projectId,operation,model,copy?.text,copy?.dirty,copy?.hostPath,configPath,binaryPath,project?.executable?.sha256]);
  const epoch=useRef({value:0});
  const [candidate,setCandidate]=useState<{scope:string;plan:RunPreparation}>();
  const [pending,setPending]=useState<{scope:string;kind:string}>();
@@ -98,6 +99,9 @@ export function RunControls({copy,busy,children}:{copy:WorkingCopy|null;busy:boo
  const actions=<>
   <button disabled={!eligible||waiting} title={reason} onClick={()=>void prepare('run')}>Run</button>
   <button disabled={!eligible||waiting} title={reason+' Restart uses restart_file in the saved configuration.'} onClick={()=>void prepare('restart')}>Restart from checkpoint</button>
+  {active&&projectId&&<RunPlots key={projectId+'/'+active.runId}
+   projectId={projectId} runId={active.runId} caseId={active.caseId}
+   configSha={active.configSha} finished={!!active.state.finishedAt}/>}
   {active&&!active.state.finishedAt&&<button disabled={waiting} onClick={()=>void stop()}>Stop run</button>}
  </>;
  const status=<span role="status">{waiting?pending.kind+'…':active?'Latest run · '+active.state.state:reason}</span>;

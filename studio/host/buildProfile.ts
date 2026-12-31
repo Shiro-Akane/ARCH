@@ -14,6 +14,8 @@ import {constants} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {checkedPath,selectedPath} from './files.ts';
 import type {BuildProfile} from '../src/host/contracts.ts';
+import {LOCAL_CPU_PROFILE_ID} from './localBuildProfile.ts';
+import {hydroFromCache} from './hydroCache.ts';
 export type {SiteBuildTools} from './buildEnvironment.ts';
 export type {NativeLinuxTools} from './linux-tools.mjs';
 export const CMAKE='/usr/bin/cmake';
@@ -53,6 +55,9 @@ export async function validateProfile(root:string,p:BuildProfile,cmake=CMAKE,too
  const bound=(key:string,expected:string)=>{const prefix=key+':INTERNAL=';const values=cache.split(/\r?\n/).filter(line=>line.startsWith(prefix)).map(line=>line.slice(prefix.length));return values.length===1&&sameCMakePath(values[0],expected);};
  if(!bound('CMAKE_HOME_DIRECTORY',root))throw new Error('CMake source root differs from managed source root.');
  if(!bound('CMAKE_CACHEFILE_DIR',dir))throw new Error('CMake build directory binding differs.');
+ if((p.hydro || p.id===LOCAL_CPU_PROFILE_ID || p.id.startsWith('studio-existing-')) &&
+    JSON.stringify(hydroFromCache(cache,p.buildBackend??'cpu'))!==JSON.stringify(p.hydro))
+  throw new Error('The configured hydrodynamics changed. Run Configure again or reopen the selected build.');
  if(p.observedInputScope){
   const cuda=cache.split(/\r?\n/).filter(line=>line.startsWith('ARCH_ENABLE_CUDA:BOOL='));
   if(cuda.length!==1||cuda[0]!=='ARCH_ENABLE_CUDA:BOOL=OFF')

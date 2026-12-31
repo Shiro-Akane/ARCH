@@ -6,6 +6,7 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useHost } from './hostContext';
+import { BuildStatusRequests } from './BuildStatusRequests';
 import { BuildProjectRefresh } from './BuildProjectRefresh';
 import { HttpLocalHostAdapter } from './LocalHostAdapter';
 import { buildRequest, validateBuildSnapshot, validateBuildEvents } from './BuildAdapter';
@@ -36,9 +37,9 @@ export function BuildProvider({ children }: {
     const [error, setError] = useState('');
     const [pending, setPending] = useState(false);
     const [clear, setClear] = useState({ buildId: '', sequence: 0 });
-    const generation = useRef(0);
+    const requests = useRef(new BuildStatusRequests());
     useEffect(() => {
-        const gen = ++generation.current;
+        const channel = requests.current;
         let timer: ReturnType<typeof setTimeout>;
         let gone = false;
         const projectRefresh = new BuildProjectRefresh();
@@ -46,24 +47,26 @@ export function BuildProvider({ children }: {
         async function poll() {
             if (!projectId || !connected)
                 return;
+            const current = channel.poll();
             try {
+                if (!current()) return;
                 const next = validateBuildSnapshot(await buildRequest('/api/build/status'), projectId);
-                if (gone || gen !== generation.current)
+                if (!current())
                     return;
                 setStatus(next);
                 const id = next.activeBuildId ?? next.latestResult?.buildId;
                 if (id) {
                     const events = validateBuildEvents(await buildRequest('/api/build/' + id + '/events'), projectId, id);
-                    if (!gone && gen === generation.current)
+                    if (current())
                         setLog(events);
                 }
                 const before = latestHost.current.snapshot;
-                await projectRefresh.observe(next, before, () => adapter.refresh(), () => !gone && gen === generation.current && latestHost.current.snapshot === before, s => latestHost.current.update(s));
-                if (!gone && gen === generation.current)
+                await projectRefresh.observe(next, before, () => adapter.refresh(), () => current() && latestHost.current.snapshot === before, s => latestHost.current.update(s));
+                if (current())
                     setError('');
             }
             catch (e) {
-                if (!gone)
+                if (current())
                     setError(e instanceof Error ? e.message : 'Build unavailable');
             }
             finally {
@@ -72,26 +75,36 @@ export function BuildProvider({ children }: {
             }
         }
         void poll();
-        return () => { gone = true; clearTimeout(timer); };
+        return () => {
+            gone = true;
+            clearTimeout(timer);
+            if (channel.reset()) setPending(false);
+        };
     }, [projectId, connected]);
-    const s = status?.projectId === projectId ? status : undefined;
+    const s = connected && status?.projectId === projectId ? status : undefined;
     const p = s?.profile;
     const currentLog = log && log.projectId === projectId && (log.buildId === s?.activeBuildId || log.buildId === s?.latestResult?.buildId) ? log : undefined;
-    async function start() { if (!projectId || !p || pending)
-        return; setPending(true); setError(''); const gen = generation.current; try {
-        await buildRequest('/api/build', { projectId, profileId: p.id });
-        if (gen !== generation.current)
-            return;
-        setClear({ buildId: '', sequence: 0 });
-        setStatus(validateBuildSnapshot(await buildRequest('/api/build/status'), projectId));
+    async function start() {
+        if (!projectId || !p || !connected) return;
+        const request = requests.current.begin();
+        if (!request) return;
+        setPending(true);
+        setError('');
+        try {
+            await buildRequest('/api/build', { projectId, profileId: p.id });
+            if (!request.current()) return;
+            setClear({ buildId: '', sequence: 0 });
+            const next = validateBuildSnapshot(await buildRequest('/api/build/status'), projectId);
+            if (request.current()) setStatus(next);
+        }
+        catch (e) {
+            if (request.current())
+                setError(e instanceof Error ? e.message : 'Build failed');
+        }
+        finally {
+            if (request.finish()) setPending(false);
+        }
     }
-    catch (e) {
-        if (gen === generation.current)
-            setError(e instanceof Error ? e.message : 'Build failed');
-    }
-    finally {
-        setPending(false);
-    } }
     return <Context.Provider value={{ status: s, log: currentLog, error, pending, start, clear, clearView: () => setClear({ buildId: currentLog?.buildId ?? '', sequence: currentLog?.lastSequence ?? 0 }) }}>{children}</Context.Provider>;
 }
 // eslint-disable-next-line react-refresh/only-export-components

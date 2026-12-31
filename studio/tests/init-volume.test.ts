@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { RealPreviewData, RealPreviewResult } from '../src/host/previewContracts.ts';
 import { realInitSlice, realSampleCoordinates } from '../src/data/RealInitPreviewProvider.ts';
 import { displayVolume, initialCamera, pickInitSample, retainInitSample, traceInitRay, volumeEligible, volumeGeometry, volumeView } from '../src/data/initVolume.ts';
-import { createRaycaster } from '../src/components/Preview/volumeRaycaster.ts';
+import { createRaycaster, shadeRay } from '../src/components/Preview/volumeRaycaster.ts';
 
 function fixture(nx = 4, ny = 3, nz = 2, lengths = [8, 3, 4]) {
     const values = Array.from({length: nx*ny*nz}, (_, i) => i);
@@ -155,13 +155,33 @@ test('constant opacity is invariant under changes in sample spacing and matches 
         const view = volumeView(g,{...front, yaw:Math.PI/4},1.5);
         const segments = traceInitRay(g,view,0.5,0.5);
         near(segments[segments.length-1].end,2*Math.SQRT2);
-        let accumulated = 0;
-        for (const {start,end} of segments) {
-            const alpha = 1-Math.pow(1-0.02,32*(end-start)/g.scale);
-            accumulated += (1-accumulated)*alpha;
-        }
-        near(accumulated, 1-Math.pow(0.98,32*Math.SQRT2));
+        const shade = shadeRay(segments, new Float32Array(n**3).fill(1), g.scale,
+            {mode:'opacity', threshold:0, opacity:.02});
+        near(shade[3], 1-Math.pow(0.98,32*Math.SQRT2));
     }
+});
+
+test('CPU display uses the same cutoff, masks, palette and front to back order as the shader', () => {
+    const tex = new Float32Array([1,.25,-1]);
+    const ray = [0,1,2].map(index => ({index,start:index,end:index+1}));
+    const maximum = { mode:'maximum' as const, threshold:.25, opacity:.25 };
+    const peak = shadeRay(ray,tex,32,maximum);
+    assert.equal(peak[3],1);
+    const bright = [1,.55,.22], dim = [.08125,.455,.55875];
+    for (let i=0; i<3; i++) near(peak[i],bright[i]);
+    assert.deepEqual(shadeRay(ray.slice(2),tex,32,maximum),[0,0,0,0]);
+    const opacity = {...maximum,mode:'opacity' as const};
+    const a = .25, b = .25*.25, total = a+(1-a)*b;
+    const first = shadeRay(ray,tex,32,opacity);
+    const last = shadeRay(ray,new Float32Array([.25,1,-1]),32,opacity);
+    near(first[3],total);
+    near(last[3],total);
+    for (let i=0; i<3; i++) {
+        near(first[i]*total,a*bright[i]+(1-a)*b*dim[i]);
+        near(last[i]*total,b*dim[i]+(1-b)*a*bright[i]);
+    }
+    const excluded = shadeRay(ray,tex,32,{...opacity,threshold:.251});
+    near(excluded[3],a);
 });
 
 test('the central chord through a sampled ball spans its diameter', () => {

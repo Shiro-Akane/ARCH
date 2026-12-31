@@ -14,6 +14,7 @@
 | 7　纵向热传导与模型切换 | [热流方程及检验](SrhdHeatConduction.zh-CN.md)、[一行切换验收](SrhdSwitchAcceptance.zh-CN.md)、[构建与性能](SrhdBuildAcceptance.zh-CN.md) |
 | 8　CUDA 与按需编译 | [CPU 与设备对照、内存、构建及实测](SrhdCudaAcceptance.zh-CN.md) |
 | 9a　可执行能力与安装 | [算例、诊断、增量构建和运行包](SrhdIntegrationAcceptance.zh-CN.md) |
+| 9b　Studio 与发布跟踪 | [模型显示、三维体绘制与受管文件](SrhdStudioAcceptance.zh-CN.md) |
 
 ## 当前实现的分工
 
@@ -69,6 +70,6 @@
 
 ## 下一步的边界
 
-第 9 步还需核对 Linux 与 Windows 的 Core 和 Studio 预设、设备可用性、实际运行与初态、离线文件及跟踪三条界面路径。
+第 9 步还需用 Linux 与 Windows 的 Core、Studio 预设实测每组程序、桌面入口和界面操作。之后按第 8 节复评整条分支。
 
 多维 SRHD、曲线坐标、组分扩散、黏性、引力、GRHD 与物理辐射输运需要各自的物理定义与验收。

@@ -68,6 +68,8 @@ export function ConfigurationBridge({ copy }: {
     }, [discoveryRequest, setDiscovery]);
     const text = copy?.text;
     useEffect(() => {
+        setSchema(null);
+        setInspection(null);
         if (!project)
             return;
         let disposed = false;
@@ -75,7 +77,7 @@ export function ConfigurationBridge({ copy }: {
             setSchema(s); }).catch(e => { if (!disposed)
             setInspectionMessage(e instanceof Error ? e.message : 'Schema unavailable'); });
         return () => { disposed = true; };
-    }, [project, setSchema, setInspectionMessage, setDiscovery]);
+    }, [project, setSchema, setInspectionMessage, setDiscovery, setInspection]);
     useEffect(() => {
         const gate = requests.current;
         const ticket = gate.begin();

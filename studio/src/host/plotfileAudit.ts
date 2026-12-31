@@ -6,7 +6,7 @@ import {copyOverviewRequest,validOverview} from './plotfileOverview.ts';
 import type {PlotfileOverview,PlotfileOverviewRequest} from './plotfileOverview.ts';
 import {sourceEvidenceValid} from './plotfileSourceIdentity.ts';
 import type {PlotfileSourceEvidence} from './plotfileSourceIdentity.ts';
-import {hostEndpoint,hostHeaders} from './desktop.ts';
+import {postPlotfile,readPlotfileBytes} from './plotfileReader.ts';
 import {PROTOCOL_VERSION} from './contracts.ts';
 import {record} from './previewValidation.ts';
 export interface SliceSelection {field:string;block:number;start:number[];count:number[]}
@@ -147,18 +147,12 @@ export function validatePlotfileAudit(value:unknown,projectId:string,relativePat
  return {projectId,relativePath,audit:a as unknown as PlotfileAudit};
 }
 async function fetchPlotfileAudit(projectId:string,relativePath:string,signal:AbortSignal,selection?:SliceSelection,expectedSha?:string,overview?:PlotfileOverviewRequest,point?:PlotfilePointRequest):Promise<unknown>{
- const response=await fetch(hostEndpoint+'/api/plotfile/audit-'+(point?'point':overview?'overview':selection?'slice':'metadata'),{
-  method:'POST',headers:{...hostHeaders,'Content-Type':'application/json'},
-  credentials:'omit',redirect:'error',signal:AbortSignal.any([signal,AbortSignal.timeout(16000)]),
-  body:JSON.stringify({projectId,relativePath,...(point?{pointQuery:copyPointRequest(point),expectedFileSha256:expectedSha}:overview?{overview:copyOverviewRequest(overview),expectedFileSha256:expectedSha}:selection?{slice:selection,expectedFileSha256:expectedSha}:{})}),
- });
+ const operation=point?'point':overview?'overview':selection?'slice':'metadata';
+ const fields=point?{pointQuery:copyPointRequest(point)}:overview?{overview:copyOverviewRequest(overview)}:selection?{slice:selection}:{};
+ const response=await postPlotfile(operation,{projectId,relativePath,...fields,expectedFileSha256:operation==='metadata'?undefined:expectedSha},signal);
  if(!response.headers.get('content-type')?.includes('application/json'))throw Error('Invalid Plotfile response type.');
- const reader=response.body?.getReader();if(!reader)throw Error('Empty Plotfile response.');
- const chunks:Uint8Array[]=[];let bytes=0;
- try{while(true){const {value,done}=await reader.read();if(done)break;bytes+=value.length;if(bytes>128*1024){await reader.cancel();throw Error('Plotfile response exceeds budget.');}chunks.push(value);}}finally{reader.releaseLock();}
- const data=new Uint8Array(bytes);let offset=0;for(const c of chunks){data.set(c,offset);offset+=c.length;}
+ const data=await readPlotfileBytes(response,128*1024);
  const value:unknown=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(data));
- if(!response.ok)throw Error(record(value)&&record(value.error)&&typeof value.error.message==='string'?value.error.message:'Plotfile read failed ('+response.status+').');
  return value;
 }
 

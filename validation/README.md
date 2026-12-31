@@ -28,6 +28,8 @@ The [CPU qualification](../docs/development/SrhdCpuAcceptance.zh-CN.md) covers i
 
 Use a fresh prefix for the Runtime install. From the same source tree, run `python validation/srhd/installed.py PREFIX MODEL`. This checks the actual asset bytes, licenses, installed examples and an evolution for each enabled model. See the [integration record](../docs/development/SrhdIntegrationAcceptance.zh-CN.md) for executable checks and limits.
 
+The [Studio tests](../studio/tests/README.md) include a managed Run with checkpoints and a 3D native volume check. The [Studio acceptance record](../docs/development/SrhdStudioAcceptance.zh-CN.md) separates model availability, actual execution, display sampling and raw file queries.
+
 ## Diffusion
 
 The decaying periodic tracer provides an analytic species-diffusion reference at $t=0.1$. The committed 64-, 128- and 256-cell inputs exercise RKL1 and RKL2. In the RKL2 256-cell measurement the L1 error was `3.03238e-7` and the final observed order was 2.00005 on both backends. The manifest requires tracer fractions in [0, 1], L1 error at most `1e-5` and relative mean drift at most `1e-12` in both series. RKL1 also bounds L∞ by `1e-5`. RKL2 requires final-pair L1 order at least 1.8. CPU/CUDA field comparison uses relative `5e-10` and absolute `2e-12`. `rkl_repair_weights` tests stage repair weights and `diffusion_rkl_parity` exercises device execution when registered. [Inputs](diffusion/inputs) · [Metrics](diffusion/metrics.csv) · [Runtime cases](backend/cases.json)

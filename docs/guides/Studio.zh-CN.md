@@ -109,6 +109,14 @@ Windows PowerShell：
 
 ## 预览与运行
 
+### 配置模型与实际运行
+
+打开本地构建目录，查看底部的 **Configured** 与 **Executable**。前者读取构建目录，后者来自当前程序。首次加入 SRHD 时，在 **Models for Configure** 选择 **Newtonian + SRHD**，依次点 **Configure** 和 **Build**。若只需 SRHD，可直接选 **SRHD**。CUDA 构建还有只给牛顿模型启用设备的双模型选项。保留现有设置可选 **Keep model settings**。站点管理的构建遵守该站点的配置权限。
+
+确认 **Executable** 显示所需模型后再预检。配置或构建失败时先看 **Terminal**，旧程序仍可能在磁盘上。编入 CUDA 也需要运行时有可用设备。单 SRHD 程序未指定算例时可从 **SrWave** 和 `simulation/SrWave/SrWave.par` 开始。
+
+要同时保留燃烧和导热，使用 **BurnGradient** 与 [ModelSwitch.par](../../simulation/BurnGradient/ModelSwitch.par)，按[构建指南](Build.zh-CN.md)准备相同的物理表。双模型运行时只改 `hydro_model`，保存后分别从初态启动，使用隔离工作目录或先移出旧输出。已在运行的程序不随编辑变化。跨模型不能续读检查点。其他算例要逐项核对几何、材料、引力和输运通道的兼容性。
+
 **Generate Real Preview / Update Preview** 使用当前工作副本计算模型初始状态，也可预览尚未保存的参数修改。选择 **Field**，再用 Fit、缩放或拖动查看。Plot presentation 调整坐标、配色和显示范围。**Initial AMR** 使用独立的块数与内存预算生成初始细化层级。Preview 采用 CPU 初始化；Run 开始时间推进。
 
 修改 C++ 后使用 **Configure / Build**，让程序包含源码变化。构建面板显示进度与输入新鲜度。出现 `freshness-unknown` 时，打开诊断查看哪些依赖尚未核实。
@@ -123,7 +131,7 @@ Windows PowerShell：
 
 拖动旋转正交视图。用 **Clip** 选择裁剪轴，**Keep** 指定从轴下端保留的比例。比较多次预览时可用 **Fixed range** 固定色标。**Log** 遮蔽非正值。**Maximum intensity** 投影每条射线上的最大可见值。**Opacity** 由近及远累积颜色，按射线穿过各采样区间的长度修正透明度。滑块指定色标顶端在最长边 1/32 长度上的不透明度。这些设置只控制显示，不模拟物理辐射转移或光线偏折。
 
-点击图像选择射线，或在视图获得焦点时按回车选择中心射线。可选原始最大值、首个达到显示阈值的样本或手动深度。沿线剖面的距离从裁剪后的入射点算起。用 **Slice X/Y/Z** 查看所选样本所在的三个截面，Inspector 读取原始 FP64 点值。**Previous** 标识保留的上次预览。WebGL2 不可用时仍可使用切片和 Inspector。
+点击图像选择射线，或在视图获得焦点时按回车选择中心射线。可选原始最大值、首个达到显示阈值的样本或手动深度。沿线剖面的距离从裁剪后的入射点算起。用 **Slice X/Y/Z** 查看所选样本所在的三个截面，Inspector 读取原始 FP64 点值。**Previous** 标识保留的上次预览。遇到 WebGL2 不可用或图形上下文丢失，可点 **Render on CPU**。界面分批绘制 288 × 192 图像，沿用同一相机、标量样本和点选射线路径。此选择只影响显示，计算后端不变。切片和原始读数仍可使用。点 **Retry WebGL2** 可重新检测图形支持。
 
 ## 读取 Plotfile
 
@@ -141,6 +149,19 @@ Windows PowerShell：
 图中的二维总览采用 32 × 24 显示采样；叶块轮廓显示 280 块中的 128 块。
 
 图像总览支持笛卡尔 1D／2D 和柱坐标 r-z 2D，其他受支持几何与维数可通过有界单元查询查看数据。下方 **Local file · legacy 1D inspection** 用于打开独立文件；需要完成状态与来源信息时使用项目查看器。
+
+### 比较三维初态与演化帧
+
+1. 在 **Show volume** 中选择标量，点 **Pin Init for Plotfile comparison**。本次窗口保留一份已核验的初态点采样。若准备比较首帧，请保存后更新预览，用完全相同的输入和程序启动计算。
+2. 对带原生网格的三维 Cartesian 文件，点 **Read metadata**，选 **Scalar** 和 **Bins per axis**，再点 **Read 3D volume**。**Window** 给定各轴相对全域的范围。**Slice** 和 **Ray casting** 显示叶格与每个显示格相交体积加权的均值。检查小尺度结构时可缩小范围并重新读取。没有 WebGL2 时也可选 **Render on CPU** 或使用切片。
+3. 全域、项目、算例、程序、输入字节、标量、单位和物理范围匹配时，勾选 **Compare with Init**。两侧共享视角和色标，各自标明时刻和采样方法。跨帧比较时启用 **Fixed range**。即使时间相同，点样本与叶格均值也可能不同。
+4. 点选射线，再点 **Inspect raw point and column**。点值来自原生 FP64 单元，列积分沿选中裁剪段逐格累加存储值乘以弦长，单位为字段单位乘 cm。透明度是显示设置。读数不能直接解释为观测亮度或数值守恒证明。
+
+### 跟踪本次运行
+
+在运行栏或 **Saved run history** 打开 **View Plotfiles**。选择 **Pause tracking** 检查已显示的帧，使用 **Publication** 回看，点 **Follow latest** 继续。关闭窗口或取消读取不会停止计算。每次重启独立记录。快速写图时会合并读取请求，界面标出跳过的序号。保留首条通知与最近 31 条，丢失通知可用 **Rescan outputs** 找候选，再点 **Verify file** 核验文件内的运行身份。扫描只检查本次运行的输出位置，达到上限会提示。旧程序发布的文件可从 **Workspace → Plotfile** 手动读取。
+
+没有帧时，检查 `plt_dt` 或 `plt_dstep` 是否设为正值。缺字段时，下次运行前把对应标量加入 `plt_variables`。项目读取每个文件最多 64 MiB，三维体数据另限 8192 个叶块与 524288 个单元，显示分辨率最高 64³。超过预算时请减少写出字段或使用独立分析工具。
 
 <a id="paths-on-linux-and-windows"></a>
 ## Linux 与 Windows 的路径

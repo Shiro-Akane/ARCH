@@ -58,6 +58,8 @@ export function spawnWindowsSupervised(program:string,args:readonly string[],opt
  parent:Pick<ProcessIdentity,'pid'|'creationTime'>,lockKeys:readonly string[]=[],temporaryDirectory?:string,controlled=false){
  if(options.shell)throw new Error('Shell execution is not supported.');
  const env=windowsEnvironment(tools);
+ if(controlled && typeof options.env?.ARCH_STUDIO_RUN_ID==='string' && /^[a-f0-9-]{36}$/.test(options.env.ARCH_STUDIO_RUN_ID))
+  env.ARCH_STUDIO_RUN_ID=options.env.ARCH_STUDIO_RUN_ID;
  if(options.env?.OMP_NUM_THREADS==='1')env.OMP_NUM_THREADS='1';
  if(options.env?.CUDA_VISIBLE_DEVICES==='')env.CUDA_VISIBLE_DEVICES='';
  if(temporaryDirectory){if(!/^[A-Za-z]:[\\/]/.test(temporaryDirectory)||temporaryDirectory.includes('\0'))throw new Error('Absolute retained temp directory required.');env.TMPDIR=temporaryDirectory;env.TEMP=temporaryDirectory;env.TMP=temporaryDirectory;}

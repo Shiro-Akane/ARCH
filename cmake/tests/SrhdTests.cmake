@@ -8,6 +8,9 @@ target_include_directories(arch_srhd_line PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/s
 target_link_libraries(arch_srhd_line PRIVATE arch_build_contract)
 add_test(NAME srhd_convergence COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/validation/srhd/ideal.py" $<TARGET_FILE:arch_srhd_line>)
+add_test(NAME srhd_plot_publication COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/inspection/test_plot_publication.py"
+    $<TARGET_FILE:ARCH> SrWave "${CMAKE_CURRENT_SOURCE_DIR}/simulation/SrWave/SrWave.par")
 add_test(NAME srhd_execution COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/api/srhd/test_execution.py"
     $<TARGET_FILE:ARCH> "${CMAKE_CURRENT_SOURCE_DIR}/simulation/SrWave/SrWave.par" "${ARCH_HYDRO_MODELS}" "${ARCH_BUILD_SRHD_CUDA}")

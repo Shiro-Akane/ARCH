@@ -3,8 +3,9 @@
 These loopback-only, read-only operations expose observed file structure and bounded
 raw samples. They are not a scientific result certification or a formal Viewer.
 Use the existing exact Origin, X-ARCH-Studio, protocol and desktop ownership headers.
-Both routes require POST application/json; the existing 1 MiB/10 s request-body
-budget applies. Browser program/args/cwd/env fields are rejected.
+The Plotfile query routes use POST with a JSON body limited to 1 MiB and 10 s.
+Run history uses GET. The Host rejects browser program, argument, working
+directory and environment overrides.
 
 ## Metadata
 
@@ -35,7 +36,7 @@ Response: protocolVersion, projectId, relativePath and result.
 result.payload contains field, block, start, shape, x1-fastest order,
 original global linearIndices, values and aligned stored Cartesian cell centers.
 start/count follow stored cellShape order: [x] / [y,x] / [z,y,x].
-Select one block, at most512 samples; no stride/LOD aggregation is provided.
+Select one block and at most 512 samples. This route returns individual cells.
 Float32/float64 raw values are retained; NaN/Infinity/-Infinity use explicit strings
 with a diagnostic, not null, zero, abs or epsilon substitutions.
 Stored Cartesian centers are not native curved-cell bounds/volumes.
@@ -54,8 +55,8 @@ release capacity only after child close. Live HTTP disconnect is verified while 
 explicitly SIGSTOP-stalled; metadata and slice both reap and recover. This does
 not claim natural HDF5 instruction timing or native desktop-close coverage.
 
-One metadata or slice worker at a time;15s maximum lifetime,64KiB stdout budget,
-256MiB Node heap cap. Heap cap is not a hard RSS/WASM cap.
+All queries share one isolated reader with a 15 s lifetime. Ordinary JSON reads
+have a 64 KiB output budget. The 256 MiB Node heap cap excludes native and WASM allocations.
 Errors:400 invalid selection/file identity,409 BUSY or changed session,
 413 OUTPUT_LIMIT,504 TIMEOUT,422 worker/read response failure.
 A disconnected client receives no successful late result.
@@ -135,3 +136,73 @@ The UI retains one full and one refined bounded response. Fit restores retained
 full data without reading; zoom/pan do not auto-query. Refine is a user action,
 and results from superseded display revisions are discarded. No spatial-index
 performance claim is made by this extension.
+
+## Cartesian volume and column
+
+`POST /api/plotfile/audit-volume` accepts the same project, path and expected
+file digest as a raw slice. Use the following request for a full-domain
+density display when the file declares `DENS`.
+
+```json
+{
+  "projectId": "current-session-id",
+  "relativePath": "output/scene_plt_0002.h5",
+  "expectedFileSha256": "<SHA-256 from metadata>",
+  "volume": {
+    "field": "DENS",
+    "size": [32, 32, 32],
+    "window": {"lo": [0, 0, 0], "hi": [1, 1, 1]}
+  }
+}
+```
+
+The window specifies fractions of the domain along x, y and z. Each axis
+takes 2–64 bins. The reader requires a formal three-dimensional Cartesian
+publication with native geometry and a declared scalar. It checks coverage
+against the recorded root grid, logical leaves, physical faces and cell
+volumes. The mean in a display bin weights each stored value by the volume
+of intersection with that bin. Storage order is x fastest. An Init preview
+uses point samples, so identical times can give different displays.
+
+To integrate a column, add a `ray` object to `volume`. Its `start` and `end`
+are three-component physical positions in cm inside the window. The result
+reports the length, number of crossed cells and sum of stored values times
+their actual chord lengths. The field unit gains one factor of cm.
+An internal face belongs to the cell on its high side, with the outer
+maximum included. Use the point route for the original value and cell bounds.
+Opacity in the display has no effect on the column.
+
+A successful response uses `application/octet-stream`. The first four bytes
+give an unsigned big-endian byte count for the following UTF-8 JSON header
+(up to 65536 bytes). It carries the metadata response and `info` of version
+`arch-volume-1`. The remaining bytes are little-endian FP64 bin means.
+A column returns `info.column` with no trailing array. The [shared codec](../../src/host/plotfileVolume.ts)
+checks the request, cardinality and finite values. The Host keeps one
+isolated reader, the 15 s deadline and the 64 MiB file cap. This route also
+limits work to 8192 leaves, 524288 cells, 4194304 bin intersections and
+65536 chord intervals. Earlier JSON reads retain their 64 KiB response cap.
+
+## Managed Run history
+
+`GET /api/run/{runId}/plots` returns a bounded history of publication
+notices for the selected Run or Restart. A poll consumes up to 1 MiB of its
+private console. A partial line waits for its terminator. The first receipt
+and the 31 most recent subsequent receipts are retained. The response marks
+omissions, rejected messages and outstanding log data. Each new Restart
+has its own Studio Run ID. A restarted Core can resume at a nonzero index.
+
+The [producer](../../../src/io/plot/README.md) binds a new file to one
+invocation and output index. The reader verifies the file again, including
+case, path, file SHA-256, run IDs, raw and effective inputs, executable and
+time. Formal metadata carries `hydroModel` from the effective record.
+Version 1 predates equation selection and identifies Newtonian runs.
+The selected editor model has no bearing on this field.
+
+`GET /api/run/{runId}/plot-candidates` inspects the reserved output
+directories, up to 2048 visited entries and 128 candidates. It indicates
+truncation. Candidates still need explicit metadata validation. A recovered
+file must carry a matching `studioPublication` value and pass the identity
+checks. Its digest describes the current read. A directory timestamp or a
+matching filename alone cannot establish that a Run published the file.
+The [consumer checks](../../src/host/plotHistory.ts) distinguish these
+recovered files from receipts replayed from the private log.

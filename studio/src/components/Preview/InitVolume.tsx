@@ -1,9 +1,10 @@
-/** Interactive orthographic view of one accepted Cartesian Init response. */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { RealPreviewData } from '../../host/previewContracts';
-import { displayVolume, initialCamera, pickInitSample, traceInitRay, volumeGeometry, volumeView } from '../../data/initVolume';
-import type { Camera, PickMode, Vec3, VolumeDisplay, VolumeField, VolumeGeometry, VolumeStyle, VolumeView } from '../../data/initVolume';
-import type { createRaycaster } from './volumeRaycaster';
+/** Shared orthographic display for Init point samples and Plotfile bin means. */
+import { useMemo, useRef, useState } from 'react';
+import type { Box3, Chord } from '../../host/plotfileVolume';
+import type { InitReference } from '../../data/plotVolume';
+import { displayVolume, initialCamera, pickInitSample, traceInitRay, volumeGeometry, volumeView, worldRay } from '../../data/initVolume';
+import type { Camera, PickMode, Vec3, VolumeDisplay, VolumeField, VolumeGeometry, VolumeGrid, VolumeStyle, VolumeView } from '../../data/initVolume';
+import { SoftwareCanvas, VolumeCanvas } from './VolumeCanvas';
 import './InitVolume.css';
 
 const width = 720, height = 480;
@@ -12,56 +13,38 @@ const pretty = (x: number) => Number(x.toPrecision(5)).toString();
 const issue = (e: unknown) => e instanceof Error ? e.message : 'Volume display unavailable.';
 
 interface VolumeProps {
-    data: RealPreviewData;
+    data: VolumeGrid;
     field: VolumeField;
     current: boolean;
+    plot?: {
+        bounds: Box3;
+        time: number;
+        reference?: InitReference;
+        busy: boolean;
+        onProbe: (ray: Chord, fraction: number) => void;
+    };
     selected: number | null;
     onSelect: (index: number, axis?: number) => void;
 }
 
-function prepareVolume(data: RealPreviewData, field: VolumeField, log: boolean, fixed?: [number, number]) {
+type Prepared = { geometry: VolumeGeometry; display: VolumeDisplay };
+function prepareVolume(data: VolumeGrid, field: VolumeField, log: boolean,
+                       fixed?: [number, number], reference?: InitReference) {
     try {
         if (field.values.length !== data.sampling.count) throw new Error('The field and sample counts differ.');
-        return { geometry: volumeGeometry(data), display: displayVolume(field, log, fixed) };
+        let range = fixed;
+        if (reference && !range) {
+            const lower = (f: VolumeField) => !log ? f.min :
+                f.values.reduce((m,v) => v > 0 ? Math.min(m,v) : m, Infinity);
+            const lo = Math.min(lower(field),lower(reference.field));
+            const hi = Math.max(field.max,reference.field.max);
+            if (hi > lo) range = [lo,hi];
+        }
+        const init = reference ? {
+            geometry: volumeGeometry(reference.data), display: displayVolume(reference.field,log,range)
+        } : undefined;
+        return { geometry: volumeGeometry(data), display: displayVolume(field, log, range), init };
     } catch (e) { return { error: issue(e) }; }
-}
-
-interface Scene {
-    view: VolumeView;
-    geometry: VolumeGeometry;
-    display: VolumeDisplay;
-    style: VolumeStyle;
-}
-
-/** Retain one texture while the camera moves. The slice view never depends on this context. */
-function VolumeCanvas({ scene, onError }: { scene: Scene; onError: (message: string) => void }) {
-    const canvas = useRef<HTMLCanvasElement>(null);
-    const renderer = useRef<ReturnType<typeof createRaycaster> | null>(null);
-    const latest = useRef(scene);
-    useEffect(() => {
-        latest.current = scene;
-        try { renderer.current?.render(scene.geometry, scene.display.texture, scene.view, scene.style); }
-        catch (e) { onError(issue(e)); }
-    }, [scene, onError]);
-    useEffect(() => {
-        const element = canvas.current!;
-        let closed = false;
-        const lost = () => onError('The WebGL2 context was lost.');
-        element.addEventListener('webglcontextlost', lost);
-        void import('./volumeRaycaster').then(({ createRaycaster }) => {
-            if (closed) return;
-            const { geometry, display, view, style } = latest.current;
-            renderer.current = createRaycaster(element);
-            renderer.current.render(geometry, display.texture, view, style);
-        }).catch(e => { if (!closed) onError(issue(e)); });
-        return () => {
-            closed = true;
-            element.removeEventListener('webglcontextlost', lost);
-            renderer.current?.dispose();
-            renderer.current = null;
-        };
-    }, [onError]);
-    return <canvas ref={canvas} width={width} height={height} aria-label="Orthographic Init volume" />;
 }
 
 function Frame({ view, point }: { view: VolumeView; point?: [number, number] }) {
@@ -85,20 +68,25 @@ function Frame({ view, point }: { view: VolumeView; point?: [number, number] }) 
     </svg>;
 }
 
-function InteractiveVolume({ data, field, geometry, display, selected, onSelect, onError }:
-    VolumeProps & { geometry: VolumeGeometry; display: VolumeDisplay; onError: (message: string) => void }) {
+function InteractiveVolume({ data, field, geometry, display, selected, onSelect, onError, plot, init, software }:
+    VolumeProps & Prepared & { init?: Prepared; software: boolean; onError: (message: string) => void }) {
     const [camera, setCamera] = useState<Camera>(initialCamera);
     const [style, setStyle] = useState<VolumeStyle>({ mode: 'maximum', threshold: 0, opacity: 0.18 });
     const [mode, setMode] = useState<PickMode>('maximum');
     const [depth, setDepth] = useState(0.5);
-    const [pick, setPick] = useState<{ data: RealPreviewData; camera: Camera; point: [number, number] }>();
+    const [pick, setPick] = useState<{ data: VolumeGrid; camera: Camera; point: [number, number] }>();
     const view = useMemo(() => volumeView(geometry, camera, width/height), [geometry, camera]);
     const scene = useMemo(() => ({ view, geometry, display, style }), [view, geometry, display, style]);
+    const reference = useMemo(() => init && ({
+        ...init, style, view: volumeView(init.geometry, camera, width/height),
+    }), [init, camera, style]);
+    const Canvas = software ? SoftwareCanvas : VolumeCanvas;
     const drag = useRef<{ x: number; y: number; camera: Camera; moved: boolean } | null>(null);
     const point = pick?.data === data && pick.camera === camera ? pick.point : undefined;
     const ray = point ? traceInitRay(geometry, view, ...point) : [];
     const chosen = pickInitSample(ray, field, display, mode, style.threshold, depth);
     const length = ray.at(-1)?.end ?? 0;
+    const path = point && plot ? worldRay(view,geometry,plot.bounds,...point) : undefined;
     const select = (nextMode: PickMode, nextThreshold: number, nextDepth: number, nextRay = ray) => {
         const hit = pickInitSample(nextRay, field, display, nextMode, nextThreshold, nextDepth);
         if (hit) onSelect(hit.index);
@@ -124,6 +112,12 @@ function InteractiveVolume({ data, field, geometry, display, selected, onSelect,
                     onChange={e => { const threshold = +e.target.value/100; setStyle({ ...style, threshold }); select(mode, threshold, depth); }}/>
                 {Math.round(style.threshold*100)}%</label>
         </div>
+        <div className={init ? 'ic-volume-pair' : undefined}>
+        {reference && <div className="ic-volume-stage ic-volume-pinned">
+            <Canvas scene={reference} onError={onError}/>
+            <Frame view={view} point={point}/>
+            <span>INIT · t = 0 s · POINT SAMPLES</span>
+        </div>}
         <div className="ic-volume-stage" tabIndex={0} role="group" aria-label="Drag to rotate. Arrow keys rotate, Enter selects the central ray."
             onPointerDown={e => {
                 if (!e.isPrimary || e.button !== 0) return;
@@ -151,8 +145,9 @@ function InteractiveVolume({ data, field, geometry, display, selected, onSelect,
                 else return;
                 e.preventDefault();
             }}>
-            <VolumeCanvas scene={scene} onError={onError}/><Frame view={view} point={point}/>
-            <span>ORTHOGRAPHIC · {field.key}</span>
+            <Canvas scene={scene} onError={onError}/><Frame view={view} point={point}/>
+            <span>{plot ? 'PLOT · t = '+plot.time+' s · MEANS' : 'ORTHOGRAPHIC'} · {field.key}</span>
+        </div>
         </div>
         <div className="ic-volume-scale">{display.lower === display.upper ?
             <><span>Uniform value</span><i style={{ background: '#ff8c38' }}/></> :
@@ -170,7 +165,7 @@ function InteractiveVolume({ data, field, geometry, display, selected, onSelect,
             <div className="ic-volume-tools"><label>Pick <select value={mode} onChange={e => {
                 const next = e.target.value as PickMode;
                 setMode(next); select(next, style.threshold, depth);
-            }}><option value="maximum">Raw maximum</option><option value="threshold">First at threshold</option>
+            }}><option value="maximum">{plot ? 'Maximum bin mean' : 'Raw maximum'}</option><option value="threshold">First at threshold</option>
                 <option value="manual">Manual depth</option></select></label>
                 {mode === 'manual' && <label>Depth <input type="range" min="0" max="1000" value={Math.round(depth*1000)}
                     onChange={e => { const d = +e.target.value/1000; setDepth(d); select(mode, style.threshold, d); }}/>
@@ -190,6 +185,9 @@ function InteractiveVolume({ data, field, geometry, display, selected, onSelect,
                     <p>Near → far · {pretty(length)} cm · {ray.length} bins {chosen && <>· depth {pretty(chosen.start)}–{pretty(chosen.end)} cm</>}</p>
                     {chosen ? <div className="ic-volume-tools">
                         <strong>#{chosen.index} · {field.values[chosen.index].toString()} {field.unit}</strong>
+                        {plot && path && <button disabled={plot.busy}
+                            onClick={() => plot.onProbe(path, mode === 'manual' ? depth : (chosen.start+chosen.end)/(2*length))}>
+                            Inspect raw point and column</button>}
                         {names.map((name, i) => <button key={name} onClick={() => onSelect(chosen.index, i)}>Slice {name}</button>)}
                         {selected !== chosen.index && <span>Inspector selection differs.</span>}
                     </div> : <p>No sample reaches the threshold on this ray.</p>}
@@ -198,16 +196,25 @@ function InteractiveVolume({ data, field, geometry, display, selected, onSelect,
     </>;
 }
 
-export function InitVolume(props: VolumeProps) {
-    const { field, data } = props;
+export function InitVolume(props: Omit<VolumeProps,'plot'>) {
+    return <ScalarVolume {...props}/>;
+}
+
+export function ScalarVolume(props: VolumeProps) {
+    const { field, data, plot } = props;
     const [log, setLog] = useState(false);
     const [limits, setLimits] = useState<[string, string] | null>(null);
     const [failure, setFailure] = useState('');
+    const [software, setSoftware] = useState(false);
+    function selectRenderer(cpu: boolean) {
+        setSoftware(cpu);
+        setFailure('');
+    }
     const prepared = useMemo(() => prepareVolume(data, field, log, limits ?
-        [limits[0].length ? Number(limits[0]) : NaN, limits[1].length ? Number(limits[1]) : NaN] : undefined), [data, field, log, limits]);
+        [limits[0].length ? Number(limits[0]) : NaN, limits[1].length ? Number(limits[1]) : NaN] : undefined, plot?.reference), [data, field, log, limits, plot?.reference]);
     const { geometry, display } = prepared;
-    return <section className="ic-volume" aria-label="Initial scalar volume">
-        <header><strong>{field.displayName}</strong><span>{props.current ? 'CURRENT' : 'PREVIOUS'} · INIT SAMPLES</span></header>
+    return <section className="ic-volume" aria-label={plot ? 'Plotfile scalar volume' : 'Initial scalar volume'}>
+        <header><strong>{field.displayName}</strong><span>{props.current ? 'CURRENT' : 'PREVIOUS'} · {plot ? 'LEAF VOLUME MEANS' : 'INIT SAMPLES'}</span></header>
         <div className="ic-volume-tools">
             <label>Scale <select value={log ? 'log' : 'linear'} onChange={e => setLog(e.target.value === 'log')}>
                 <option value="linear">Linear</option><option value="log">Log</option></select></label>
@@ -217,12 +224,20 @@ export function InitVolume(props: VolumeProps) {
                 <input type="number" step="any" value={limits[i]} onChange={e =>
                     setLimits(i === 0 ? [e.target.value, limits[1]] : [limits[0], e.target.value])}/></label>)}
         </div>
-        {failure || prepared.error ? <div role="alert">{failure || prepared.error} Slices and raw samples remain available.
-            {failure && <button onClick={() => setFailure('')}>Retry volume</button>}</div> :
+        {failure || prepared.error ? <div role="alert">{failure || prepared.error} {plot ? 'Bin slices and native point reads remain available.' : 'Slices and raw samples remain available.'}
+            {failure && !software && <button onClick={() => selectRenderer(true)}>Render on CPU</button>}
+            {failure && <button onClick={() => selectRenderer(false)}>Retry WebGL2</button>}</div> :
             geometry && display && <>
-                <InteractiveVolume {...props} geometry={geometry} display={display} onError={setFailure}/>
+                {software && <div className="ic-volume-tools">
+                    <span>CPU display · 288 × 192 · independent of the solver backend</span>
+                    <button onClick={() => selectRenderer(false)}>Retry WebGL2</button>
+                </div>}
+                <InteractiveVolume {...props} software={software} init={prepared.init} geometry={geometry} display={display} onError={setFailure}/>
                 <p>{geometry.size.join(' × ')} · spacing {geometry.spacing.map(pretty).join(' × ')} cm · clipped low {display.below}, high {display.above} · masked {display.masked}</p>
-                <p>Uniform Init point samples. Features smaller than the spacing can be missed. Adjust Nx, Ny and Nz to resample. Initial AMR is shown separately on slices.</p>
+                {plot ? <p>Each bin averages native scalar values by overlap volume. A peak may be diluted.
+                    Inspect the stored cell at the selected depth and the integral over the full clipped ray independently.
+                    {prepared.init && ' Both panels use the same orientation, clipping and scale.'}</p> :
+                <p>Uniform Init point samples. Features smaller than the spacing can be missed. Adjust Nx, Ny and Nz to resample. Initial AMR is shown separately on slices.</p>}
             </>}
     </section>;
 }

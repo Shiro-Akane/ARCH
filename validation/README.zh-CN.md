@@ -30,6 +30,8 @@ python3 tools/validate_backend_results.py --manifest validation/backend/cases.js
 
 运行包请安装到新目录。在同一份源码中执行 `python validation/srhd/installed.py PREFIX MODEL`，核对表文件、许可证和安装示例，并用每个启用的模型实际推进。详见[构建与安装验收](../docs/development/SrhdIntegrationAcceptance.zh-CN.md)。
 
+[Studio 测试](../studio/tests/README.md)包含续算和三维数据读取。[Studio 验收](../docs/development/SrhdStudioAcceptance.zh-CN.md)说明模型、后端、显示采样与文件原值的取证方式。
+
 ## 扩散
 
 周期示踪组分的解析衰减解给出 $t=0.1$ 的组分扩散参考。RKL1、RKL2 输入均覆盖 64、128、256 网格。RKL2 在 256 网格的 CPU、CUDA L1 误差约为 `3.03238e-7`，末两级观测阶约 2.00005。两组均要求组分有界于 [0, 1]、L1 误差至多 `1e-5`、相对均值漂移至多 `1e-12`。RKL1 另要求 L∞ 误差至多 `1e-5`。RKL2 要求末两级 L1 收敛阶至少 1.8。CPU/CUDA 场对照的相对、绝对限差分别为 `5e-10`、`2e-12`。主机 `rkl_repair_weights` 检查阶段修复权重。设备构建注册的 `diffusion_rkl_parity` 检查设备执行。[输入](diffusion/inputs) · [实测指标](diffusion/metrics.csv) · [运行矩阵](backend/cases.json)

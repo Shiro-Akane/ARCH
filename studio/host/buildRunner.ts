@@ -41,6 +41,15 @@ export class BuildRunner {
   this.root=root;this.projectId=projectId;this.profile=structuredClone(profile);this.hooks={...hooks,...(hooks.siteBuildTools?{siteBuildTools:structuredClone(hooks.siteBuildTools)}:{}),...(hooks.windowsTools?{windowsTools:structuredClone(hooks.windowsTools)}:{}),...(hooks.linuxTools?{linuxTools:structuredClone(hooks.linuxTools)}:{})};
   this.current={protocolVersion:PROTOCOL_VERSION,projectId,profile:this.profile,configured:false,state:'not-configured',mappingState:profile.caseId?'configured':'unknown',binaryState:'freshness-unknown',freshnessReason:'No successful Studio build manifest.',changedInputs:[]};
  }
+ setConfiguredHydro(hydro:BuildProfile['hydro']){
+  if(this.isActive())throw new BuildError('Cannot change models during Build.',409);
+  if(JSON.stringify(this.profile.hydro)===JSON.stringify(hydro))return;
+  if(hydro)this.profile.hydro=hydro;
+  else delete this.profile.hydro;
+  if(this.current.state!=='not-configured')this.current.state='ready';
+  this.current.binaryState='needs-build';
+  this.current.freshnessReason='Configured models changed. Build ARCH to update the selected executable.';
+ }
  async initialize(){await this.validate();this.current.lastSuccessfulBuild=await loadManifest(this.profile);return this.refreshFreshness();}
  async refreshFreshness(finalizing=false){
   if(this.freshnessQuery){
@@ -52,6 +61,7 @@ export class BuildRunner {
   try{return await query;}finally{if(this.freshnessQuery===query)this.freshnessQuery=null;}
  }
  private async measureFreshness(finalizing=false){
+  const profileAtStart=profileFingerprint(this.profile);
   if(this.isActive()&&!finalizing)return this.snapshot();
   const m=this.current.lastSuccessfulBuild;
   const evidence:Pick<BuildSnapshot,'changedInputs'|'binaryState'|'freshnessReason'|'observedInputs'>={
@@ -192,7 +202,7 @@ export class BuildRunner {
     evidence.freshnessReason='The last site Build has no matching successful manifest; its outcome is unknown to this Host.';
    }
   }
-  if(this.current.lastSuccessfulBuild===m&&(!this.isActive()||finalizing))Object.assign(this.current,evidence);
+  if(this.current.lastSuccessfulBuild===m&&profileAtStart===profileFingerprint(this.profile)&&(!this.isActive()||finalizing))Object.assign(this.current,evidence);
   return this.snapshot();
  }
  private observed(state:ObservedBuildInputs['state'],reason:string):ObservedBuildInputs{
