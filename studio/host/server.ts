@@ -166,9 +166,14 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
                 return;
             }
             if (req.url === '/api/cases') {
-                if (!reader.workflow && !reader.configuration)
+                const { configuration, workflow } = reader;
+                const registry = configuration && (() => configuration.discovery());
+                if (workflow && !desktop?.readOnly)
+                    send(200, await workflow.discovery(registry));
+                else if (registry)
+                    send(200, await registry());
+                else
                     throw new BuildError('Case discovery unavailable', 404);
-                send(200, await (reader.workflow && !desktop?.readOnly && (!reader.configuration || (await reader.preview?.readiness())?.ready) ? reader.workflow.discovery() : reader.configuration!.discovery()));
                 return;
             }
             if (req.url === '/api/workflow/status') {

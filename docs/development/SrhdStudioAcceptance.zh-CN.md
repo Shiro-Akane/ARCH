@@ -14,6 +14,22 @@
 
 [请求顺序](../../studio/src/host/BuildStatusRequests.ts)按项目及操作区分。用 Electron 加载真实的 React 控件，延迟返回旧的 Host 状态，先后让 Configure、取消和 Build 的应答先到达。修正前依次回退到空闲、运行中、就绪，修正后保留新状态。另注入启动拒绝和程序替换。拒绝后保留选项，成功后清除待配置选项。新旧程序摘要不同时，显示未核实直到重新读取。该组通过可控的 Host 应答检验时序。真实程序的结果单列如下。
 
+### 预览启动和运行中的修改
+
+在 Linux 桌面预设切到 BOTH 后，重新打开三维 Sedov。原入口先按选定文件发现模型，再按成功构建发起查询。第二次查询达到 15 s 的传输上限。消除重复核验后，手动点击仍能使已提交的自动请求失效。记录中同一输入有 1 次接收和 21 次 HTTP 409，成功的第一帧未被采用。
+
+[模型发现](../../studio/host/workflow.ts)用同一次检查选择静态清单或可执行配置，实际查询前后仍检查构建身份。输入过期时静态清单只允许查看。[预览窗口](../../studio/src/components/RealInitWorkspace.tsx)等待当前项目的检查结果，两个按钮共用可用条件。请求进行中只保留它自己的轮询。新编辑可进入[当前会话的队列](../../studio/host/previewRunner.ts)，尚在启动时先留在界面。取消早于接收回执时，仍只取消对应编号。
+
+四次独立打开同一构建，各查询一次清单，耗时 9.65–10.01 s。自动生成和重复点击各提交一次。生成中把 Nz 从 32 改为 24，保留相同配置摘要，第二次请求显示 24,576 个样本。启动中取消时只提交一次，收到确认后未重发。复验可按上述操作，并运行[发现](../../studio/tests/host-workflow.test.ts)、[排队](../../studio/tests/host-preview-queue.test.ts)和[编辑](../../studio/tests/preview-scheduling.test.ts)测试。时间为本机观察值。
+
+### 判别三维 Sedov 的并行舍入
+
+两次独立运行都用 CPU 求解。桌面程序启用 KLU，另一份 BOTH 程序编入 CUDA、关闭 KLU。默认 16 个 OpenMP 线程下，100 个数值数据集有 97 个逐位一致。差异限于后两帧的 VELX 和最后一次检查点的 mom_u，只出现在粗块紧邻细块的 x 下边界，最大绝对差 1.36 × 10⁻²⁵。初态、密度、压力、能量与网格数据逐位相同。
+
+该处密度为 1，均匀压力为 10⁻⁵。[牛顿线程调度](../../src/numerics/integrator/HostHydroIntegrator.h)按块动态分配工作。[通量寄存器](../../src/amr/flux/FluxRegister.h)原子累加，粗面贡献 −p，四个细面各贡献 p/4。对 RK3 的权重 1/6、1/6、2/3，每级枚举粗面在五项中的五个位置。125 种次序下，乘以 Δt/Δx = 10⁻⁵/(1/16) 后，单步增量只可能为 0 或 ±6.776263578034403 × 10⁻²⁶。逐格重算两步，所有观测增量都在这个离散集合内，其余位置逐位相等。这个结论只适用于该短时间、等压交界的算例。
+
+固定单个 CPU 后，用真实 Run Worker 比较桌面操作和独立运行，100 个数值数据集全部逐位一致。另在两个程序上各做一线程、两线程及显式写入 `hydro_model = newtonian` 的两线程命令行试验，六次也逐位一致。复验可在 Linux 用 `taskset -c` 给两个 Worker 指定同一可用核心。生产程序保留原并行策略。
+
 ## R1 与 R2 共用的显示
 
 [初始场和绘图文件](../../studio/src/components/Preview/InitVolume.tsx)共用[物理坐标、射线与选点](../../studio/src/data/initVolume.ts)。只有三维 Cartesian 标量进入体绘制。初态是均匀点样本。文件视图来自原生叶格，按与显示格的相交体积取均值。两种数据同屏时共用相机、裁剪与色标，标出时间、采样方式和物理单位。一维 SRHD 走一维读数。
@@ -40,8 +56,8 @@
 
 ## 实测范围
 
-WSL Ubuntu 的六个构建按 NEWTONIAN、SRHD、BOTH 顺序，CPU 各通过 6、3、8 项，CUDA 各通过 6、3、8 项，共 34 项定向 CTest，无跳过。每个适用的求解器均用[发布测试](../../tests/api/inspection/test_plot_publication.py)核对改名后的完整文件及摘要，再以目标路径冲突触发失败，确认没有成功消息或临时文件残留。Studio 通过类型检查、静态检查及 Linux 平台 522 项测试。工具套件通过 689 项。
+WSL Ubuntu 的六个构建按 NEWTONIAN、SRHD、BOTH 顺序，CPU 各通过 6、3、8 项，CUDA 各通过 6、3、8 项，共 34 项定向 CTest，无跳过。每个适用的求解器均用[发布测试](../../tests/api/inspection/test_plot_publication.py)核对改名后的完整文件及摘要，再以目标路径冲突触发失败，确认没有成功消息或临时文件残留。Studio 通过类型检查、静态检查及 Linux 平台 525 项测试。工具套件通过 689 项。
 
-通过真实的 Studio 运行进程启动七个独立项目，再从第二个 Host 重读历史。SrWave 在 CPU 和 CUDA 各从初态推进并各续算一次。BurnGradient 在每个后端各跑牛顿和 SRHD 两组，输入只差 `hydro_model` 一行。Sedov 另跑一组三维 CPU。共 9 个独立任务和 23 个绘图文件。逐份用 h5py 重新核对文件字节数、散列、序号、两个运行标识、输入和实际后端，检查输出字段均为有限值。两次 SrWave 的续算终点与各自连续解逐位一致。四组 BurnGradient 都推进至 10⁻¹⁰ s。CPU 与 CUDA 按各自模型的固定标准比较，牛顿能量收支相对残差分别为 7.58 × 10⁻¹³、6.47 × 10⁻¹³。SRHD 的 ENUC 和 QHEAT 的归一化差分别为 2.81 × 10⁻¹²、 1.32 × 10⁻¹⁴，组分最大绝对差为 1.02 × 10⁻²⁰。
+通过真实的 Studio 运行进程启动七个独立项目，再从第二个 Host 重读历史。SrWave 在 CPU 和 CUDA 各从初态推进并各续算一次。BurnGradient 在每个后端各跑牛顿和 SRHD 两组，输入只差 `hydro_model` 一行。Sedov 另跑一组三维 CPU。共 9 个独立任务和 23 个绘图文件。逐份用 h5py 重新核对文件字节数、散列、序号、两个运行标识、输入和实际后端，检查输出字段均为有限值。两次 SrWave 的续算终点与各自连续解逐位一致。四组 BurnGradient 都推进至 10⁻¹⁰ s。CPU 与 CUDA 按各自模型的固定标准比较，牛顿能量收支相对残差分别为 7.58 × 10⁻¹³、6.47 × 10⁻¹³。SRHD 的 ENUC 和 QHEAT 的归一化差分别为 2.81 × 10⁻¹²、1.32 × 10⁻¹⁴，组分最大绝对差为 1.02 × 10⁻²⁰。
 
 [复验命令](../../studio/tests/README.md)需要已准备好的 Studio 依赖和对应 Core。[运行检查](../../validation/srhd/studio_run.mjs)使用新建的项目目录。燃烧、热流和能量收支的误差预算沿用[模型切换验收](SrhdSwitchAcceptance.zh-CN.md)和[设备验收](SrhdCudaAcceptance.zh-CN.md)。屏幕测试独立记录，不能替代物理结果。

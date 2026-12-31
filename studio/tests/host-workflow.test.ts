@@ -5,6 +5,7 @@ import {promisify} from 'node:util';
 import {createHash} from 'node:crypto';
 import {previewFixture} from './preview-fixture.ts';
 import {makeManifest,inputs,saveManifest} from '../host/buildManifest.ts';
+import {ConfigurationAdapter} from '../host/configuration.ts';
 import {WorkflowRunner} from '../host/workflow.ts';
 import {createHostServer,listenLocal} from '../host/server.ts';
 import {PROTOCOL_VERSION} from '../src/host/contracts.ts';
@@ -75,6 +76,41 @@ test('B rejects arbitrary command fields, unknown case and out-of-contract budge
   for(const extra of [{meshMaxBlocks:0},{meshMaxBlocks:1025},{meshMemoryMiB:257},{meshMemoryMiB:15},{meshMaxBlocks:1.5}])await assert.rejects(f.workflow.start({...f.request('x_pos=.4','preview-amr'),...extra}));
   assert.equal(f.preview.isActive(),false);
  }finally{await f.cleanup();}
+});
+test('registry checks the Build around discovery, then falls back to static cases on stale inputs', async t => {
+ const f = await fixture();
+ const configuration = new ConfigurationAdapter({root:f.root,projectId:'p',binaryRelativePath:'build/bin/ARCH'});
+ const server = createHostServer({
+  workflow:f.workflow, preview:f.preview, configuration,
+  snapshot:()=>({session:{projectId:'p'},host:{}}) as never, refresh:async()=>({}) as never
+ },'http://127.0.0.1:4190');
+ try {
+  await listenLocal(server,0);
+  const url = 'http://127.0.0.1:'+(server.address() as {port:number}).port+'/api/cases';
+  const headers = {'Origin':'http://127.0.0.1:4190','X-ARCH-Studio':'1','X-ARCH-Protocol':PROTOCOL_VERSION};
+  const checks = t.mock.method(f.preview,'readiness');
+  const read = async () => {
+   const response = await fetch(url,{headers});
+   assert.equal(response.status,200);
+   return await response.json();
+  };
+  const current = await read();
+  assert.equal(current.buildId,'workflow-build');
+  assert.ok(current.fieldModels.length);
+  assert.equal(checks.mock.callCount(),2);
+  assert.deepEqual(await read(),current);
+  assert.equal(checks.mock.callCount(),3);
+  await write(f.root+'/case.cpp','changed');
+  const stale = await read();
+  assert.match(stale.buildId,/^selected-binary:/);
+  assert.deepEqual(stale.cases,current.cases);
+  assert.deepEqual(stale.fieldModels,[]);
+  assert.equal(stale.amr,null);
+  await assert.rejects(f.workflow.start(f.request()),/Build required/);
+ } finally {
+  await new Promise<void>(resolve=>server.close(()=>resolve()));
+  await f.cleanup();
+ }
 });
 test('B HTTP endpoints keep origin/protocol and semantic request barriers',async()=>{
  const f=await fixture();const server=createHostServer({workflow:f.workflow,snapshot:()=>({session:{projectId:'p'},host:{}}) as never,refresh:async()=>({}) as never},'http://127.0.0.1:4190');

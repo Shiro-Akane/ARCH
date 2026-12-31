@@ -11,6 +11,7 @@ import { BuildError } from './buildRunner.ts';
 import { checkedPath } from './files.ts';
 import { sessionCapability,windowsPreviewResourcePolicy } from './previewSession.ts';
 import type { SessionCapability, SessionRequest } from './previewSession.ts';
+import type { PreviewStatus } from '../src/host/previewContracts.ts';
 import type { PreviewRunner } from './previewRunner.ts';
 import { record } from '../src/host/previewValidation.ts';
 import { validateRegistry, validateWorkflowCore } from '../src/host/workflowValidation.ts';
@@ -29,8 +30,7 @@ export class WorkflowRunner {
     constructor(preview: PreviewRunner) { this.preview = preview; this.current = { protocolVersion: PROTOCOL_VERSION, projectId: preview.build.projectId, state: 'none' }; }
     snapshot() { return structuredClone(this.current); }
     isActive() { return this.current.state === 'running'; }
-    private async ready() {
-        const s = await this.preview.readiness();
+    private scope(s: PreviewStatus) {
         if (!s.ready || !s.build)
             throw new BuildError(s.reason ?? 'Current successful Build required.', 409);
         return { projectId: this.preview.build.projectId, buildId: s.build.buildId, binarySha256: s.build.outputBinary.fingerprint.sha256 };
@@ -56,8 +56,13 @@ export class WorkflowRunner {
             }
         }));
     }
-    async discovery(): Promise<DiscoveryResponse> {
-        const before = await this.ready();
+    async discovery(staticRegistry?: () => Promise<DiscoveryResponse>): Promise<DiscoveryResponse> {
+        // Decide between static registration and the execution profile from the
+        // same evidence that starts discovery. Keep the post-query check below.
+        const status = await this.preview.readiness();
+        if (!status.ready && staticRegistry)
+            return staticRegistry();
+        const before = this.scope(status);
         const old = this.cached;
         if (old && old.discovery.buildId === before.buildId && old.discovery.binarySha256 === before.binarySha256)
             return structuredClone(old.discovery);
@@ -84,7 +89,7 @@ export class WorkflowRunner {
                 throw new BuildError('Invalid field model capability.');
             return { caseId: m.caseId, dimensions: m.dimensions as number[], geometries: m.geometries as string[] };
         });
-        const after = await this.ready();
+        const after = this.scope(await this.preview.readiness());
         if (before.buildId !== after.buildId || before.binarySha256 !== after.binarySha256)
             throw new BuildError('Build changed during discovery.', 409);
         const discovery = { ...before, protocolVersion: PROTOCOL_VERSION, cases, fieldModels, amr };

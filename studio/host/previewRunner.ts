@@ -135,7 +135,11 @@ export class PreviewRunner {
     }
     async readiness() {
         const requestedBuild = this.build.snapshot().lastSuccessfulBuild;
-        this.current.ready = false;
+        // Polling the same Build must not withdraw its last completed evidence
+        // while an edit is entering the queue. Every request rechecks before
+        // executing and again before publishing, including queued requests.
+        if (!sameBuild(this.current.build, requestedBuild))
+            this.current.ready = false;
         this.current.build = requestedBuild;
         try {
             if (this.closed)

@@ -10,7 +10,7 @@ import { amrPlaneAxes, amrAxisLabel, amrAxisUnit, meshDomain } from '../data/amr
 import type { AmrMesh, WorkflowResult } from '../host/workflowContracts';
 import { InitializationWorkflow } from './Workflow/InitializationWorkflow';
 import { sameBuildScope } from '../host/configurationContracts';
-import { previewInputIssue } from '../data/previewScheduling';
+import { canQueuePreview, previewInputIssue } from '../data/previewScheduling';
 import { previewCoordinateDomain } from '../data/plotPresentation';
 import { pairingSuspicion, previewMetadataMatches, selectedSourceModels } from '../data/configurationIdentity';
 import { desktop } from '../host/desktop';
@@ -20,7 +20,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useHost } from '../host/hostContext';
 import { RealInitPreviewProvider, canAcceptRevision, realInitLine, realInitGrid, realInitSlice, realSampleCoordinates, axisLabel, gridPoint } from '../data/RealInitPreviewProvider';
 import type { WorkingCopy } from '../data/RealInitPreviewProvider';
-import type { PreviewStatus, RealPreviewResult } from '../host/previewContracts';
+import type { PreviewIdentity, PreviewStatus, RealPreviewResult } from '../host/previewContracts';
 import { nearestSample } from '../data/LinePreviewData';
 import { RealGridRenderer } from './Preview/RealGridRenderer';
 import { useVolumeReference } from '../state/useVolumeReference';
@@ -39,23 +39,31 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
     const { setPreview } = useWorkflow();
     const host = useHost();
     const projectId = host.connected ? host.snapshot?.session.projectId ?? '' : '';
-    const submissions = useRef<Promise<unknown>>(Promise.resolve());
+    const submissions = useRef<Promise<PreviewIdentity | undefined>>(Promise.resolve(undefined));
     const generation = useRef(0);
     const scheduledKey = useRef('');
     const provider = useRef(new RealInitPreviewProvider());
     const request = useRef<string | null>(null);
-    const cancelled = useRef(false);
+    const activeEdit = useRef<string | null>(null);
     const alive = useRef(true);
-    const [status, setStatus] = useState<PreviewStatus | null>(null);
+    const [observation, setObservation] = useState<{ projectId: string; status: PreviewStatus | null }>();
+    const observed = observation?.projectId === projectId;
+    const currentStatus = observed ? observation.status : null;
     const [workflowBusy, setWorkflowBusy] = useState(false);
     const discovery = sameBuildScope(coreParameters.discovery, coreParameters.buildScope) ? coreParameters.discovery : null;
     const selectedSource = desktop?.selectedSource, requestedCaseId = desktop?.caseId, session = host.connected ? host.snapshot?.session : null;
-    // Keep the identity view stable for the existing memoized Preview callback.
     const sourceModels = useMemo(() => selectedSourceModels(selectedSource, session, discovery, requestedCaseId), [selectedSource, session, discovery, requestedCaseId]);
     const modelReady = sourceModels.state === 'unbound' || sourceModels.state === 'fixed' && sourceModels.caseId === coreParameters.model;
     const displayedModel = sourceModels.state === 'pending' ? 'Selected source binding pending' : sourceModels.state === 'fixed' ? sourceModels.caseId : coreParameters.model;
     const discovered = modelReady ? sourceModels.cases.find(c => c.caseId === coreParameters.model) : undefined;
-    const profile = discovered?.initialFieldPreview ? previewProfileForConfiguration(status?.projectId === projectId ? status.profiles ?? [] : [], coreParameters.inspection?.response ?? null, copy?.text, coreParameters.inspection?.text, projectId, coreParameters.model, coreParameters.buildScope?.buildId, coreParameters.buildScope?.binarySha256) : undefined;
+    const profile = useMemo(() => {
+        if (!discovered?.initialFieldPreview) return undefined;
+        return previewProfileForConfiguration(
+            currentStatus?.profiles ?? [], coreParameters.inspection?.response ?? null,
+            copy?.text, coreParameters.inspection?.text, projectId, coreParameters.model,
+            coreParameters.buildScope?.buildId, coreParameters.buildScope?.binarySha256);
+    }, [discovered?.initialFieldPreview, currentStatus?.profiles, coreParameters.inspection, copy?.text,
+        projectId, coreParameters.model, coreParameters.buildScope?.buildId, coreParameters.buildScope?.binarySha256]);
     const profileId = profile?.id ?? '';
     const [previewConfirmation, setPreviewConfirmation] = useState<{
         text: string;
@@ -81,6 +89,7 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
     const [ownedRequestId, setOwnedRequestId] = useState<string | null>(null);
     const [attemptFailed, setAttemptFailed] = useState(false);
     const [busy, setBusy] = useState(false);
+    const [cancelling, setCancelling] = useState(false);
     const [message, setMessage] = useState('Connect a Host with an authoritative Preview Profile.');
     const [saved, setSaved] = useState<{
         result: RealPreviewResult;
@@ -89,26 +98,42 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
     } | null>(null);
     const [field, setField] = useState('');
     const [selected, setSelected] = useState<number | null>(null);
-    useEffect(() => { alive.current = true; const api = provider.current; return () => { alive.current = false; if (request.current)
-        void api.cancel(request.current).catch(() => { }); }; }, []);
-    useEffect(() => { if (!projectId)
-        return; let disposed = false; let pending = false; const refresh = async () => { if (pending)
-        return; pending = true; try {
-        const s = await provider.current.status(projectId);
-        if (!disposed)
-            setStatus(s);
-    }
-    catch (e) {
-        if (!disposed) {
-            setStatus(null);
-            setMessage(e instanceof Error ? e.message : 'Preview unavailable');
-        }
-    }
-    finally {
-        pending = false;
-    } }; void refresh(); const timer = setInterval(() => void refresh(), 1500); return () => { disposed = true; clearInterval(timer); }; }, [projectId]);
-    const currentStatus = status?.projectId === projectId ? status : null;
-    const selectedSha = host.snapshot?.session.executable?.sha256;
+    useEffect(() => {
+        alive.current = true;
+        const api = provider.current;
+        return () => {
+            alive.current = false;
+            if (request.current) void api.cancel(request.current).catch(() => {});
+        };
+    }, []);
+    useEffect(() => {
+        // A submitted request polls its own identity. Retire this observer
+        // before it can overwrite that request with an earlier snapshot.
+        if (!projectId || busy) return;
+        let disposed = false;
+        let pending = false;
+        const refresh = async () => {
+            if (pending) return;
+            pending = true;
+            try {
+                const next = await provider.current.status(projectId);
+                if (!disposed) setObservation({ projectId, status: next });
+            } catch (error) {
+                if (!disposed) {
+                    setObservation({ projectId, status: null });
+                    setMessage(error instanceof Error ? error.message : 'Preview unavailable');
+                }
+            } finally {
+                pending = false;
+            }
+        };
+        void refresh();
+        const timer = setInterval(() => void refresh(), 1500);
+        return () => { disposed = true; clearInterval(timer); };
+    }, [projectId, busy]);
+    // First resolve the tracked Build. A static registry is the fallback for
+    // projects without Preview, including when the endpoint is unavailable.
+    const selectedSha = observed ? host.snapshot?.session.executable?.sha256 : undefined;
     const buildId = currentStatus?.ready ? currentStatus.build?.buildId : selectedSha ? 'selected-binary:' + selectedSha : undefined;
     const binarySha256 = currentStatus?.ready ? currentStatus.build?.outputBinary.fingerprint.sha256 : selectedSha;
     const setBuildScope = coreParameters.setBuildScope;
@@ -137,11 +162,14 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
         transportParseMilliseconds?: number;
     } | null>(null);
     const automaticInputIssue = copy && previewMetadataMatches(result, coreParameters.buildScope, coreParameters.model) ? previewInputIssue(copy.text, result?.core.parameterMetadata?.parameters) : undefined;
+    const editKey = JSON.stringify([projectId, buildId, binarySha256, profileId, coreParameters.model, copy?.text, nx, ny, nz]);
+    const mayReplace = !cancelling && canQueuePreview(currentStatus, ownedRequestId);
     const generate = useCallback(async (confirmed = false, automatic = false) => {
-        if (automatic && automaticInputIssue)
-            return;
+        if (!active || cancelling || (automatic && automaticInputIssue)) return;
+        if (activeEdit.current !== null && (!automatic || !mayReplace || activeEdit.current === editKey)) return;
         if (!profileId || workflowBusy || !samplingValid || !copy?.valid || !projectId || !currentStatus?.ready)
             return;
+        scheduledKey.current = editKey;
         if (pairingSuspicion(coreParameters.model, copy.filename) && !confirmed) {
             setPreviewConfirmation({ text: copy.text, model: coreParameters.model, projectId });
             return;
@@ -152,13 +180,13 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
             return;
         }
         setPreviewConfirmation(null);
+        activeEdit.current = editKey;
         const ticket = ++generation.current;
         const submittedAt = performance.now();
         const start = { text: copy.text, projectId };
         const startedSelection = selectionKey;
         setBusy(true);
         setAttemptFailed(false);
-        cancelled.current = false;
         setLatency(null);
         setMessage(saved ? 'Parameters changed · updating…' : 'Preparing preview…');
         try {
@@ -185,15 +213,12 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
                 }
             }
             if (ticket !== generation.current || !alive.current) {
-                if (cancelled.current || !alive.current)
+                if (!alive.current)
                     await provider.current.cancel(identity.requestId).catch(() => { });
                 return;
             }
             request.current = identity.requestId;
             setOwnedRequestId(identity.requestId);
-            if (cancelled.current || !alive.current) {
-                await provider.current.cancel(identity.requestId);
-            }
             let deadline = Date.now() + 735000;
             let becameActive = false;
             while (Date.now() < deadline) {
@@ -201,7 +226,7 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
                 if (ticket !== generation.current || !alive.current)
                     return;
                 if (alive.current && latest.current.projectId === projectId)
-                    setStatus(s);
+                    setObservation({ projectId, status: s });
                 if (s.queue?.pendingRequestId === identity.requestId) {
                     await new Promise(r => setTimeout(r, 150));
                     continue;
@@ -217,7 +242,7 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
                     await new Promise(r => setTimeout(r, 150));
                     continue;
                 }
-                if (cancelled.current || s.state === 'cancelled')
+                if (s.state === 'cancelled')
                     throw new Error('Preview cancelled. Previous preview retained.');
                 if (s.state !== 'succeeded')
                     throw new Error(s.error ?? 'Preview failed.');
@@ -255,36 +280,58 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
         finally {
             if (ticket === generation.current) {
                 request.current = null;
+                activeEdit.current = null;
                 if (alive.current)
                     setBusy(false);
             }
         }
-    }, [setPreviewConfirmation, workflowBusy, samplingValid, copy, projectId, currentStatus?.ready, coreParameters, previewConfirmation, selectionKey, saved, profileId, dimensions, ny, nx, nz, automaticInputIssue]);
-    async function cancel() { generation.current++; cancelled.current = true; setMessage('Cancelling Preview…'); try {
-        if (request.current)
-            await provider.current.cancel(request.current);
-        setBusy(false);
-        setAttemptFailed(true);
-        request.current = null;
-        setMessage('Preview cancelled. Previous preview retained.');
+    }, [active, cancelling, mayReplace, editKey, setPreviewConfirmation, workflowBusy, samplingValid,
+        copy, projectId, currentStatus?.ready, coreParameters, previewConfirmation, selectionKey, saved, profileId,
+        dimensions, ny, nx, nz, automaticInputIssue]);
+    async function cancel() {
+        if (cancelling || activeEdit.current === null) return;
+        const ticket = ++generation.current;
+        scheduledKey.current = editKey;
+        setCancelling(true);
+        setMessage('Cancelling Preview…');
+        try {
+            // The Host can acknowledge after Cancel. Wait for the owned ID so
+            // even a cold start is retired before enabling another submission.
+            const pending = await submissions.current.catch(() => undefined);
+            const id = pending?.requestId ?? request.current;
+            if (id) await provider.current.cancel(id);
+            if (alive.current) setMessage('Preview cancelled. Previous preview retained.');
+        } catch (error) {
+            if (alive.current) setMessage(error instanceof Error ? error.message : 'Preview cancellation failed.');
+        } finally {
+            if (ticket === generation.current) {
+                activeEdit.current = null;
+                request.current = null;
+                if (alive.current) {
+                    setAttemptFailed(true);
+                    setCancelling(false);
+                    setBusy(false);
+                }
+            }
+        }
     }
-    catch (e) {
-        setMessage(e instanceof Error ? e.message : 'Cancel failed; waiting for owned process.');
-    } }
     const generateLatest = useRef<typeof generate | null>(null);
     useLayoutEffect(() => { generateLatest.current = generate; });
-    const editKey = JSON.stringify([projectId, profileId, copy?.text, nx, ny, nz]);
     useEffect(() => {
-        if (!profileId || workflowBusy || automaticInputIssue || !active || !samplingValid || !copy?.valid || !currentStatus?.ready || !projectId || scheduledKey.current === editKey)
-            return;
-        const timer = setTimeout(() => { if (scheduledKey.current === editKey)
-            return; scheduledKey.current = editKey; void generateLatest.current?.(false, true); }, 300);
+        if (!profileId || workflowBusy || automaticInputIssue || !active || !samplingValid || !copy?.valid ||
+            !currentStatus?.ready || !projectId || scheduledKey.current === editKey || (busy && !mayReplace)) return;
+        const timer = setTimeout(() => {
+            if (scheduledKey.current !== editKey) void generateLatest.current?.(false, true);
+        }, 300);
         return () => clearTimeout(timer);
-    }, [profileId, workflowBusy, active, samplingValid, copy?.valid, currentStatus?.ready, projectId, editKey, automaticInputIssue]);
+    }, [profileId, workflowBusy, active, samplingValid, copy?.valid, currentStatus?.ready, projectId, editKey, automaticInputIssue, busy, mayReplace]);
     const previewEnabled = !!(active && profileId && !workflowBusy && samplingValid && copy?.valid && currentStatus?.ready && projectId && !busy);
     const previewState = busy ? 'generating' : current ? 'current' : saved ? 'previous / stale' : 'not generated';
     const previewReason = !projectId ? 'Connect Local Host.' : !copy ? 'Open a configuration.' : !copy.valid ? 'Resolve validation errors.' : !profileId ? (discovered?.initialFieldPreview ? 'Waiting for the current inspected dimension and matching Build.' : 'Registered model has no supported field Preview.') : !samplingValid ? 'Correct sampling dimensions.' : workflowBusy ? 'Initialization task active.' : busy ? 'Preview active.' : !currentStatus?.ready ? (currentStatus?.reason ?? 'A matching successful Build is required.') : 'Generate from the current unsaved Working Copy; does not Save.';
-    useEffect(() => { setPreview({ enabled: previewEnabled, state: previewState, reason: previewReason, generate: () => { scheduledKey.current = editKey; void generateLatest.current?.(); } }); }, [setPreview, previewEnabled, previewState, previewReason, editKey]);
+    useEffect(() => {
+        setPreview({ enabled: previewEnabled, state: previewState, reason: previewReason,
+            generate: () => { void generateLatest.current?.(); } });
+    }, [setPreview, previewEnabled, previewState, previewReason]);
     const binding = previewMetadataMatches(result, coreParameters.buildScope, coreParameters.model) && result?.identity.caseId === 'Sod' && result.identity.projectId === projectId ? result?.core.graphicalBindings?.items.find(b => b.id === 'Sod.x_pos' && b.editable) : undefined;
     const workingEntries = copy ? effectiveEntries(parsePar(copy.text)) : [];
     const token = workingEntries.find(e => e.key === binding?.parameterKey)?.value;
@@ -327,14 +374,41 @@ export function RealInitWorkspace({ copy, active, parameter, onSample }: {
     return <><section hidden={!active} className="real-init-workspace" aria-label="Real initial condition preview">
   <div className="preview-heading"><div><span className="demo-badge">REAL IC</span><h1>Real initial condition</h1></div><span>{busy ? (saved ? 'Parameters changed · updating…' : 'Preparing preview…') : current ? 'Preview: Current' : saved ? `Previous preview · ${staleConfig ? 'parameters changed' : staleBuild ? 'build changed or unverified' : 'retained'}` : 'No real preview generated'}</span></div>
   <p>{displayedModel} · CPU initialization · Working Copy{copy?.dirty ? ' (unsaved)' : ''}</p>
-  <div className="real-preview-actions"><label>Model <select aria-label="Real IC model" value={sourceModels.state === 'pending' ? '' : displayedModel} disabled={sourceModels.state !== 'unbound' || !discovery || busy || workflowBusy} onChange={e => { if (sourceModels.state !== 'unbound')
-        return; coreParameters.setModel(e.target.value); coreParameters.setCandidate(null); setSelected(null); }}>{sourceModels.state === 'pending' ? <option value="">Selected source binding pending</option> : !discovery && <option value={coreParameters.model}>Awaiting binary registry</option>}{sourceModels.cases.map(p => <option key={p.caseId} value={p.caseId}>{p.caseId}{p.initialFieldPreview ? ' · ' + p.previewDimensions.join('/') + 'D' : ' · inspection only'}</option>)}</select></label>{dimensions > 1 && <><label>Nx <input aria-label="Samples x1" type="number" min={2} max={profile?.maxPerAxis} value={nx} onChange={e => setSamples(0, Number(e.target.value))}/></label><label>Ny <input aria-label="Samples x2" type="number" min={2} max={profile?.maxPerAxis} value={ny} onChange={e => setSamples(1, Number(e.target.value))}/></label>{dimensions === 3 && <label>Nz <input aria-label="Samples x3" type="number" min={2} max={profile?.maxPerAxis} value={nz} onChange={e => setSamples(2, Number(e.target.value))}/></label>}</>}<button disabled={!profileId || workflowBusy || !samplingValid || !copy?.valid || !currentStatus?.ready || !projectId} onClick={() => { scheduledKey.current = editKey; void generate(); }}>{saved ? 'Update Preview' : 'Generate Real Preview'}</button><button disabled={!busy} onClick={() => void cancel()}>Cancel Preview</button><label>Field <select aria-label="Real IC field" disabled={!fields.length} value={fieldKey} onChange={e => { setField(e.target.value); setSelected(null); }}>{fields.map(f => <option key={f.key} value={f.key}>{f.displayName || f.key}</option>)}</select></label></div>
+  <div className="real-preview-actions">
+    <label>Model <select aria-label="Real IC model"
+        value={sourceModels.state === 'pending' ? '' : displayedModel}
+        disabled={sourceModels.state !== 'unbound' || !discovery || busy || workflowBusy}
+        onChange={e => {
+            if (sourceModels.state !== 'unbound') return;
+            coreParameters.setModel(e.target.value);
+            coreParameters.setCandidate(null);
+            setSelected(null);
+        }}>
+      {sourceModels.state === 'pending' ? <option value="">Selected source binding pending</option>
+        : !discovery && <option value={coreParameters.model}>Awaiting binary registry</option>}
+      {sourceModels.cases.map(p => <option key={p.caseId} value={p.caseId}>
+        {p.caseId}{p.initialFieldPreview ? ' · ' + p.previewDimensions.join('/') + 'D' : ' · inspection only'}
+      </option>)}
+    </select></label>
+    {dimensions > 1 && [nx, ny, nz].slice(0, dimensions).map((value, axis) =>
+      <label key={axis}>N{'xyz'[axis]} <input aria-label={'Samples x' + (axis + 1)}
+        type="number" min={2} max={profile?.maxPerAxis} value={value}
+        onChange={e => setSamples(axis, Number(e.target.value))}/></label>)}
+    <button disabled={!previewEnabled} onClick={() => void generate()}>
+      {saved ? 'Update Preview' : 'Generate Real Preview'}
+    </button>
+    <button disabled={!busy || cancelling} onClick={() => void cancel()}>Cancel Preview</button>
+    <label>Field <select aria-label="Real IC field" disabled={!fields.length} value={fieldKey}
+        onChange={e => { setField(e.target.value); setSelected(null); }}>
+      {fields.map(f => <option key={f.key} value={f.key}>{f.displayName || f.key}</option>)}
+    </select></label>
+  </div>
   {sourceModels.state !== 'unbound' && <p role="status">{sourceModels.message}</p>}
   {!profileId && discovered && !discovered.initialFieldPreview && <p>Full field Preview unavailable. This registered model supports initialization inspection below.</p>}
   {!profileId && discovered?.initialFieldPreview && <p>Waiting for the current configuration dimension and a matching runtime Preview Profile.</p>}
   {grid?.globalIndices && sample !== null && gridSample === -1 && <p>Selected raw sample lies outside this slice; Inspector retains its original values. Select a sample on this plane to show its marker.</p>}
   <p role="status">{!current && !busy && message === 'Real Preview generated from the current Working Copy.' ? 'Previous successful preview retained; update to validate this Working Copy.' : message === 'Connect a Host with an authoritative Preview Profile.' && currentStatus?.ready ? 'Ready to generate from the current Working Copy.' : message}</p><p className="section-note">{currentStatus?.reason ?? 'No authoritative Preview Profile available. Connect the configured CPU integration project.'}</p>
-  {previewConfirmation && <div role="dialog" aria-label="Confirm model and configuration pairing" className="config-conflict"><p>Current Model: {coreParameters.model} · Parameter File: {copy?.filename}</p><p>{pairingSuspicion(coreParameters.model, copy?.filename ?? '')}</p><button onClick={() => void generate(true)}>Continue Preview</button><button onClick={() => { setPreviewConfirmation(null); document.querySelector<HTMLButtonElement>('[data-open-config]')?.click(); }}>Switch Config</button><button onClick={() => setPreviewConfirmation(null)}>Cancel</button></div>}
+  {previewConfirmation && <div role="dialog" aria-label="Confirm model and configuration pairing" className="config-conflict"><p>Current Model: {coreParameters.model} · Parameter File: {copy?.filename}</p><p>{pairingSuspicion(coreParameters.model, copy?.filename ?? '')}</p><button disabled={!previewEnabled} onClick={() => void generate(true)}>Continue Preview</button><button onClick={() => { setPreviewConfirmation(null); document.querySelector<HTMLButtonElement>('[data-open-config]')?.click(); }}>Switch Config</button><button onClick={() => setPreviewConfirmation(null)}>Cancel</button></div>}
   {automaticInputIssue && <p role="status">Automatic preview paused: {automaticInputIssue} Previous successful preview retained.</p>}
   {!copy && <p>Open a configuration to prepare the Working Copy.</p>}{copy && !copy.valid && <p>Correct configuration validation issues before generating.</p>}
   {line && <><LineRenderer axisLabel={result ? axisLabel(result, 0) + (data?.axes[0].unit ? ' · ' + data.axes[0].unit : '') : undefined} amr={matching ? amr : undefined} domain={previewCoordinateDomain(result?.core.state, 'x1')} marker={marker} data={line} selected={sample} onPoint={x => { setSelected(nearestSample(line, x)); onSample(); }}/><p>{line.values.length} init-samples · min {line.min.toPrecision(6)} · max {line.max.toPrecision(6)} · {fields.find(f => f.key === fieldKey)?.unit ?? 'Unit not provided'}</p><label>Inspect sample <input aria-label="Real IC sample index" type="number" min={0} max={line.x.length - 1} value={sample ?? ''} onChange={e => { const n = Number(e.target.value); if (e.target.value !== '' && Number.isInteger(n) && n >= 0 && n < line.x.length) {

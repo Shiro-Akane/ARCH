@@ -61,6 +61,29 @@ test('Host collapses edits to latest pending; obsolete active success never repl
   assert.ok(done.timing!.hostQueueMilliseconds>0);
  }finally{await f.cleanup();}
 });
+test('polling the current Build does not interrupt admission of an edit to the live session', async t => {
+ const f = await fixture();
+ const release = Promise.withResolvers<void>();
+ try {
+  await f.preview.start(f.request('x_pos=.3'));
+  await f.waitActive();
+  const verify = f.build.requireBuildEvidence.bind(f.build);
+  t.mock.method(f.build,'requireBuildEvidence',async (profile:string)=>{
+   await release.promise;
+   return verify(profile);
+  });
+  const poll = f.preview.readiness();
+  const next = await f.preview.start(f.request('x_pos=.42'));
+  release.resolve();
+  assert.equal((await poll).ready,true);
+  const done = await previewFinished(f.preview);
+  assert.equal(done.result?.identity.requestId,next.requestId);
+  assert.equal(done.state,'succeeded');
+ } finally {
+  release.resolve();
+  await f.cleanup();
+ }
+});
 test('cancel latest pending owns the active session and drops all pending input',async()=>{
  const f=await fixture();try{
   await f.preview.start(f.request('x_pos=.2'));const saved=await previewFinished(f.preview);
