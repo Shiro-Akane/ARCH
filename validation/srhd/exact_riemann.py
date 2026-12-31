@@ -38,19 +38,25 @@ def isentrope(p):
     return rho, p, v
 
 
-def shock(p):
-    rho0, p0, _ = RIGHT
-    if p == p0:
-        return RIGHT, sound(rho0, p0)
+def taub(p, rho0, p0):
+    """Post-shock proper density and squared invariant mass flux."""
+    assert p > p0
     h0 = 1 + G * p0 / rho0
     k = (p - p0) / (G * p)
     h = (sqrt(k*k + 4*(1-k)*(h0*h0 + (p-p0)*h0/rho0)) - k) / (2*(1-k))
     rho = G * p / (h-1)
+    return rho, (p-p0)/(h0/rho0-h/rho)
+
+
+def shock(p):
+    rho0, p0, _ = RIGHT
+    if p == p0:
+        return RIGHT, sound(rho0, p0)
+    rho, j2 = taub(p, rho0, p0)
     # The invariant velocity between the two states depends on their
     # proper energies, and is the lab speed here because the right gas rests.
     e0, e = rho0 + (G-1)*p0, rho + (G-1)*p
     v = sqrt((p-p0)*(e-e0)/((e0+p)*(e+p0)))
-    j2 = (p-p0)/(h0/rho0-h/rho)
     return (rho, p, v), sqrt(j2/(rho0*rho0+j2))
 
 

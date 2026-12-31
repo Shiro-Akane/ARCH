@@ -22,6 +22,8 @@ The periodic entropy wave has exact translated finite-volume cell averages at $t
 
 ## Special relativistic hydrodynamics
 
+For transverse shock tubes, [compare exact cell averages](../docs/development/SrhdCpuAcceptance.zh-CN.md#含横向速度的精确波系) on uniform and changing grids, including a rotation of the two tangential velocities.
+
 The [CPU qualification](../docs/development/SrhdCpuAcceptance.zh-CN.md) covers ideal gas dynamics, conservative mesh transfers and stellar reactions. For one-dimensional heat transport, see the [independent references and error budgets](../docs/development/SrhdHeatConduction.zh-CN.md). Run the [model switch checks](../docs/development/SrhdSwitchAcceptance.zh-CN.md) to exercise BurnGradient, same-model restarts and Studio with real files. [CUDA qualification](../docs/development/SrhdCudaAcceptance.zh-CN.md) covers SRHD device execution, recovery, mesh transfers and CPU comparisons. With `CMAKE_EXPORT_COMPILE_COMMANDS=ON`, run `python validation/srhd/build_graph.py BUILD_DIR MODEL` after building ARCH. Replace MODEL with NEWTONIAN, SRHD or BOTH. Append `--srhd-cuda` when the executable must include the SRHD device solver.
 
 Use a fresh prefix for the Runtime install. From the same source tree, run `python validation/srhd/installed.py PREFIX MODEL`. This checks the actual asset bytes, licenses, installed examples and an evolution for each enabled model. See the [integration record](../docs/development/SrhdIntegrationAcceptance.zh-CN.md) for executable checks and limits.

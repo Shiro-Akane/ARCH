@@ -101,11 +101,20 @@ def resume(root, name, text, executables):
     return targets[0]
 
 
-def adapt(root, executables):
-    exe = executables[0]
-    text = set_params(uniform(128, "plm"), lrefinemax=2, regrid_interval=3,
+def adaptive_grid():
+    return set_params(uniform(128, "plm"), lrefinemax=2, regrid_interval=3,
                       refine_threshold=0.48, derefine_threshold=0.18,
                       chk_dt=0.05, plt_dt=0.05)
+
+
+def transverse_tube(par):
+    return set_params(par, v_left=-0.2*C, w_right=0.1*C, tmax=0.25, plt_dt=0.05,
+                      chk_dt=0.05, refine_var="DENS, PRES, VELY, VELZ")
+
+
+def adapt(root, executables):
+    exe = executables[0]
+    text = adaptive_grid()
     for sign in (1, -1):
         cfg = contact(text, 0, sign*0.35, 1.8)
         preview = metadata(exe, root, cfg, "--preview-amr")
@@ -121,12 +130,8 @@ def adapt(root, executables):
         assert np.max(abs(end["PRES"]/C**2-0.3)) < 1e-11
         assert np.max(abs(end["VELX"]/C-sign*0.35)) < 1e-11
 
-    def tube(par):
-        return set_params(par, v_left=-0.2*C, w_right=0.1*C, tmax=0.25, plt_dt=0.05,
-                          chk_dt=0.05, refine_var="DENS, PRES, VELY, VELZ")
-
-    target = resume(root, "transverse", tube(text), executables)
-    reference = run(exe, root / "finest", tube(uniform(512, "plm")))
+    target = resume(root, "transverse", transverse_tube(text), executables)
+    reference = run(exe, root / "finest", transverse_tube(uniform(512, "plm")))
     stats = statistics(target)
     with h5py.File(latest(target)) as f:
         x, dx, _ = layout(f, 8)

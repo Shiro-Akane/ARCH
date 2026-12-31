@@ -22,6 +22,8 @@ python3 tools/validate_backend_results.py --manifest validation/backend/cases.js
 
 ## 狭义相对论流体
 
+[横速激波的格平均检查](../docs/development/SrhdCpuAcceptance.zh-CN.md#含横向速度的精确波系)覆盖均匀网格、动态 AMR 和横向速度旋转。
+
 [CPU 验收](../docs/development/SrhdCpuAcceptance.zh-CN.md)覆盖理想气体、守恒网格迁移和恒星燃烧。一维热传导的独立参考与门槛见[热流方程和验收](../docs/development/SrhdHeatConduction.zh-CN.md)。[模型切换检查](../docs/development/SrhdSwitchAcceptance.zh-CN.md)给出 BurnGradient、同模型重启和 Studio 实读验证步骤。[CUDA 验收](../docs/development/SrhdCudaAcceptance.zh-CN.md)覆盖 SRHD 的设备推进、恢复、网格迁移和 CPU 对照。双模型程序中，是否编入 SRHD 设备实现由 `ARCH_ENABLE_SRHD_CUDA` 单独控制。
 
 用 Ninja 和 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON` 构建程序后，执行 `python validation/srhd/build_graph.py BUILD_DIR MODEL`。将 BUILD_DIR 替换为构建目录，MODEL 取 NEWTONIAN、SRHD 或 BOTH。需验证 SRHD 设备实现时追加 `--srhd-cuda`。
