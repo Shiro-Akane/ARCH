@@ -1,5 +1,6 @@
 import {localCpuProfile,LOCAL_CPU_PROFILE_ID} from '../host/localBuildProfile.ts';
 import {testBuildProfile} from './build-fixture.ts';
+import {BuildRunner} from '../host/buildRunner.ts';
 import {openProject} from '../host/project.ts';
 import {createHostServer,listenLocal} from '../host/server.ts';
 import {PROTOCOL_VERSION} from '../src/host/contracts.ts';
@@ -96,13 +97,16 @@ test('project assembly retains Configure ownership and rejects mismatched source
  }finally{await rm(root,{recursive:true,force:true});}
 });
 
-test('local CPU workflow owns a separate build tree and exposes Configure before the first build',async()=>{
+test('local CPU workflow owns a separate build tree and exposes Configure before the first build',async t=>{
+ const scans=t.mock.method(BuildRunner.prototype,'refreshFreshness');
  const root=await mkdtemp(path.join(os.tmpdir(),'arch local profile-'));
  try{
   await writeFile(root+'/CMakeLists.txt','cmake_minimum_required(VERSION 3.20)\nproject(Local NONE)\nfile(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/bin")\n');
   await writeFile(root+'/CMakePresets.json','{"version":1}');
   const reader=await openProject({project:root,buildProfile:LOCAL_CPU_PROFILE_ID});
   assert.ok(reader.configure);assert.ok(reader.build);assert.ok(reader.preview);assert.ok(reader.configuration);
+  assert.equal(scans.mock.callCount(),1);
+  assert.equal(reader.snapshot().host.capabilities.build,false);
   assert.equal((await reader.preview.readiness()).ready,false);
   assert.equal(reader.preview.profile.buildProfileId,LOCAL_CPU_PROFILE_ID);
   assert.equal(reader.build.profile.buildDirRelative,'build-studio-cpu');
@@ -112,7 +116,11 @@ test('local CPU workflow owns a separate build tree and exposes Configure before
   assert.equal(localCpuProfile(root).build.dependenciesComplete,false);
   const configured=await reader.configure.run(reader.snapshot().session.projectId,LOCAL_CPU_PROFILE_ID);
   assert.equal(configured.state,'succeeded',configured.error);
-  await reader.build.validate();
+  const before=scans.mock.callCount();
+  const refreshed=await reader.refresh();
+  assert.equal(scans.mock.callCount(),before+1);
+  assert.equal(refreshed.host.capabilities.build,true);
+  assert.equal(refreshed.host.capabilities.preview,false);
   assert.equal(reader.build.snapshot().configured,true);
   assert.equal((await reader.build.refreshFreshness()).binaryState,'missing');
 

@@ -50,7 +50,15 @@ export class BuildRunner {
   this.current.binaryState='needs-build';
   this.current.freshnessReason='Configured models changed. Build ARCH to update the selected executable.';
  }
- async initialize(){await this.validate();this.current.lastSuccessfulBuild=await loadManifest(this.profile);return this.refreshFreshness();}
+ /** Load the recorded result before the first evidence scan of this project. */
+ async restoreManifest(){
+  await this.validate();
+  this.current.lastSuccessfulBuild=await loadManifest(this.profile);
+ }
+ async initialize(){
+  await this.restoreManifest();
+  return this.refreshFreshness();
+ }
  async refreshFreshness(finalizing=false){
   if(this.freshnessQuery){
    if(!finalizing)return this.freshnessQuery;

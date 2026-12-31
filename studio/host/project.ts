@@ -65,14 +65,28 @@ export async function openProject(options:ProjectOptions) {
    }
    configure.onConfiguredHydro=hydro=>build!.setConfiguredHydro(hydro);
   }
-  result.host.capabilities.build=(await build.initialize()).configured;
+  await build.restoreManifest();
  }
  const previewProfiles=selectedProfile?PREVIEW_PROFILES.map(profile=>({...profile,buildProfileId:selectedProfile.id})):[];
  const preview=build?new PreviewRunner(build,previewProfiles[0],{windowsTools:options.configureProfile?.windowsTools},previewProfiles):undefined;
  const workflow=preview?new WorkflowRunner(preview):undefined;
- if(preview)preview.externalBusy=()=>(workflow?.isActive()??false)||(configure?.isActive()??false)||(runPreparation?.isActive()??false)||(runs?.isLaunching()??false);
- if(preview&&build){build.executionBlocked=()=>preview.isActive()||(workflow?.isActive()??false)||(configure?.isActive()??false)||(runPreparation?.isActive()??false)||(runs?.isLaunching()??false);result.host.capabilities.preview=(await preview.readiness()).ready;}
- if(build&&!preview)build.executionBlocked=()=>(configure?.isActive()??false)||(runPreparation?.isActive()??false)||(runs?.isLaunching()??false);
+ const otherWorkActive=()=>(workflow?.isActive()??false)||(configure?.isActive()??false)||
+  (runPreparation?.isActive()??false)||(runs?.isLaunching()??false);
+ if(preview)preview.externalBusy=otherWorkActive;
+ if(build)build.executionBlocked=()=>Boolean(preview?.isActive())||otherWorkActive();
+
+ async function refreshCapabilities(){
+  if(!build)return;
+  // Preview admission already validates the profile and reads fresh Build
+  // evidence, including when no suitable executable or manifest exists.
+  if(preview)result.host.capabilities.preview=(await preview.readiness()).ready;
+  else {
+   await build.validate();
+   await build.refreshFreshness();
+  }
+  result.host.capabilities.build=build.snapshot().configured;
+ }
+ await refreshCapabilities();
  if(options.trustedBuildProfile&&build){if(configure&&build.profile.id.startsWith('studio-existing-'))configure.beforeStart=()=>validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools,options.configureProfile?.siteBuildTools,options.configureProfile?.linuxTools,true);const retire=build.beforeStart;build.beforeStart=async()=>{if(build!.profile.id.startsWith('studio-existing-'))await validateExistingBuildProfile(root,build!.profile,options.configureProfile?.windowsTools,options.configureProfile?.siteBuildTools,options.configureProfile?.linuxTools);await retire?.();};}
  if(configure&&build){
   const validate=build.beforeStart;
@@ -97,7 +111,9 @@ export async function openProject(options:ProjectOptions) {
   session.sourceState=state(session.caseSource);if(session.sourceState==='available'&&session.caseSource?.changed)session.sourceState='changed';
   session.configFileState=state(session.parameterFile);if(session.configFileState==='available'&&session.parameterFile?.changed)session.configFileState='changed-externally';
   session.binaryState=state(session.executable);session.refreshedAt=new Date().toISOString();
-  if(build){result.host.capabilities.build=(await build.validate()).configured;await build.refreshFreshness();}if(preview)result.host.capabilities.preview=(await preview.readiness()).ready;result={host:result.host,session};return structuredClone(result);
+  await refreshCapabilities();
+  result={host:result.host,session};
+  return structuredClone(result);
  }
  let queue:Promise<unknown>=Promise.resolve();
  function serial<T>(operation:()=>Promise<T>):Promise<T>{const next=queue.then(operation);queue=next.catch(()=>undefined);return next;}

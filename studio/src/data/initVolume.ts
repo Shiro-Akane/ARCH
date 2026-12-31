@@ -214,6 +214,13 @@ export function traceInitRay(geometry: VolumeGeometry, view: VolumeView, u: numb
 }
 
 export type PickMode = 'maximum' | 'threshold' | 'manual';
+/** Fraction along the clipped chord. The display marker and the native
+ * point query must refer to the same depth, even within a single bin.
+ */
+export function probeDepth(bin: RaySegment, length: number, mode: PickMode, depth: number) {
+    return mode === 'manual' ? depth : (bin.start + bin.end) / (2 * length);
+}
+
 export function pickInitSample(segments: RaySegment[], field: VolumeField, display: VolumeDisplay,
     mode: PickMode, threshold: number, depth: number) {
     if (!segments.length) return;

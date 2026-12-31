@@ -1,4 +1,3 @@
-import type {WindowsHostTools} from './hostProcess.ts';
 /**
  * Route loopback HTTP requests to the selected project's existing service owners.
  * Validate origin/desktop token, method and bounded typed body before dispatch;
@@ -6,10 +5,13 @@ import type {WindowsHostTools} from './hostProcess.ts';
  * are rejected here, while Core owns physics and each controller owns child
  * process/resource lifetime. A disconnected Plotfile response cancels its reader.
  */
+import type { WindowsHostTools } from './hostProcess.ts';
 import { encodeVolume } from '../src/host/plotfileVolume.ts';
-import { readProjectPlotfileVolume } from './projectPlotfileMetadata.ts';
 import { stringifyPlotfile } from './plotfileJson.ts';
-import { readProjectPlotfileMetadata, readProjectPlotfileFieldSlice, readProjectPlotfileOverview, readProjectPlotfilePoint } from './projectPlotfileMetadata.ts';
+import {
+    readProjectPlotfileMetadata, readProjectPlotfileFieldSlice, readProjectPlotfileOverview,
+    readProjectPlotfilePoint, readProjectPlotfileVolume,
+} from './projectPlotfileMetadata.ts';
 import { PlotfileReadError } from './isolatedPlotfileMetadata.ts';
 import type { RunController } from './runController.ts';
 import type { ConfirmRunRequest } from './runPreparation.ts';
@@ -27,7 +29,7 @@ import { PROTOCOL_VERSION } from '../src/host/contracts.ts';
 import type { OpenConfigRequest, ConfigReadResponse, SaveConfigRequest, SaveConfigAsRequest, ConfigWriteResponse } from '../src/host/contracts.ts';
 import { ConfigError } from './config.ts';
 import { createServer } from 'node:http';
-import type { Server } from 'node:http';
+import type { Server, ServerResponse } from 'node:http';
 import type { ProjectSnapshot } from '../src/host/contracts.ts';
 export interface ProjectReader {
     /** Trusted module-only context; never serialized into the snapshot or accepted from HTTP. */
@@ -47,6 +49,72 @@ export interface ProjectReader {
     snapshot(): ProjectSnapshot;
     refresh(): Promise<ProjectSnapshot>;
 }
+
+// All five reads use the same Host authority and bounded POST body. A missing
+// path is an unknown route and must never fall through to another kind of read.
+const plotfileReads = [
+    ['/api/plotfile/audit-metadata', readProjectPlotfileMetadata],
+    ['/api/plotfile/audit-slice', readProjectPlotfileFieldSlice],
+    ['/api/plotfile/audit-overview', readProjectPlotfileOverview],
+    ['/api/plotfile/audit-point', readProjectPlotfilePoint],
+    ['/api/plotfile/audit-volume', readProjectPlotfileVolume],
+] as const;
+
+const fixedRoutes = new Set([
+    '/api/runs', '/api/run', '/api/run/prepare', '/api/configure', '/api/configure/status',
+    '/api/cases', '/api/workflow', '/api/workflow/status', '/api/configuration/schema',
+    '/api/configuration/inspect', '/api/preview', '/api/preview/status', '/api/source',
+    '/api/build', '/api/build/profile', '/api/build/status',
+    '/api/config/open', '/api/config/save', '/api/config/save-as', '/api/config',
+    '/api/health', '/api/host', '/api/project', '/api/project/files', '/api/project/refresh',
+]);
+
+function sendJson(res: ServerResponse, status: number, encoded: string) {
+    res.writeHead(status, {
+        'Content-Type': 'application/json', 'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+    });
+    res.end(encoded);
+}
+
+async function replyToPlotfile(
+    reader: ProjectReader, read: (typeof plotfileReads)[number][1],
+    data: unknown, res: ServerResponse,
+) {
+    const {session: {projectId}, host: {projectRoot: root}} = reader.snapshot();
+    const controller = new AbortController();
+    const cancel = () => {
+        if (!res.writableEnded) controller.abort();
+    };
+    res.once('close', cancel);
+    try {
+        const result = await read(root, projectId, data, controller.signal, reader.nativeTools?.());
+        const current = reader.snapshot();
+        if (current.session.projectId !== projectId || current.host.projectRoot !== root)
+            throw new ConfigError('changed-externally', 'Project session changed during Plotfile audit.');
+        if (res.destroyed) return;
+
+        if ('volume' in result) {
+            const {volume, ...header} = result;
+            const packet = encodeVolume({...header, info: volume.info}, volume.values);
+            res.writeHead(200, {
+                'Content-Type': 'application/octet-stream', 'Content-Length': packet.length,
+                'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+            });
+            res.end(packet);
+        } else {
+            sendJson(res, 200, stringifyPlotfile(result));
+        }
+    } catch (error) {
+        if (res.destroyed) return;
+        if (error instanceof PlotfileReadError || error instanceof ConfigError) throw error;
+        const message = error instanceof Error ? error.message : 'Plotfile audit failed.';
+        throw new ConfigError('read-error', message.slice(0, 1024));
+    } finally {
+        res.removeListener('close', cancel);
+    }
+}
+
 export function createHostServer(reader: ProjectReader, origin: string, desktop?: {
     token: string;
     readOnly?: boolean;
@@ -59,7 +127,7 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
     if (allowed.protocol !== 'http:' || allowed.hostname !== '127.0.0.1' || allowed.origin !== origin)
         throw new Error('UI origin must be an exact http://127.0.0.1:PORT origin');
     return createServer(async (req, res) => {
-        const send = (status: number, value: unknown, plotfile = false) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(plotfile ? stringifyPlotfile(value) : JSON.stringify(value)); };
+        const send = (status: number, value: unknown) => sendJson(res, status, JSON.stringify(value));
         if (desktop && req.headers['x-arch-desktop-token'] !== desktop.token) {
             send(403, { error: 'Desktop ownership rejected' });
             return;
@@ -85,8 +153,7 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
             return;
         }
         const previewCancel = /^\/api\/preview\/([a-f0-9-]{36})\/cancel$/.exec(req.url ?? '');
-        const volumeQuery = req.url === '/api/plotfile/audit-volume';
-        const plotfileAudit = volumeQuery || req.url === '/api/plotfile/audit-metadata' || req.url === '/api/plotfile/audit-slice' || req.url === '/api/plotfile/audit-overview' || req.url === '/api/plotfile/audit-point';
+        const readPlotfile = plotfileReads.find(([url]) => url === req.url)?.[1];
         const previewStart = req.url === '/api/preview';
         const workflowStart = req.url === '/api/workflow';
         const workflowCancel = /^\/api\/workflow\/([a-f0-9-]{36})\/cancel$/.exec(req.url ?? '');
@@ -101,8 +168,8 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
         const inspectConfig = req.url === '/api/configuration/inspect';
         const configureOperation = /^\/api\/configure\/([a-f0-9-]{36})\/(events|cancel)$/.exec(req.url ?? '');
         const eventMatch = /^\/api\/build\/([a-f0-9-]{36})\/events$/.exec(req.url ?? '');
-        const routes = ['/api/plotfile/audit-volume', '/api/plotfile/audit-point', '/api/plotfile/audit-overview', '/api/plotfile/audit-metadata', '/api/plotfile/audit-slice', '/api/runs', '/api/run', '/api/run/prepare', '/api/configure', '/api/configure/status', '/api/cases', '/api/workflow', '/api/workflow/status', '/api/configuration/schema', '/api/configuration/inspect', '/api/preview', '/api/preview/status', '/api/source', '/api/build', '/api/build/profile', '/api/build/status', '/api/config/open', '/api/config/save', '/api/config/save-as', '/api/config', '/api/health', '/api/host', '/api/project', '/api/project/files', '/api/project/refresh'];
-        if (!routes.includes(req.url ?? '') && !eventMatch && !configureOperation && !previewCancel && !workflowCancel && !runOperation) {
+        if (!readPlotfile && !fixedRoutes.has(req.url ?? '') && !eventMatch && !configureOperation &&
+            !previewCancel && !workflowCancel && !runOperation) {
             send(404, { error: 'Unknown endpoint' });
             return;
         }
@@ -125,13 +192,18 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
         const configureRequest = req.url === '/api/configure';
         const openConfig = req.url === '/api/config/open';
         const write = req.url === '/api/config/save' || req.url === '/api/config/save-as';
-        if (req.method !== (plotfileAudit || runStart || runOperation?.[2] === '/stop' || prepareRun || refresh || openConfig || write || buildRequest || configureRequest || configureOperation?.[2] === 'cancel' || previewStart || inspectConfig || previewCancel || workflowStart || workflowCancel ? 'POST' : 'GET')) {
+        const acceptsBody = Boolean(readPlotfile || runStart || prepareRun || openConfig || write ||
+            buildRequest || configureRequest || previewStart || inspectConfig || workflowStart);
+        const post = acceptsBody || refresh || runOperation?.[2] === '/stop' ||
+            configureOperation?.[2] === 'cancel' || previewCancel || workflowCancel;
+        if (req.method !== (post ? 'POST' : 'GET')) {
             send(405, { error: 'Method not allowed' });
             return;
         }
         // Status endpoints are argument-free; typed operations below have their
         // own body schemas. Reject an unexpected body rather than ignoring it.
-        if (!plotfileAudit && !runStart && !prepareRun && !openConfig && !write && !buildRequest && !configureRequest && !previewStart && !inspectConfig && !workflowStart && (req.headers['transfer-encoding'] || (req.headers['content-length'] && req.headers['content-length'] !== '0'))) {
+        if (!acceptsBody && (req.headers['transfer-encoding'] ||
+            (req.headers['content-length'] && req.headers['content-length'] !== '0'))) {
             req.resume();
             send(400, { error: 'Request bodies are forbidden' });
             return;
@@ -230,7 +302,7 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
                 send(200, configureSnapshot());
                 return;
             }
-            if (plotfileAudit || runStart || prepareRun || openConfig || write || buildRequest || configureRequest || previewStart || inspectConfig || workflowStart) {
+            if (acceptsBody) {
                 if (write && (!reader.snapshot().host.capabilities.writeConfig || !reader.saveConfig || !reader.saveConfigAs)) {
                     send(403, { error: { code: 'write-failed', message: 'This host does not support configuration writes.' } });
                     return;
@@ -272,42 +344,8 @@ export function createHostServer(reader: ProjectReader, origin: string, desktop?
                     throw new BuildError('Run preparation is active; wait before other project operations.', 409);
                 if (reader.configure?.isActive())
                     throw new BuildError('Configure is active; wait before other project operations.', 409);
-                if (plotfileAudit) {
-                    const snapshot = reader.snapshot(), projectId = snapshot.session.projectId, root = snapshot.host.projectRoot;
-                    const controller = new AbortController(), cancel = () => { if (!res.writableEnded)
-                        controller.abort(); };
-                    res.once('close', cancel);
-                    try {
-                        const result = await (volumeQuery
-                            ? readProjectPlotfileVolume(root, projectId, data, controller.signal, reader.nativeTools?.())
-                            : req.url === '/api/plotfile/audit-metadata'
-                            ? readProjectPlotfileMetadata(root, projectId, data, controller.signal, reader.nativeTools?.())
-                            : req.url === '/api/plotfile/audit-point' ? readProjectPlotfilePoint(root, projectId, data, controller.signal, reader.nativeTools?.()) : req.url === '/api/plotfile/audit-overview' ? readProjectPlotfileOverview(root, projectId, data, controller.signal, reader.nativeTools?.()) : readProjectPlotfileFieldSlice(root, projectId, data, controller.signal, reader.nativeTools?.()));
-                        const current = reader.snapshot();
-                        if (current.session.projectId !== projectId || current.host.projectRoot !== root)
-                            throw new ConfigError('changed-externally', 'Project session changed during Plotfile audit.');
-                        if (res.destroyed) return;
-                        if ('volume' in result) {
-                            const { volume, ...header } = result;
-                            const packet = encodeVolume({ ...header, info: volume.info }, volume.values);
-                            res.writeHead(200, { 'Content-Type': 'application/octet-stream',
-                                'Content-Length': packet.length, 'Cache-Control': 'no-store',
-                                'X-Content-Type-Options': 'nosniff' });
-                            res.end(packet);
-                        } else send(200, result, true);
-                    }
-                    catch (error) {
-                        if (res.destroyed)
-                            return;
-                        if (error instanceof PlotfileReadError)
-                            throw error;
-                        if (error instanceof ConfigError)
-                            throw error;
-                        throw new ConfigError('read-error', (error instanceof Error ? error.message : 'Plotfile audit failed.').slice(0, 1024));
-                    }
-                    finally {
-                        res.removeListener('close', cancel);
-                    }
+                if (readPlotfile) {
+                    await replyToPlotfile(reader, readPlotfile, data, res);
                     return;
                 }
                 if (openConfig) {

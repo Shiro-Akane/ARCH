@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { RealPreviewData, RealPreviewResult } from '../src/host/previewContracts.ts';
 import { realInitSlice, realSampleCoordinates } from '../src/data/RealInitPreviewProvider.ts';
-import { displayVolume, initialCamera, pickInitSample, retainInitSample, traceInitRay, volumeEligible, volumeGeometry, volumeView } from '../src/data/initVolume.ts';
+import { displayVolume, initialCamera, pickInitSample, probeDepth, retainInitSample, traceInitRay, volumeEligible, volumeGeometry, volumeView } from '../src/data/initVolume.ts';
 import { createRaycaster, shadeRay } from '../src/components/Preview/volumeRaycaster.ts';
 
 function fixture(nx = 4, ny = 3, nz = 2, lengths = [8, 3, 4]) {
@@ -123,6 +123,23 @@ test('right, up and depth map into x1-fastest samples on a non-cubic physical bo
     assert.deepEqual(traceInitRay(geometry,top,0.5,0.5).map(s=>s.index),[18,6]);
     const clipped = volumeView(geometry,{...front,clipAxis:1,clip:0.45},1.5);
     near(traceInitRay(geometry,clipped,0.5,0.5).at(-1)!.end,1.35);
+});
+
+test('manual depth preserves endpoints and sub-bin positions on the clipped chord', () => {
+    const data = fixture(), field = data.fields[0];
+    const geometry = volumeGeometry(data);
+    const view = volumeView(geometry,{...front,clipAxis:1,clip:0.5},1.5);
+    const ray = traceInitRay(geometry,view,0.5,0.3);
+    const length = ray.at(-1)!.end;
+    assert.equal(length,1.5);
+    const display = displayVolume(field,false);
+    for (const depth of [0,0.03,0.7,1]) {
+        const bin = pickInitSample(ray,field,display,'manual',0,depth)!;
+        assert.equal(probeDepth(bin,length,'manual',depth),depth);
+    }
+    const last = ray.at(-1)!;
+    assert.equal(probeDepth(last,length,'maximum',0),1.25/1.5);
+    assert.equal(probeDepth(last,length,'threshold',1),1.25/1.5);
 });
 
 test('raw maximum survives fixed-scale saturation and float texture ties on all three slices', () => {

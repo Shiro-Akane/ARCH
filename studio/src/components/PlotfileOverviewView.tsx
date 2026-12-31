@@ -6,15 +6,10 @@ import type {PointerEvent as ReactPointerEvent} from 'react';
 import type {AuditResponse} from '../host/plotfileAudit';
 import {finitePlotRange,linePlotRange,panNativeSpatialView,plotFraction,plotValue,zoomNativeSpatialView} from '../data/nativePlotView';
 import type {PlotfileDomain} from '../host/plotfileOverview';
-import type {PlotView} from '../data/nativePlotView';
+import {plotFrame as frame, pointerFractions, type PlotView} from '../data/nativePlotView';
+import {PlotfileAxes} from './PlotfileAxes';
 import {plotColor} from '../data/plotColors';
 
-const frame={left:72,top:20,width:790,height:290};
-function fraction(e:{clientX:number;clientY:number},svg:SVGSVGElement){
- const b=svg.getBoundingClientRect();
- return {x:((e.clientX-b.left)/b.width*900-frame.left)/frame.width,
-  y:1-((e.clientY-b.top)/b.height*370-frame.top)/frame.height};
-}
 export function PlotfileOverviewView(props:{samples:AuditResponse;disabled:boolean;onInspect:(index:number)=>void;onPoint:(point:number[])=>void;fullSamples?:AuditResponse;onRefine?:(viewport:PlotfileDomain)=>void;onFitFull?:()=>void;onViewChange?:()=>void}){
  const o=props.samples.audit.overview;if(!o)return null;
  return <Overview key={[props.samples.audit.file.sha256,o.field,o.width,o.height].join(':')} {...props}/>;
@@ -36,7 +31,7 @@ function Overview({samples,disabled,onInspect,onPoint,fullSamples,onRefine,onFit
  useEffect(()=>{
   const svg=svgRef.current;if(!svg)return;
   function wheel(e:WheelEvent){
-   const f=fraction(e,svg!);if(f.x<0||f.x>1||f.y<0||f.y>1)return;
+   const f=pointerFractions(e,svg!.getBoundingClientRect());if(f.x<0||f.x>1||f.y<0||f.y>1)return;
    e.preventDefault();onViewChange?.();setView(v=>zoomNativeSpatialView(v,o.dimension,e.deltaY>0?1.15:1/1.15,f.x,f.y));
   }
   svg.addEventListener('wheel',wheel,{passive:false});
@@ -50,20 +45,20 @@ function Overview({samples,disabled,onInspect,onPoint,fullSamples,onRefine,onFit
   setChosen(pixel);onInspect(index);
  }
  function down(e:ReactPointerEvent<SVGSVGElement>){
-  if(e.button!==0)return;const f=fraction(e,e.currentTarget);
+  if(e.button!==0)return;const f=pointerFractions(e,e.currentTarget.getBoundingClientRect());
   if(f.x<0||f.x>1||f.y<0||f.y>1)return;
   onViewChange?.();e.currentTarget.setPointerCapture(e.pointerId);
   drag.current={...f,clientX:e.clientX,clientY:e.clientY,view};
  }
  function move(e:ReactPointerEvent<SVGSVGElement>){
-  const d=drag.current;if(!d)return;const f=fraction(e,e.currentTarget);
+  const d=drag.current;if(!d)return;const f=pointerFractions(e,e.currentTarget.getBoundingClientRect());
   onViewChange?.();setView(panNativeSpatialView(d.view,o.dimension,f.x-d.x,f.y-d.y));
  }
  function up(e:ReactPointerEvent<SVGSVGElement>){
   const d=drag.current;drag.current=null;if(!d)return;
   if(e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);
   if(Math.hypot(e.clientX-d.clientX,e.clientY-d.clientY)>3)return;
-  setView(d.view);const f=fraction(e,e.currentTarget);
+  setView(d.view);const f=pointerFractions(e,e.currentTarget.getBoundingClientRect());
   if(f.x<0||f.x>1||f.y<0||f.y>1)return;
   const x=plotValue(f.x,d.view.x),y=plotValue(f.y,d.view.y);
   const i=Math.floor((x-o.domain.x[0])/dx),j=o.dimension===2?Math.floor((y-o.domain.y[0])/dy):0;
@@ -89,8 +84,8 @@ function Overview({samples,disabled,onInspect,onPoint,fullSamples,onRefine,onFit
   <button onClick={()=>{onViewChange?.();setView(fullView);onFitFull?.();}}>Fit full domain · LOD</button>
   {onRefine&&<button disabled={disabled} onClick={()=>onRefine({x:[...view.x],y:o.dimension===2?[...view.y]:[0,1]})}>Read finer current viewport · scans leaves</button>}
   {o.values.some(v=>v===null)&&<p role="alert">Magenta pixels / 1D gaps mean empty, nonfinite or overflowed display reduction; raw Inspector remains available.</p>}
-  <svg ref={svgRef} viewBox="0 0 900 370" preserveAspectRatio="none" aria-label="Global Plotfile LOD plot"
-   style={{width:'100%',height:370,touchAction:'none',background:'#14232c'}}
+  <svg ref={svgRef} viewBox={'0 0 '+frame.svgWidth+' '+frame.svgHeight} preserveAspectRatio="none" aria-label="Global Plotfile LOD plot"
+   style={{width:'100%',height:frame.svgHeight,touchAction:'none',background:'#14232c'}}
    onPointerDown={down} onPointerMove={move} onPointerUp={up}
    onPointerCancel={()=>{const d=drag.current;drag.current=null;if(d){onViewChange?.();setView(d.view);}}}>
    <defs><clipPath id={clipId}><rect x={frame.left} y={frame.top} width={frame.width} height={frame.height}/></clipPath></defs>
@@ -118,12 +113,11 @@ function Overview({samples,disabled,onInspect,onPoint,fullSamples,onRefine,onFit
      fill="none" stroke={selectedBlock===b.index?'#fff':'hsl('+((b.level*67)%360)+',90%,70%)'} strokeWidth={selectedBlock===b.index?3:1.2}/>
     )}
    </g>}
-   {[0,.25,.5,.75,1].map(f=><g key={f} fill="#d5e2eb" fontSize="11">
-    <text x={frame.left+f*frame.width} y={335} textAnchor="middle">{plotValue(f,view.x).toPrecision(4)}</text>
-    <text x={65} y={frame.top+(1-f)*frame.height+4} textAnchor="end">{plotValue(f,view.y).toPrecision(4)}</text>
-   </g>)}
-   <text x={460} y={363} textAnchor="middle" fill="#d5e2eb">{samples.audit.candidateNativeGrid?.axes?.[0]??'x1'} · {coordinateUnit}</text>
-   <text x={16} y={165} transform="rotate(-90 16 165)" textAnchor="middle" fill="#d5e2eb">{o.dimension===2?(samples.audit.candidateNativeGrid?.axes?.[1]??'x2')+' · '+coordinateUnit:o.field+' · display mean · '+unit}</text>
+   <PlotfileAxes view={view}
+    horizontal={(samples.audit.candidateNativeGrid?.axes?.[0]??'x1')+' · '+coordinateUnit}
+    vertical={o.dimension===2
+     ? (samples.audit.candidateNativeGrid?.axes?.[1]??'x2')+' · '+coordinateUnit
+     : o.field+' · display mean · '+unit}/>
   </svg>
   {o.dimension===2&&range&&<p>Viridis display means: {range[0]} → {range[1]} · {unit}.</p>}
   {leaves&&<details><summary>Native leaf block Inspector</summary>

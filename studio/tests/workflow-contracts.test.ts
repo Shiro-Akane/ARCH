@@ -32,6 +32,14 @@ test('mesh geometry and counts reject corrupted hierarchy without mutating origi
   const v=example('sod-mesh.json').data;mutate(v);assert.throws(()=>validateMesh(v,'ok'));
  }
 });
+test('resource estimates preserve optional SRHD heat array bytes and reject malformed counts',()=>{
+ const base=example('sod-resources.json').data;
+ assert.equal(validateResources(base).srHeatBytesPerBlock,undefined);
+ for(const n of [0,384])
+  assert.equal(validateResources({...base,srHeatBytesPerBlock:n}).srHeatBytesPerBlock,n);
+ for(const n of [null,-1,1.5,Infinity,NaN,'384',Number.MAX_SAFE_INTEGER+1])
+  assert.throws(()=>validateResources({...base,srHeatBytesPerBlock:n}),/heat flux storage/);
+});
 test('resource overflow is null/unknown, not zero; unsafe int64 remains visibly approximate-capable',()=>{
  const v=example('sod-resources.json').data;
  v.levels[0].overflow=true;v.levels[0].baseStateBytes=null;

@@ -134,7 +134,7 @@ For a 3D Cartesian **Real IC** preview, select density, pressure, temperature, t
 
 Drag to rotate the orthographic view. **Clip** selects an axis and **Keep** retains the indicated fraction from its lower end. Use **Fixed range** to compare previews on the same scale. **Log** masks nonpositive values. **Maximum intensity** projects the largest visible sample on each ray. **Opacity** blends samples from near to far using the path length through each bin. At full scale the slider specifies opacity over 1/32 of the longest side. These are display settings only. They do not model emission, absorption or light propagation.
 
-Click the image or press Enter with the view focused to inspect the central ray. Choose the raw maximum, first sample reaching the display threshold or a manual depth. The trace reports distances from the clipped entry point. **Slice X/Y/Z** opens the chosen sample's plane and the Inspector reads its original FP64 value. **Previous** marks a retained preview. If WebGL2 is unavailable or the graphics context is lost, choose **Render on CPU**. It draws a 288 × 192 image in short batches using the same camera, scalar bins and ray paths as the inspector. This changes only the display. Slices and raw numerical readouts remain available. **Retry WebGL2** checks graphics support again.
+Click the image or press Enter with the view focused to inspect the central ray. Choose the raw maximum, first sample reaching the display threshold or a manual depth. The trace reports distances from the clipped entry point. The white line marks the selected depth. A manual depth can lie anywhere within a bin. **Slice X/Y/Z** opens the chosen sample's plane and the Inspector reads its original FP64 value. **Previous** marks a retained preview. If WebGL2 is unavailable or the graphics context is lost, choose **Render on CPU**. It draws a 288 × 192 image in short batches using the same camera, scalar bins and ray paths as the inspector. This changes only the display. Slices and raw numerical readouts remain available. **Retry WebGL2** checks graphics support again.
 
 ## Load a Plotfile
 
@@ -167,6 +167,8 @@ Both panels show Sedov pressure at zero time. Check the position and extent of t
 ### Track the selected Run
 
 Choose **View Plotfiles** in the Run bar or **Saved run history**. **Pause tracking** holds the verified frame. Select another **Publication** to inspect it, or **Follow latest** to resume. Closing the viewer or cancelling a read leaves the calculation running. A restart has its own history. Fast output can skip intermediate frames. The viewer reports skipped indices and keeps the first notice plus the newest 31. For missing notices, **Rescan outputs** finds candidates in the Run's output locations. **Verify file** checks the embedded Run identity. The scan reports when it reaches its limits. Open files from older executables manually under **Workspace → Plotfile**.
+
+Check the displayed frame, time and model before inspecting a stored cell. The curve shows display means. The point inspector reads the original cell value.
 
 For periodic output, set `plt_dt` or `plt_dstep` to a positive value. For a missing scalar, add it to `plt_variables` on the next run. The project reader accepts files up to 64 MiB. 3D volumes allow up to 8,192 leaf blocks, 524,288 cells and 64³ display bins. For larger data, reduce the set of output fields or use an external analysis tool.
 

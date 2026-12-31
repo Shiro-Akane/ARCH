@@ -42,7 +42,14 @@ test('real Host metadata and bounded slice audits retain unknown science state a
 test('audit HTTP boundary rejects methods, origins, protocol, arbitrary execution and paths',async()=>{
  await withHost(async(base)=>{
   const route=base+'/api/plotfile/audit-metadata',request={projectId:'session',relativePath:'result.h5'};
-  assert.equal((await fetch(route,{headers})).status,405);
+  for(const kind of ['metadata','slice','overview','point','volume']){
+   const url=base+'/api/plotfile/audit-'+kind;
+   assert.equal((await fetch(url,{headers})).status,405);
+   assert.equal((await fetch(url,{method:'POST',headers,body:'{}'})).status,400);
+  }
+  for(const suffix of ['-other','?kind=volume','/']){
+   assert.equal((await fetch(route+suffix,{method:'POST',headers,body:'{}'})).status,404);
+  }
   assert.equal((await fetch(route,{method:'POST',headers:{...headers,Origin:'http://evil.example'},body:JSON.stringify(request)})).status,403);
   assert.equal((await fetch(route,{method:'POST',headers:{...headers,'X-ARCH-Protocol':'old'},body:JSON.stringify(request)})).status,426);
   for(const invalid of [{...request,program:'sh'},{...request,env:{}},{...request,relativePath:'../result.h5'},{...request,projectId:'other'}])

@@ -15,7 +15,21 @@ export interface DiscoveryResponse extends ConfigurationBuildScope {
  amr:{cases:string[];geometries:string[];defaultMaxBlocks:number;defaultMemoryMiB:number}|null;
 }
 export interface ResourceLevel {level:number;fullDomainLeafBlocks:number|null;activeCells:number|null;baseStateBytes:number|null;stateBytesIncludingSpecies:number|null;overflow:boolean}
-export interface ResourceEstimate {version:'1';dimension:number;levels:ResourceLevel[];poolPreallocatedBaseBytes:number|null;configuredPoolCapacity:number;advisoryOnly:true;assumption:string;scope:string;excludes:string[];oomPrediction:'not-provided';speciesCount:number|null}
+export interface ResourceEstimate {
+ version:'1';
+ dimension:number;
+ levels:ResourceLevel[];
+ poolPreallocatedBaseBytes:number|null;
+ configuredPoolCapacity:number;
+ /** Array bytes already included in each block. Older Core responses omit this field. */
+ srHeatBytesPerBlock?:number;
+ advisoryOnly:true;
+ assumption:string;
+ scope:string;
+ excludes:string[];
+ oomPrediction:'not-provided';
+ speciesCount:number|null;
+}
 export interface AmrLeaf {logicalKey:string;level:number;logicalIndex:number[];lower:number[];upper:number[];cellShape:number[];cellSpacing:number[]}
 export interface AmrMesh {
  version:'1';kind:'amr-leaf-mesh';dimension:1|2|3;geometry:'cartesian'|'spherical'|'cylindrical';unit:string|null;

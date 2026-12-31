@@ -35,6 +35,8 @@ export function validateResources(value:unknown):ResourceEstimate{
  // Core int64 counts can exceed JavaScript exact integer precision; UI marks these approximate.
  const count=(x:unknown)=>x===null||integer(x,0,Number.MAX_VALUE);
  if(!count(value.poolPreallocatedBaseBytes)||!integer(value.configuredPoolCapacity,0,Number.MAX_VALUE)||!count(value.speciesCount))invalid('Invalid resource count.');
+ if(value.srHeatBytesPerBlock!==undefined&&!integer(value.srHeatBytesPerBlock))
+  invalid('Invalid SRHD heat flux storage per block.');
  let previous=-1;
  for(const l of value.levels){
   if(!record(l)||!integer(l.level,0,127)||l.level<=previous||typeof l.overflow!=='boolean'||!['fullDomainLeafBlocks','activeCells','baseStateBytes','stateBytesIncludingSpecies'].every(k=>count(l[k])))invalid('Invalid resource level.');

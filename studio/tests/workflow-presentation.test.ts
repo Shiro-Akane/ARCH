@@ -11,6 +11,19 @@ async function providers(child:Parameters<typeof createElement>[0],props:object=
  return createElement(Build,null,createElement(Core,null,createElement(child,props)));
 }
 
+test('resource totals show the included SRHD heat storage only when present',async()=>{
+ const Table=await component('components/Workflow/ResourceTable.tsx','ResourceTable');
+ const state={levels:[],scope:'Host',assumption:'Full grid',excludes:[],speciesCount:0,
+  configuredPoolCapacity:4,poolPreallocatedBaseBytes:19968};
+ const render=(data:object)=>renderToStaticMarkup(createElement(Table,{data}));
+ assert.doesNotMatch(render(state),/heat flux/);
+ assert.doesNotMatch(render({...state,srHeatBytesPerBlock:0}),/heat flux/);
+ const included=render({...state,srHeatBytesPerBlock:384});
+ assert.match(included,/totals include 384 bytes per block/);
+ assert.ok(included.includes(state.poolPreallocatedBaseBytes.toLocaleString()));
+ assert.match(included,/CUDA allocations depend on the run/);
+});
+
 test('workflow presents every primary action once in one ordered action group',async()=>{
  const Bar=await component('components/WorkflowBar.tsx','WorkflowBar');
  const html=renderToStaticMarkup(await providers(Bar));

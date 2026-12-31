@@ -6,6 +6,26 @@
 import type {NativePlotCells,RawPlotNumber} from '../host/plotfileAudit.ts';
 
 export type PlotView={x:[number,number];y:[number,number]};
+
+// Reserve the left margin for a vertical title and signed scientific ticks.
+// The same rectangle must drive both cell placement and pointer inversion.
+export const plotFrame = {
+  svgWidth: 900, svgHeight: 370,
+  left: 116, top: 20, width: 736, height: 290,
+} as const;
+
+export function pointerFractions(
+  point: {clientX: number; clientY: number},
+  bounds: {left: number; top: number; width: number; height: number},
+) {
+  const x = (point.clientX - bounds.left) / bounds.width * plotFrame.svgWidth;
+  const y = (point.clientY - bounds.top) / bounds.height * plotFrame.svgHeight;
+  return {
+    x: (x - plotFrame.left) / plotFrame.width,
+    y: 1 - (y - plotFrame.top) / plotFrame.height,
+  };
+}
+
 export function finitePlotRange(values:RawPlotNumber[]):[number,number]|null {
  const finite=values.filter((v):v is number=>typeof v==='number'&&Number.isFinite(v));
  if(!finite.length)return null;
