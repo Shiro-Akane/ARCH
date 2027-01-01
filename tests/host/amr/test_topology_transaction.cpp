@@ -529,6 +529,49 @@ void test_morton_lookup_limits()
            "out-of-range Morton lookup aliased an active block");
 }
 
+void test_finest_volume_partition()
+{
+    // Cover 2^60 finest cells using 32^3 roots and a graded refinement
+    // down one corner. A single missing L15 cell must remain detectable.
+    auto config = regrid_config(0.1, 3);
+    constexpr int depth = amr::kMaxRefinementLevel;
+    constexpr int roots = 32;
+    config.amr.lrefinemax = depth;
+    config.grid.nblockx1 = config.grid.nblockx2 = config.grid.nblockx3 = roots;
+    std::vector<int> levels;
+    std::vector<std::uint32_t> x, y, z;
+    const auto add = [&](int level, int i, int j, int k) {
+        levels.push_back(level);
+        x.push_back(i);
+        y.push_back(j);
+        z.push_back(k);
+    };
+    for (int level = 0; level <= depth; ++level) {
+        const int size = level == 0 ? roots : 2;
+        for (int k = 0; k < size; ++k)
+            for (int j = 0; j < size; ++j)
+                for (int i = 0; i < size; ++i)
+                    if (i || j || k) add(level, i, j, k);
+    }
+    const auto validate = [&] { amr::AmrTree::ValidateLeafTopology(config, levels, x, y, z); };
+    const auto rejected_for = [&](const std::string& reason) {
+        try {
+            validate();
+        } catch (const std::invalid_argument& error) {
+            return std::string(error.what()).find(reason) != std::string::npos;
+        }
+        return false;
+    };
+    expect(rejected_for("does not partition"), "missed a hole of one finest cell");
+    add(depth, 0, 0, 0);
+    validate();
+    ++config.grid.nblockx1;
+    expect(rejected_for("Morton coordinate range"), "missed an out-of-range root extent");
+    --config.grid.nblockx1;
+    add(depth - 1, 0, 0, 0);
+    expect(rejected_for("overlapping octants"), "missed an overlapping parent and children");
+}
+
 void test_leaf_load_failure_rollback()
 {
     auto original = regrid_config(0.1);
@@ -861,6 +904,7 @@ int main()
         test_device_migration_metadata_rollback();
         test_prepared_regrid_commit_and_abort();
         test_morton_lookup_limits();
+        test_finest_volume_partition();
         test_leaf_load_failure_rollback();
         test_staged_allocation_failure_rollback();
         test_identity_and_residency_rollback();

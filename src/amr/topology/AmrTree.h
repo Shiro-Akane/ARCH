@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <exception>
 #include <functional>
@@ -388,8 +389,11 @@ public:
             }
         }
 
-        // Reject ancestor-descendant overlap and verify exact domain volume partition.
-        unsigned __int128 finest_units = 0;
+        // Each finest axis has at most 2^20 positions. Unique in-domain
+        // leaves are disjoint once we exclude ancestors before adding each
+        // volume, so even a full 3D partition needs at most 2^60 units.
+        static_assert(3 * std::bit_width(kMortonCoordinateMask) < std::numeric_limits<uint64_t>::digits);
+        uint64_t finest_units = 0;
         for (size_t i = 0; i < count; ++i) {
             const int lv = levels[i];
             for (int anc = 0; anc < lv; ++anc) {
@@ -403,13 +407,10 @@ public:
                 }
             }
             const int scale_shift = dim * (max_level - lv);
-            finest_units += (static_cast<unsigned __int128>(1) << scale_shift);
+            finest_units += uint64_t{1} << scale_shift;
         }
-        const unsigned __int128 expected_units =
-            static_cast<unsigned __int128>(root_ext[0])
-            * static_cast<unsigned __int128>(root_ext[1])
-            * static_cast<unsigned __int128>(root_ext[2])
-            * (static_cast<unsigned __int128>(1) << (dim * max_level));
+        const uint64_t root_count = static_cast<uint64_t>(root_ext[0]) * root_ext[1] * root_ext[2];
+        const uint64_t expected_units = root_count << (dim * max_level);
         if (finest_units != expected_units) {
             throw std::invalid_argument("Checkpoint AMR leaf topology does not partition the root domain.");
         }
