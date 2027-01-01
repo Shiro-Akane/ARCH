@@ -17,6 +17,7 @@
 | 9b　Studio 与发布跟踪 | [模型显示、三维体绘制与受管文件](SrhdStudioAcceptance.zh-CN.md) |
 | 9c　Linux 预设与桌面包 | [四个预设、10 组实跑与 2 组编译图](SrhdIntegrationAcceptance.zh-CN.md)、[界面操作](SrhdStudioAcceptance.zh-CN.md) |
 | 9d　CPU 持续集成 | [同目录按需增编、测试清单与切换](SrhdIntegrationAcceptance.zh-CN.md#cpu-持续集成) |
+| 9w　Windows 原生验证 | [预设、分段编译、预览、运行包和跨系统对照](SrhdIntegrationAcceptance.zh-CN.md#windows-原生构建与启动) |
 | 集成复评　Studio | [构建检查、初态字段与原始选点](SrhdStudioAcceptance.zh-CN.md#按算例选择预览字段) |
 | 集成复评　求解器与构建 | [状态契约、预览依赖、数值与编译检查](SrhdReview.zh-CN.md) |
 
@@ -74,6 +75,6 @@
 
 ## 下一步的边界
 
-第 9 步还需复核 Windows 原生构建与启动。用同一主线基准复测牛顿路径、双模型运行和 NVCC 的按需编译。
+原生平台的构建与启动记录见第 9 步。最后按同一主线基准汇总牛顿路径、双模型运行和 NVCC 的按需编译。
 
 多维 SRHD、曲线坐标、组分扩散、黏性、引力、GRHD 与物理辐射输运需要各自的物理定义与验收。

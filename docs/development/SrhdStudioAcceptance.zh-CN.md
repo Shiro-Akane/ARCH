@@ -54,7 +54,7 @@
 
 1. [Studio](../../studio/host/previewRunner.ts)读取所选程序的 `modelCapabilities`。只有未提供该清单的旧程序依赖顶层的 Sod 一维声明。修订前仅 SRHD 程序的旧列表为空，Host 因缺少 Sod 拒绝所有预览。现在可直接从 SrWave 打开，空清单、错误的采样上限或未登记的算例仍会失败。
 2. [Core](../../src/api/preview/Preview.cpp)在运行时按方程输出字段，查询能力时按每个算例支持的已编译方程公布上限。BurnGradient 和 BurnOneZone 原先只公布 6 个字段，导致双模型 Host 拒收 SRHD 的两项横速。修订后，两个算例在仅牛顿时公布 6 项，在仅 SRHD 和双模型时公布 8 项。检查仍覆盖字段名、采样形状、字节上限与构建身份。
-3. 实测三种 Release 程序，在隔离的 Studio 测试工程中核对 14 个输入，初态预览数据与同程序直接调用 CLI 相同。再由实际 Linux Desktop 构建记录启动，分别验证仅 SRHD 的 SrWave、BurnGradient 以及双模型的 BurnGradient。双模型从牛顿切到 SRHD 再切回，字段数依次为 6、8、6，首尾数据相同，磁盘上的输入不变。这五次初态采样都在 CPU 上执行。两份程序均未重编 CUDA 单元。本次 Linux Studio 测试 529 项通过。
+3. 实测三种 Release 程序，在隔离的 Studio 测试工程中核对 14 个输入，初态预览数据与同程序直接调用 CLI 相同。再由实际 Linux Desktop 构建记录启动，分别验证仅 SRHD 的 SrWave、BurnGradient 以及双模型的 BurnGradient。双模型从牛顿切到 SRHD 再切回，字段数依次为 6、8、6，首尾数据相同，磁盘上的输入不变。这五次初态采样都在 CPU 上执行。两份程序均未重编 CUDA 单元。[预览字段复评](https://github.com/Shiro-Akane/ARCH/commit/9d87aab39ad685681069b0d9a84b13ad2ee4f426)在 Linux 通过 529 项 Studio 测试。
 
 ### 选点和原始读数
 
@@ -63,7 +63,7 @@
 - 五种 Plotfile 请求集中在[同一处理入口](../../studio/host/server.ts)。各自校验输入，共用项目身份复查和断线取消。三维标量数据继续按二进制返回。
 - 启用 SRHD 热传导时，[资源表](../../studio/src/components/Workflow/ResourceTable.tsx)注明每块已计入的三份热流数组。该估算不预测 CUDA 工作区峰值。旧 Core 未提供此字段时沿用原读数。
 
-复评在 Linux 通过类型检查、静态检查、打包构建和 528 项适用测试。Windows 专属测试另列。
+[选点复评](https://github.com/Shiro-Akane/ARCH/commit/c1e061e76e0f67452cccd6a73c28afc021e8f180)在 Linux 通过类型检查、静态检查、打包构建和 528 项适用测试。另见 [Windows 原生预览、WebGL2 与跨系统发布对照](SrhdIntegrationAcceptance.zh-CN.md#windows-原生构建与启动)。
 
 ## R3 如何跟踪一次运行
 
@@ -73,7 +73,7 @@
 
 ## 实测范围
 
-WSL Ubuntu 的六个构建按 NEWTONIAN、SRHD、BOTH 顺序，CPU 各通过 6、3、8 项，CUDA 各通过 6、3、8 项，共 34 项定向 CTest，无跳过。每个适用的求解器均用[发布测试](../../tests/api/inspection/test_plot_publication.py)核对改名后的完整文件及摘要，再以目标路径冲突触发失败，确认没有成功消息或临时文件残留。Studio 通过类型检查、静态检查及 Linux 平台 525 项测试。工具套件通过 689 项。
+WSL Ubuntu 的六个构建按 NEWTONIAN、SRHD、BOTH 顺序，CPU 各通过 6、3、8 项，CUDA 各通过 6、3、8 项，共 34 项定向 CTest，无跳过。每个适用的求解器均用[发布测试](../../tests/api/inspection/test_plot_publication.py)核对改名后的完整文件及摘要，再以目标路径冲突触发失败，确认没有成功消息或临时文件残留。此处记录第 9b 步交付时的结果。Studio 通过类型检查、静态检查及 Linux 平台 525 项测试。工具套件通过 689 项。后续[预览字段](#按算例选择预览字段)和[选点测试](#选点和原始读数)分别列出复评结果，各次测试有重叠。
 
 通过真实的 Studio 运行进程启动七个独立项目，再从第二个 Host 重读历史。SrWave 在 CPU 和 CUDA 各从初态推进并各续算一次。BurnGradient 在每个后端各跑牛顿和 SRHD 两组，输入只差 `hydro_model` 一行。Sedov 另跑一组三维 CPU。共 9 个独立任务和 23 个绘图文件。逐份用 h5py 重新核对文件字节数、散列、序号、两个运行标识、输入和实际后端，检查输出字段均为有限值。两次 SrWave 的续算终点与各自连续解逐位一致。四组 BurnGradient 都推进至 10⁻¹⁰ s。CPU 与 CUDA 按各自模型的固定标准比较，牛顿能量收支相对残差分别为 7.58 × 10⁻¹³、6.47 × 10⁻¹³。SRHD 的 ENUC 和 QHEAT 的归一化差分别为 2.81 × 10⁻¹²、1.32 × 10⁻¹⁴，组分最大绝对差为 1.02 × 10⁻²⁰。
 
