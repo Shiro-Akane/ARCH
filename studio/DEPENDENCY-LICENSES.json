@@ -1036,7 +1036,7 @@
   },
   {
     "package": "glob",
-    "version": "14.0.7",
+    "version": "15.0.20",
     "license": "BlueOak-1.0.0"
   },
   {
@@ -1270,11 +1270,6 @@
     "license": "BlueOak-1.0.0"
   },
   {
-    "package": "minipass",
-    "version": "7.1.3",
-    "license": "BlueOak-1.0.0"
-  },
-  {
     "package": "ms",
     "version": "2.1.3",
     "license": "MIT"
@@ -1341,12 +1336,7 @@
   },
   {
     "package": "path-scurry",
-    "version": "3.0.3",
-    "license": "BlueOak-1.0.0"
-  },
-  {
-    "package": "lru-cache",
-    "version": "11.5.4",
+    "version": "4.1.8",
     "license": "BlueOak-1.0.0"
   },
   {
