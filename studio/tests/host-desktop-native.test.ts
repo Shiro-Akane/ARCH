@@ -28,7 +28,7 @@ test('native desktop requires a trusted private tool context',{skip:!windows},as
  for(const windowsTools of [undefined,{...tools,program:'anything'}]){
   const child=spawnSync(process.execPath,[fileURLToPath(new URL('../host/desktop.ts',import.meta.url)),Buffer.from(JSON.stringify({...launch,windowsTools})).toString('base64url')],{encoding:'utf8',windowsHide:true,timeout:10000});
   assert.equal(child.status,1,child.stderr);
-  assert.match(child.stderr,windowsTools?/Invalid private Windows/:/Trusted Windows desktop tools/);
+  assert.match(child.stderr,windowsTools?/Invalid Windows tool configuration fields\./:/Trusted Windows desktop tools/);
  }
 });
 test('native unconfigured source keeps missing Build gate and one private tool context',{skip:!native},async t=>{

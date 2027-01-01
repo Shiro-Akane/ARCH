@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
 import {mkdtemp,mkdir,copyFile,writeFile,readFile,rm} from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -33,7 +35,8 @@ test('native terminal worker survives Host exit, excludes a second run and confi
  const controller=new RunController(preparing,{windowsTools:tools});
  const acceptedFile=path.join(root,'accepted.json');
  const launcher=path.join(root,'host.mjs');
- await writeFile(launcher,`import {RunController} from ${JSON.stringify(new URL('../host/runController.ts',import.meta.url).href)};\nimport {writeFile} from 'node:fs/promises';\nconst c=new RunController({root:${JSON.stringify(root)},projectId:'p',consume:async()=>(${JSON.stringify(confirmed)})},{windowsTools:${JSON.stringify(tools)}});\nconst accepted=await c.start({projectId:'p',planId:'fixture',confirmation:'run-saved-input-with-compiled-binary'});\nawait writeFile(${JSON.stringify(acceptedFile)},JSON.stringify(accepted));process.exit(0);\n`);
+ const confirmation=()=>({projectId:'p',planId:randomUUID(),confirmation:'run-saved-input-with-compiled-binary' as const});
+ await writeFile(launcher,`import {RunController} from ${JSON.stringify(new URL('../host/runController.ts',import.meta.url).href)};\nimport {writeFile} from 'node:fs/promises';\nconst c=new RunController({root:${JSON.stringify(root)},projectId:'p',consume:async()=>(${JSON.stringify(confirmed)})},{windowsTools:${JSON.stringify(tools)}});\nconst accepted=await c.start(${JSON.stringify(confirmation())});\nawait writeFile(${JSON.stringify(acceptedFile)},JSON.stringify(accepted));process.exit(0);\n`);
  const ids:string[]=[];
  t.after(async()=>{
   for(const id of ids){await writeFile(path.join(root,'studio/.local/runs',id,'stop-request'),id).catch(()=>undefined);}
@@ -44,19 +47,22 @@ test('native terminal worker survives Host exit, excludes a second run and confi
  });
  const host=spawn(process.execPath,[launcher],{shell:false,stdio:['ignore','pipe','pipe']});
  let errors='';host.stderr.on('data',chunk=>{errors+=String(chunk);});
- const hostClosed=new Promise<number|null>((resolve,reject)=>{host.once('error',reject);host.once('close',resolve);});
- const accepted=await until(()=>readFile(acceptedFile,'utf8').then(JSON.parse),x=>typeof x.runId==='string');ids.push(accepted.runId);
- assert.equal(await hostClosed,0,errors);
+ // The launcher writes its receipt before exiting. Surface a rejected
+ // confirmation here instead of polling for a receipt it cannot write.
+ const [code]=await once(host,'close',{signal:AbortSignal.timeout(15000)});
+ assert.equal(code,0,errors);
+ const accepted=JSON.parse(await readFile(acceptedFile,'utf8')) as {runId:string};
+ assert.equal(typeof accepted.runId,'string');ids.push(accepted.runId);
  const first=await until(()=>controller.status(accepted.runId),s=>s.state==='running');
  assert.ok(first.windowsWorker&&first.windowsHelper);
  await until(()=>readFile(path.join(root,'studio/.local/runs',accepted.runId,'input.par.started'),'utf8'),x=>/^\d+$/.test(x));
  await new Promise(resolve=>setTimeout(resolve,200));assert.equal((await controller.status(accepted.runId)).state,'running');
- const second=await controller.start({projectId:'p',planId:'fixture',confirmation:'run-saved-input-with-compiled-binary'});ids.push(second.runId);
+ const second=await controller.start(confirmation());ids.push(second.runId);
  const rejected=await until(()=>controller.status(second.runId),s=>!['starting','running'].includes(s.state));assert.equal(rejected.state,'failed');
  await controller.stop(accepted.runId);
  const stopped:RunState=await until(()=>controller.status(accepted.runId),s=>!['starting','running'].includes(s.state));
  assert.equal(stopped.state,'stopped');assert.equal(stopped.exitCode,130,'helper must acknowledge Job drain before Stop succeeds');
- const third=await controller.start({projectId:'p',planId:'fixture',confirmation:'run-saved-input-with-compiled-binary'});ids.push(third.runId);
+ const third=await controller.start(confirmation());ids.push(third.runId);
  await until(()=>controller.status(third.runId),s=>s.state==='running');await controller.stop(third.runId);
  assert.equal((await until(()=>controller.status(third.runId),s=>!['starting','running'].includes(s.state))).state,'stopped');
 });

@@ -28,7 +28,15 @@ Linux Host fixtures perform real small builds using `/usr/bin/cmake`, `/usr/bin/
 | `ARCH_TEST_TERMINAL` | Windows Terminal executable for terminal handoff tests |
 | `PATH` | Matching compiler/runtime DLL directories and required Windows tools |
 
-CUDA profile tests additionally use `ARCH_TEST_NVCC`, `ARCH_TEST_MSVC` and `ARCH_TEST_CUDA_ROOT`. Prepare their MSVC environment as described in [Windows CUDA installation](../../docs/guides/Build.md#windows-cuda-installation). Native process, build, configuration, handoff, desktop and Plotfile groups require their corresponding real tools; use the installed program paths rather than WSL paths.
+Use native Windows paths for these tools. Pass compiler paths to CMake with forward slashes, including the resource compiler. Limit `PATH` to existing directories from the matching toolchain. The private tool loader checks each directory.
+
+CUDA profile tests additionally use `ARCH_TEST_NVCC`, `ARCH_TEST_MSVC`, `ARCH_TEST_CUDA_ROOT` and `ARCH_TEST_CUDA_TOOLS`. Prepare the [MSVC environment](../../docs/guides/Build.md#windows-cuda-installation) and build the CUDA desktop preset, including both helper executables. Set `ARCH_TEST_CUDA_TOOLS` to the **JSON contents** of the generated `studio/windows-tools.json` in that build directory. From the project root in PowerShell, use
+
+```powershell
+$env:ARCH_TEST_CUDA_TOOLS = Get-Content -LiteralPath 'build/windows-desktop-with-cuda/studio/windows-tools.json' -Raw
+```
+
+The terminal handoff fixture creates a separate confirmation ID for each launch. Its Host exits after writing the receipt. The Worker must retain its output lock, reject an overlapping run and drain its Job before a new run can start.
 
 ## Selection and coverage
 
