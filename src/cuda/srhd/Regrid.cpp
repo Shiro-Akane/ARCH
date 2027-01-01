@@ -5,7 +5,7 @@
 
 #include <algorithm>
 #include <stdexcept>
-#include <type_traits>
+#include <tuple>
 #include <utility>
 
 namespace arch::srhd::device {
@@ -78,6 +78,14 @@ void plan_sources(const Topology& active, const Topology& pending,
         if (!source.first) throw std::logic_error("Missing SRHD CUDA migration source.");
 }
 
+// Moving an entire topology can allocate a map sentinel on MSVC. Swap the
+// members in place. The binding must cover every field if Topology grows.
+auto topology_fields(Topology& topology) noexcept
+{
+    auto& [layout,uid,identity,widths,levels,dx,level]=topology;
+    return std::tie(layout,uid,identity,widths,levels,dx,level);
+}
+
 } // namespace
 
 bool DeviceStep::regrid(amr::AMRControl& mesh, Role role, const Observer& observer, const Inspection& inspect)
@@ -127,9 +135,12 @@ bool DeviceStep::regrid(amr::AMRControl& mesh, Role role, const Observer& observ
     trial_.refined+=static_cast<long long>(plan.prolongations.size()/2);
     trial_.coarsened+=static_cast<long long>(plan.restrictions.size());
     tx.CompleteDeviceMigration();
-    static_assert(std::is_nothrow_swappable_v<Topology> && std::is_nothrow_swappable_v<Buffer<double>>);
+    auto active=topology_fields(active_);
+    auto pending=topology_fields(pending_);
+    static_assert(noexcept(active.swap(pending)));
+    static_assert(noexcept(std::swap(current_,next_)));
     std::swap(current_,next_);
-    std::swap(active_,pending_);
+    active.swap(pending);
     snapshot_valid_=false;
     ++t.transfers;
     tx.PublishNoexcept();
