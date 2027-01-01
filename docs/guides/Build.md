@@ -316,7 +316,11 @@ cmake --build build/linux-core --target arch_hydro_common --parallel 1
 cmake --build build/linux-core --target ARCH --parallel 1
 ```
 
-The middle command is optional. It builds the common configuration, numerical, EOS and network libraries without compiling the solver bindings or cases. The final command reuses up-to-date objects and links the executable. Rebuilding alone keeps the cached model choice.
+The optional `arch_hydro_common` step builds configuration, numerical, EOS and network libraries. Its numerical sources depend on the selected models. Newtonian builds include Poisson and multigrid routines. SRHD builds include the state views. `BOTH` includes both sets. This step leaves solver bindings, cases and the executable for the final command.
+
+After changing the model selection, build `ARCH` to link the new executable. An older executable in the same directory still has its previous capabilities until you do. Rebuilding without reconfiguring keeps the cached model choice.
+
+For repeated runs, keep the same compiled set of custom networks and choose a compatible network with `network_name` in the input. Changing the set compiled with `ARCH_CUSTOM_NETWORKS` updates a registry used by many translation units, including CUDA code. An empty list selects all networks discovered under `ARCH_CUSTOM_NETWORK_ROOT`. If you often alternate between two compiled sets, use a separate build directory for each to avoid rebuilding those files.
 
 To add the second model later, reconfigure the same directory. For this CPU example, run from the source root with a local copy of the Helmholtz table.
 
@@ -548,6 +552,9 @@ Use [Tests](../../tests/README.md) for target names and platform groups, and [Va
 | GNU LTO fails in a Unicode build path | Move source/build/retained temporary directories to a short ASCII path |
 | Electron fails to open on Linux | Check the graphical session/WSLg, `DISPLAY`, and missing entries in `ldd studio/node_modules/electron/dist/electron` |
 | Windows Run cannot open a terminal | Check the native terminal; a custom Windows Terminal alias can be set through the trusted tool configuration |
+| MSVC exhausts available memory while linking a CUDA build | Finish other heavy targets first, then use `--parallel 1`. MSVC can still use several threads inside `link.exe` with `/LTCG`. For this build only, you can add [`/CGTHREADS:1`](https://learn.microsoft.com/en-us/cpp/build/reference/cgthreads-compiler-threads?view=msvc-170) through the [LINK environment variable](https://learn.microsoft.com/en-us/cpp/build/reference/linking?view=msvc-170#link-environment-variables) in a temporary build shell. Keep any existing flags. Ensure sufficient available RAM and commit headroom even with one thread. See the [Windows measurements](../development/SrhdIntegrationAcceptance.zh-CN.md#windows-链接内存与编译诊断). |
+| Switching Windows compilers causes repeated KLU builds or changed Studio inputs | If you set `FETCHCONTENT_SOURCE_DIR_SUITESPARSE`, use a separate extracted source tree for each of UCRT64 and MSVC. The two configurations write different versions of `SuiteSparse_config.h`. You can share the downloaded archive. Prepare the dependencies again, then configure and build the affected profile. |
+| Windows UCRT64 CPU Build succeeds but Preview reports `Required recorded dependency evidence is missing` | For a tree created on the command line, select the same model in Studio and run **Configure**, then **Build**. Configure requests CMake File API records. If Preview remains unavailable, inspect the toolchain, runtime and linker inputs in the Build diagnostics. |
 | Studio reports build freshness unknown | Full dependency coverage is unavailable for some toolchains, including MSVC/CUDA; keep the explicit build selection and inspect Build diagnostics |
 | Preview exceeds a resource limit | Reduce preview sampling or initial AMR size; Windows uses a 1024 MiB committed-memory limit and user CPU time, while Linux uses address-space and process CPU limits |
 | EOS table contains a short Git LFS pointer | Materialize the matching Git LFS table before using that EOS |

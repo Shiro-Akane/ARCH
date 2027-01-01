@@ -9,6 +9,7 @@ The [SRHD plan](SrhdImplementationPlan.zh-CN.md) links the [design and baseline]
 - Check [Newtonian state access](SrhdStateAcceptance.zh-CN.md), [CPU SRHD and stellar matter](SrhdCpuAcceptance.zh-CN.md), [heat conduction](SrhdHeatConduction.zh-CN.md) and [switching models](SrhdSwitchAcceptance.zh-CN.md) for the physics.
 - Check [build and runtime costs](SrhdBuildAcceptance.zh-CN.md), [device qualification](SrhdCudaAcceptance.zh-CN.md) and [build selection and installation](SrhdIntegrationAcceptance.zh-CN.md) for deployment.
 - See [Studio model selection and Run publications](SrhdStudioAcceptance.zh-CN.md) for display boundaries and runtime evidence.
+- Read the [implementation review](SrhdReview.zh-CN.md) and [build and Newtonian comparisons](SrhdRegression.zh-CN.md) for measured costs, shared CPU and CUDA routines, and limits of the evidence.
 
 | Area | Entry point | Relevant checks |
 | --- | --- | --- |
@@ -27,6 +28,8 @@ The [SRHD plan](SrhdImplementationPlan.zh-CN.md) links the [design and baseline]
 The changes based on [36babe080](https://github.com/Shiro-Akane/ARCH/commit/36babe080) and [c605abae8](https://github.com/Shiro-Akane/ARCH/commit/c605abae8) apply resource-aware Ninja scheduling to the existing CUDA targets. Keep the original archive order and the backend and driver completion barriers. With a later target split, assign each measured target to its pool at its new declaration and register the pools only once.
 
 [PR #37](https://github.com/Shiro-Akane/ARCH/pull/37) also took the [build and runtime diagnostics](../../src/api/docs/EXECUTION_PREFLIGHT_API.md) and output setup after preflight from [55416903c](https://github.com/Shiro-Akane/ARCH/commit/55416903c). That change on main retained Newtonian execution, effective configuration v1 and checkpoint v7. [PR #36](https://github.com/Shiro-Akane/ARCH/pull/36) only updated the Studio lockfile and license inventory.
+
+[PR #38](https://github.com/Shiro-Akane/ARCH/pull/38) updated the Studio manifest, lockfile and license inventory on main after the comparison baseline was frozen. Its override is scoped to glob under @electron/asar 4.3.4. Keep that dependency change when integrating. The solver comparison uses [bbfbca546](https://github.com/Shiro-Akane/ARCH/commit/bbfbca5466983c2c9be9188be54909fb3d3eeba7).
 
 ### Model selection and state on `physics/srhd`
 

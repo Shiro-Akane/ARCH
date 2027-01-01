@@ -11,6 +11,33 @@
 - [物质定义](../../src/driver/srhd/Host.cpp)和执行器原先各自判断是否燃烧。公开入口已有预检，直接构造执行器仍可接受三种矛盾。现在构造时核对燃烧、传导和组分宽度。将同一探针分别链接修改前后的实际库，三个冲突都从接受变为拒绝。[回归用例](../../tests/host/srhd/test_srhd_mesh.cpp)同时检查英文错误指出对应的选项。
 - [检查点读入](../../src/io/srhd/Checkpoint.cpp)原先允许惰性气体携带非零 ENUC。把中途 SrWave 文件首格改为 1.25 × 10¹⁷ 后，续算的下一个检查点仍保留该值。现在惰性流体拒绝非零 ENUC 或反应元数据，输出计数也须符合已接受步数。初态已发布 0 号图和 0 号检查点，每步至多各发布一次。[续算测试](../../validation/srhd/runtime.py)含 16 份异常输入，均在创建输出前失败。原文件仍可重新启动，终态逐位一致。
 
+### 从真实调用核对分工
+
+从[一次推进](../../src/driver/srhd/Executor.cpp)往下查。主机端在 [Step](../../src/driver/srhd/Step.cpp) 上遍历按物理位置排列的叶格。设备端在 [DeviceStep](../../src/cuda/srhd/DeviceStep.cpp) 上选择驻留槽并发射内核。下表按函数名追踪两端的调用点，再用编译器记录的依赖核实相应头文件进入了最后链接的对象。四类接口共涉及 12 个函数。
+
+| 接口 | 共用入口 | 两端分别处理 |
+|---|---|---|
+| 推进 | [time_limit](../../src/numerics/srhd/Line.h)、[reconstruct](../../src/numerics/srhd/LineReconstruction.h)、[solve_face](../../src/numerics/srhd/LineFlux.h) | 收集相邻叶格，安排界面和步长归约 |
+| 保守量、组分与热流 | [advance_cell、advance_composition、thermal_change](../../src/numerics/srhd/LineUpdate.h) | 选择阶段槽，写回候选值并检查状态 |
+| 自适应网格 | [indication、level_flag、average_pair](../../src/numerics/srhd/LineTransfer.h) | CPU 直接访问块，CUDA 将迁移计划映射到连续数组。细化也调用 `reconstruct` |
+| 反应 | [half_reaction](../../src/numerics/srhd/ReactionStep.h)、[diagnostic_rate、accept_reaction](../../src/numerics/srhd/ReactionData.h) | 分配或复用隐式求解工作区，归并诊断和拒步原因 |
+
+在仅 SRHD 和双模型各查一套 CPU 与 CUDA。每个 CPU 构建核对 12 个宿主调用与头文件的对应关系，每个 CUDA 构建再核对 12 个设备调用。23 份 SRHD 数学头里，只有创建状态视图的声明 `SrState::bind` 接收 `HydroModelId`。它必须核对用户配置与执行计划。对代码依赖的核实与对方程的数值检验分别执行。
+
+保留这种分工。CPU 串行反应可以重用一个工作区，设备需要按批次管理并发容量。强制共用内存池会把设备流和驻留时机带到主机端。在推进器之上共享 AMR 拓扑、事务、输出身份和时间控制，在其下共享单元数学。不同流体分别拥有守恒量解释、初始转换、允许态和检查点读写。新方程若需要曲率和时空演化，可复用局部物质、静止系微物理及已验证的平直极限。还须另行规定度量、基底、体积元、几何源项与时空版本如何随网格一起提交和恢复。
+
+### 可维护性
+
+复查[主线基准](https://github.com/Shiro-Akane/ARCH/commit/bbfbca5466983c2c9be9188be54909fb3d3eeba7)和[两处可移植性修复后的版本](https://github.com/Shiro-Akane/ARCH/commit/8da7c70c8561af00b733e10a90cc675f62848b90)中的本地包含与导入关系。后者共扫描 730 份源文件、头文件和构建定义，其中 206 份有变更。没有发现经过本次改动文件的 C++ 头文件循环。对新增 SRHD 代码，最长的三个文件分别是[演化入口](../../src/driver/srhd/Evolution.cpp)、[检查点](../../src/io/srhd/Checkpoint.cpp)和[设备输运](../../src/cuda/srhd/Transport.cu)。长度依次为 251、242、240 行。建议保留按职责分开的现有文件。
+
+- 演化入口按启动、续算恢复、推进、发布排列。`run_bound` 同时管理步长和输出计数。若再加一类输出，优先抽出其 `publish` 操作。仍须先验证初态或重启，再建目录。在同一时刻写图和检查点时，只导出一次已提交状态，先完成绘图并更新图序号，再写入检查点。
+- 检查点的读写使用同一套守恒分量表，热流和组分另有布局约束。在增加字段前应先为缺失、错误形状、错误单位及错误模型增加读入反例。
+- 输运把收集、重构、求通量、更新与迁移的设备调用放在一个编译单元中。它们引用同一组数学头。分成多个文件会增加 NVCC 的解析工作。现阶段保留按输运和反应分开的两个单元。
+
+用 TypeScript 5.9.3 复核 Studio 的 185 份源文件。包含类型引用时有两组循环。`buildProfile` 读本地配置标识，`localBuildProfile` 只取 `configureRunner` 中的类型。`toolRuntimeEvidence` 与 `contracts` 的相互引用也只涉及类型。去掉类型后的静态模块图没有循环。以后若增加新的配置入口，应将共用的类型和标识放在不依赖执行器的模块中。
+
+[初态工作区](../../studio/src/components/RealInitWorkspace.tsx)仍集中处理请求、编辑与显示，[Host 入口](../../studio/host/server.ts)仍负责多种路由。两处函数体分别跨 423、343 行。后续优先按请求的生命周期拆出逻辑。应保留现有取消、过期结果拒绝、文件身份复核与读数联动测试。
+
 ## 编译选择与初态
 
 - [应用目标](../../cmake/project/Application.cmake)先收集公共源，再按集合加入具体实现。双模型中保留一个牛顿初始化目标。用户算例、自定义反应网络、EOS、求解器与后端仍由各自的入口组合。
@@ -59,3 +86,12 @@
 - 九组问题各做四种后端续算，共 36 次。同后端逐位相同，跨端按[既定判据](SrhdCudaAcceptance.zh-CN.md)比较。单独覆盖 4,096 个燃烧工作区。跨后端重启不允许更换流体模型。
 - 从空目录开始，用单路构建重放 [CPU 持续集成](SrhdIntegrationAcceptance.zh-CN.md#cpu-持续集成)。保留 KLU 和原测试集合，只将本机编译并发从 2 降为 1。默认牛顿 76 项及低密度回归通过，增编 SRHD 后 9 项通过。双模型只编所需目标，复核清单和入口，运行一行切换及横速精确解。从牛顿改选 SRHD 时构建了 21 个 C++ 对象，随后增编双模型的两个目标只需 5 个，均未重编 KLU 的 C 对象。这些是同目录增编数量。这里记录本地执行，托管平台运行状态单独确认。
 - GCC 在链接期优化时提示检查 AMR 的细网格数组写入，以及绘图测试、GravityBox 中的单元素赋值。这些位置与主线相同。[AMR 粗化](../../src/amr/storage/Block.h)先将维度限定在 1 至 3，再遍历 2 的维度次方个子块，最多使用 8 个槽。给相关测试单元和算例加地址与未定义行为检测，完整 AMR 操作计划、绘图发布和 GravityBox 初态均通过。AMR 的无优化插桩初跑超过单独设置的 180 秒观察时间，延长观察时间后用同一程序跑完。保留编译器警告，没有改变数值判据。
+
+## 复评结论
+
+在单进程、一维平直 Cartesian 的适用范围内，保留现有方案。用户需要频繁切换时构建双模型。对 [BurnGradient](../../simulation/BurnGradient/ModelSwitch.par)，切换后仍有反应、热流与 ENUC 细化。两套方程的热流闭合与积分方法不同。换模型要从初态开始。只使用一套流体时选对应的单模型构建即可。
+
+- 流体各自拥有物理量解释和适用范围，微物理入口与后端的分工见上文。后续引入 GRHD 时，继续使用平直极限作回归，度量演化另行验收。
+- [构建与回归](SrhdRegression.zh-CN.md)给出八组干净构建、真实重编范围、牛顿效率和数值对照。默认牛顿保留 36 个设备单元。双模型增加 2 个设备单元。切换已编入的网络无需重编，修改编入的网络集合影响较大。保留公开注册和已有牛顿组合。
+- 牛顿短扩散算例的双模型耗时多次偏高。已核对工作量、传输、指令与数值结果。建议只运行牛顿的用户保留默认编译选项。当前证据不足以对所有负载承诺性能不变。
+- [平台验收](SrhdIntegrationAcceptance.zh-CN.md)区分编译图和真实启动。[Studio](SrhdStudioAcceptance.zh-CN.md)在三维 Cartesian 数据上提供体绘制和原始字段读数。SRHD 的一维输出保留一维视图。光线采样用于显示，没有计算辐射转移或弯曲时空的测地线。

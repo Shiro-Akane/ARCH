@@ -332,7 +332,11 @@ cmake --build build/linux-core --target arch_hydro_common --parallel 1
 cmake --build build/linux-core --target ARCH --parallel 1
 ```
 
-中间一条命令可省略。它单独构建公共配置、数值、EOS 和网络库，暂不编译求解器绑定与算例。最后一条命令复用仍有效的对象并链接执行物。只运行构建命令会保留缓存中的模型选择。
+中间的 `arch_hydro_common` 可省略。它先构建配置、数值、EOS 和网络库。数值库按所选模型取用源文件。牛顿需要泊松与多重网格算法，SRHD 需要状态视图，`BOTH` 同时包含两者。求解器绑定、算例和最终链接留给最后一条命令。
+
+更改模型选择后，需要构建 `ARCH` 才能用上新能力。此前目录里的旧程序仍按原有配置运行。只运行构建命令会保留缓存中的模型选择。
+
+反复运行时，可保留同一组已编译的自定义网络，在输入文件里用 `network_name` 选择支持的网络。用 `ARCH_CUSTOM_NETWORKS` 增减编入程序的网络会改变注册表，许多源文件依赖它，包括 CUDA 代码。列表留空会选中 `ARCH_CUSTOM_NETWORK_ROOT` 下发现的所有网络。若经常在两套编译清单之间切换，建议各用一个构建目录，省去反复编译。
 
 要在原目录里补编另一套求解器，可在源码根目录执行以下命令。这个 CPU 示例需要真实的 Helmholtz 表。
 
@@ -572,6 +576,9 @@ python3 -m unittest discover -s tests/tooling -p 'test_*.py' -v
 | Unicode 构建路径下 GNU LTO 失败 | 源码、构建和 LTO 临时目录改用短 ASCII 路径 |
 | Linux Electron 无法打开 | 检查图形会话／WSLg、`DISPLAY` 及 `ldd studio/node_modules/electron/dist/electron` 的缺库项 |
 | Windows Run 无法打开终端 | 检查原生终端；自定义 Windows Terminal 别名可通过可信工具配置指定 |
+| MSVC 链接 CUDA 程序时内存不足 | 先完成其他重任务，再用 `--parallel 1`。启用 `/LTCG` 时 `link.exe` 内部仍可并行。可仅在本次构建的临时终端中，通过 [LINK 环境变量](https://learn.microsoft.com/en-us/cpp/build/reference/linking?view=msvc-170#link-environment-variables)追加 [`/CGTHREADS:1`](https://learn.microsoft.com/en-us/cpp/build/reference/cgthreads-compiler-threads?view=msvc-170)，保留已有选项。单线程也需要足够的物理内存与系统提交余量，见 [Windows 实测](../development/SrhdIntegrationAcceptance.zh-CN.md#windows-链接内存与编译诊断) |
+| 切换 Windows 编译器后，Studio 反复重编 KLU 或提示构建输入已更改 | 若手动指定 `FETCHCONTENT_SOURCE_DIR_SUITESPARSE`，请给 UCRT64 与 MSVC 各用一份独立解压的源码树。两种配置会把不同的内容写入 `SuiteSparse_config.h`。可共用下载的压缩包。切换到独立源码树后重新准备依赖，在受影响的目录里重新配置并构建 |
+| Windows UCRT64 CPU 版点击 Build 成功，预览仍提示 `Required recorded dependency evidence is missing` | 若该目录来自命令行，先在 Studio 中选中相同模型做一次 **Configure**，再点 **Build**。Configure 会请求 CMake File API 记录。仍未解锁时检查 Build 日志中的工具链、运行库与链接输入 |
 | Studio 显示 build freshness unknown | MSVC/CUDA 等工具链的完整依赖覆盖不可用；保留明确的构建选择，并查看 Build 诊断 |
 | Preview 超过资源限额 | 减小采样或初始 AMR 规模；Windows 使用 1024 MiB committed-memory 与用户 CPU 时间，Linux 使用地址空间与进程 CPU 限额 |
 | EOS 表只有少量 Git LFS 指针文本 | 使用对应 EOS 前先还原匹配的 Git LFS 表格 |
